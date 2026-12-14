@@ -40,7 +40,8 @@ interface AgentLinkInfo {
 }
 
 interface CockpitBridge {
-  version: 6;
+  version: 7;
+  mesh?: { nodeId(): Promise<string> };
   platform: string;
   chrome: string;
   electron: string;

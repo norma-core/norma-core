@@ -119,10 +119,8 @@ platform and offline.
   and Rider have no description in the repository, so they are listed and read
   but not drawn.
 - Find stations on the network; you type an address.
-- Authenticate or pair with a station. It tries `ws://` and `wss://` alike, and
-  has no credentials of its own.
-- Update itself, or come as a release. It has been built for macOS on Apple
-  silicon only; the configuration for Windows and Linux is there, untried.
+- Supply WebSocket credentials or redeem Mesh pairing invites.
+- Update itself, or come as a release.
 
 ## Install and run
 
@@ -135,6 +133,44 @@ To open the console on a station, name it at start:
 `COCKPIT_STATION`). Without a station it opens on the sites it showed last time,
 or, where there were none, on its form, with the card for connecting a coding
 agent.
+
+### Connect over Mesh
+
+Cockpit can read and write Station's NormFS queues over encrypted Mesh.
+The ordinary WebSocket build works without the plugin. To enable Mesh, install
+Git, Rust 1.99 or later, a C11 compiler and CMake in addition to the desktop
+[development tools](#develop). In this directory run
+
+```sh
+npm run build:mesh
+npm start
+```
+
+The build pins the [ncmesh](https://github.com/norma-core/ncmesh) source
+revision and builds the addon for the host platform. Set `NCMESH_SOURCE` to
+a local Git checkout containing that revision to build without fetching it
+from GitHub. `npm run package:dir` builds and includes the plugin.
+
+1. Choose **Show my Mesh peer ID** on the start screen. Cockpit keeps its
+   identity in the app profile across restarts.
+2. On the Station host, start [Station](../../bin/station/README.md#direct-queue-access-over-mesh)
+   with `--mesh-listen 0.0.0.0:0 --mesh-allow-peer "$COCKPIT_ID"`, using
+   that ID. **Omitting the allow list grants every authenticated Mesh peer
+   read and write access, including command queues.**
+3. Enter `ncmesh://<station-id>?direct=<ip>:<port>` in Cockpit. Use the ID
+   and UDP port from Station's log and an IP reachable from Cockpit.
+   A public address can also give relay hints such as `?relay=192.0.2.1:47610`
+   or `?tcp=192.0.2.1:443`. Saved sites keep these hints, so use public
+   addresses only. Cockpit rejects invites.
+
+The native plugin opens temporary loopback ports for the tunnel. Other
+processes on the Cockpit host can use the local queue port with Cockpit's
+permissions while it is open. Use a trusted host. Mesh carries queue traffic,
+including camera streams. Robot files served over HTTP require a web connection.
+
+To check a local build, run `npm run build` after building the plugin, then
+`COCKPIT_TEST_STATION=/absolute/path/to/station npx playwright test e2e/mesh.spec.ts`.
+The test uses a separate profile and a temporary loopback Station.
 
 ## The screen is a tree
 
@@ -494,12 +530,12 @@ src/
 e2e/               end-to-end tests, the MCP tests, and the mock station
 ```
 
-The console is sandboxed: the renderer has no Node, the preload is the only
-bridge and carries no capabilities, and the content security policy allows no
-`eval`. Stations are reached over WebSocket directly from the renderer, through
-[station-client](../station-client/README.md), which owns the protocol. A
-robot's files are read from the station's web interface, which sends no CORS
-headers; the app lets responses under `/devices/` through, and nothing else.
+The sandboxed renderer has no Node access. The preload is the only bridge
+and the content security policy disallows `eval`.
+[station-client](../station-client/README.md) handles the same NormFS protocol
+over WebSocket in the renderer or a message port to the Mesh plugin in the
+main process. For web connections, the app allows cross-origin responses
+from the station under `/devices/` to load a robot's files.
 
 See [AGENTS.md](AGENTS.md) for how the code is organised and the rules that are
 easy to get wrong.

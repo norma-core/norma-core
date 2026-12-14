@@ -374,7 +374,7 @@
     }
     for (const site of model.sites) {
       const endpoint = site.session.endpoint;
-      if (!endpoint) {
+      if (!endpoint || endpoint.url.startsWith('ncmesh://')) {
         continue;
       }
       // A robot gone from the station, or hidden on its bench, is forgotten, each on its own; another station, or the

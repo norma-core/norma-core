@@ -9,6 +9,7 @@
   "scripts": {
     "install:electron": "node node_modules/electron/install.js",
     "dev": "npm run build:electron && node scripts/dev.mjs",
+    "build:mesh": "node scripts/build-mesh.mjs",
     "build": "npm run build:electron && npm run build:renderer",
     "build:electron": "tsc -p tsconfig.electron.json && node scripts/build-stamp.mjs",
     "build:renderer": "vite build",
@@ -18,7 +19,7 @@
     "test:e2e": "npm run build && npm run build:e2e && playwright test",
     "type-check": "svelte-check --tsconfig ./tsconfig.app.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.node.json",
     "lint": "oxlint",
-    "package:dir": "npm run build && electron-builder --dir -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false",
+    "package:dir": "npm run build:mesh && npm run build && electron-builder --dir -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false",
     "build:e2e": "vite build --config e2e/vite.mock.config.mts",
     "make:ghosts": "node scripts/make-ghosts.mjs",
     "board": "npm run build:e2e && npm run build:electron && node scripts/board.mjs",

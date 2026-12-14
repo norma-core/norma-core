@@ -35,6 +35,15 @@
   // svelte-ignore state_referenced_locally
   let shown = $state<RecentStation[]>(recents ? loadRecents() : []);
 
+  let meshId = $state('');
+  async function showMeshId(): Promise<void> {
+    try {
+      meshId = (await window.cockpit?.mesh?.nodeId()) ?? '';
+    } catch {
+      error = 'Could not open the local Mesh identity.';
+    }
+  }
+
   function connect(value: string): void {
     // Say what is wrong with the address before any connection is attempted.
     let said: string;
@@ -67,12 +76,22 @@
   <input
     bind:value={address}
     aria-label={label}
-    placeholder="robot.local, 10.0.0.5, or the web interface address"
+    placeholder={window.cockpit?.mesh ? 'robot.local, web address or ncmesh://…' : 'robot.local, 10.0.0.5, or the web interface address'}
     spellcheck="false"
     autocomplete="off"
   />
   <button type="submit" disabled={address.trim() === ''}>Connect</button>
 </form>
+{#if window.cockpit?.mesh && !compact}
+  <div class="mesh-id">
+    {#if meshId}
+      <span>Cockpit peer ID</span>
+      <code>{meshId}</code>
+    {:else}
+      <button type="button" onclick={showMeshId}>Show my Mesh peer ID</button>
+    {/if}
+  </div>
+{/if}
 {#if error}
   <p class="error" role="alert">{error}</p>
 {/if}
@@ -147,6 +166,23 @@
 
   button[type='submit']:not(:disabled):hover {
     transform: translateY(-1px);
+  }
+
+  .mesh-id {
+    color: var(--ink-faint);
+    font-size: var(--text);
+    overflow-wrap: anywhere;
+  }
+
+  .mesh-id button {
+    background: transparent;
+    color: var(--pulse);
+    padding: 6px 0;
+  }
+
+  .mesh-id code {
+    display: block;
+    user-select: all;
   }
 
   .error {

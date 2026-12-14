@@ -8,6 +8,7 @@ import { buildLabel, buildVersion, commitOf, stampOf, type BuildStamp } from '..
 import type { AgentCaller } from '../shared/callers';
 import { BUTTONS_AT, buttonsInPage } from '../shared/window-frame';
 import type { Capture } from './mcp';
+import { MeshPlugin } from './mesh';
 import { stationsIn } from './stations';
 import { CockpitTray } from './tray';
 import type { TrayAction, TrayOwnAction } from '../shared/tray';
@@ -29,6 +30,28 @@ const userDataOverride = process.env.COCKPIT_USER_DATA;
 if (userDataOverride) {
   app.setPath('userData', path.resolve(userDataOverride));
 }
+
+const mesh = new MeshPlugin(
+  path.join(app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../..'), 'mesh-plugin'),
+  path.join(app.getPath('userData'), 'mesh'),
+);
+
+ipcMain.on('cockpit:mesh', (event, uri: string) => {
+  const port = event.ports[0];
+  if (!port) return;
+  if (!mesh.available || event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
+    port.close();
+    return;
+  }
+  void mesh.attach(port, uri);
+});
+
+ipcMain.handle('cockpit:mesh-id', (event) => {
+  if (!mesh.available || event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
+    throw new Error('Mesh unavailable');
+  }
+  return mesh.nodeId();
+});
 
 const gotLock = app.requestSingleInstanceLock();
 
@@ -424,8 +447,8 @@ function createWindow(initial: WindowState, stations: string[] = stationsIn(proc
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      // Tells the preload, and nothing else in the page, whether to expose the agent link's half.
-      additionalArguments: agentWanted ? ['--cockpit-agent'] : [],
+      // Tell the preload which optional bridges to expose.
+      additionalArguments: [...(agentWanted ? ['--cockpit-agent'] : []), ...(mesh.available ? ['--cockpit-mesh'] : [])],
       // With a link the page keeps its frames and its timers whether or not the window can be seen. This alone does it: no Chromium switch is needed beside it.
       backgroundThrottling: !drawsUnseen(),
     },
@@ -573,6 +596,7 @@ if (gotLock) {
 
   app.on('before-quit', () => {
     quitting = true;
+    void mesh.close().catch(() => undefined);
     tray?.destroy();
     tray = null;
     agentLink?.close();

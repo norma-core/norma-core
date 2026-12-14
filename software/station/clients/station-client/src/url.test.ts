@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { InvalidStationAddress, parseStationAddress, toWebUrl } from './url.js';
 
 describe('station address', () => {
+  it('keeps Mesh peer IDs case-sensitive and pairing secrets out of saved addresses', () => {
+    const id = 'aB_Z'.repeat(16);
+    const uri = 'ncmesh://' + id + '?direct=127.0.0.1:1234&relay=127.0.0.1:1235';
+    expect(parseStationAddress(uri)).toMatchObject({ url: uri, host: id, secure: true });
+    expect(() => toWebUrl(parseStationAddress(uri))).toThrow(InvalidStationAddress);
+    expect(() => parseStationAddress(uri + '&invite=private')).toThrow(InvalidStationAddress);
+    expect(() => parseStationAddress('ncmesh://short')).toThrow(InvalidStationAddress);
+  });
+
   it('fills in the station default port and the NormFS path', () => {
     expect(parseStationAddress('robot.local')).toMatchObject({
       url: 'ws://robot.local:8889/api',

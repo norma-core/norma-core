@@ -1,7 +1,7 @@
 /**
  * The one object the Electron main process exposes to the renderer. It is
- * read-only and, as a rule, carries no capabilities: the renderer talks to
- * stations by itself, over WebSocket.
+ * read-only. WebSocket connections belong to the renderer. The optional
+ * Mesh plugin keeps keys in the main process and transfers one port per stream.
  *
  * Where the agent link is on (always, unless the app is started with
  * `COCKPIT_AGENT=0`), it carries the renderer's
@@ -86,7 +86,8 @@ export interface AgentLinkInfo {
 
 export interface CockpitBridge {
   /** Changes when a field is added, removed or changes meaning. */
-  version: 6;
+  version: 7;
+  mesh?: { nodeId(): Promise<string> };
   /** `darwin`, `win32` or `linux`. */
   platform: string;
   /** Chromium version the renderer runs on. */
