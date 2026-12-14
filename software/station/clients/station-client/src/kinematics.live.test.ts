@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { StationClient, readKinematicsModels, solveKinematics, type KinematicsStation } from './index.js';
+import { StationClient, poseKinematics, readKinematicsModels, solveKinematics, type KinematicsStation } from './index.js';
 
 /**
  * Against a real station, when `COCKPIT_LIVE_STATION` names one:
@@ -30,6 +30,11 @@ describe.skipIf(!address)('a live station\'s inverse kinematics', () => {
         if (lamp) {
           const outcome = await solveKinematics(station, { model: lamp.id, position: [0.29909, 0, 0.23013] });
           expect(outcome).toMatchObject({ ok: true, result: { status: 'converged', collisionChecked: false } });
+          // The pose asked at the joints it answered is the pose it answered with them.
+          if (outcome.ok) {
+            const pose = await poseKinematics(station, { model: lamp.id, joints: outcome.result.joints });
+            expect(pose).toMatchObject({ ok: true, result: { status: 'pose', positionM: outcome.result.positionM, quaternionXyzw: outcome.result.quaternionXyzw } });
+          }
         }
         const arm = models.find((model) => model.collisionChecked);
         if (arm) {

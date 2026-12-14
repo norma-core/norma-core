@@ -17,6 +17,7 @@ enum Status {
     S_NUMERIC_FAILURE = 4;
     S_REJECTED        = 5; // the command was not solved; see Result.error
     S_BUSY            = 6; // too many commands were waiting; send it again
+    S_POSE            = 7; // the pose at Command.joints; nothing was solved
 }
 
 enum JointKind {
@@ -44,6 +45,11 @@ message Command {
     // Where the target point sits in the tip link's frame, three metres; empty for the
     // link's origin. A gripper's jaw tips, for example. The orientation is the link's.
     repeated double tool_offset_m = 7;
+
+    // Forward kinematics: with these set, nothing is solved and the result is the pose at
+    // these joint positions, S_POSE. One value per joint; position_m, quaternion_xyzw, seed,
+    // start and avoid must then be left out.
+    repeated double joints = 8;
 }
 
 // Stored in the kinematics/results queue (QDT_KINEMATICS_RESULTS), one entry per command.
@@ -57,7 +63,7 @@ message Result {
     Status status     = 12;
     string error      = 13; // set when status is S_REJECTED
 
-    repeated double joints           = 14; // empty unless S_CONVERGED
+    repeated double joints           = 14; // empty unless S_CONVERGED or S_POSE
     optional double position_error_m = 15;
     optional double angle_error_rad  = 16;
     uint32 iterations                = 17;
@@ -67,6 +73,11 @@ message Result {
 
     repeated string collision    = 20; // the two parts that blocked the best solution
     optional double collision_at = 21; // from 0 at the start to 1 at the solution
+
+    // Where `joints` put the model's point, tool offset included, and how its tip link is
+    // turned, in the base frame. Set with S_CONVERGED and S_POSE.
+    repeated double position_m      = 22; // three metres
+    repeated double quaternion_xyzw = 23; // unit quaternion, w >= 0
 }
 
 message Joint {

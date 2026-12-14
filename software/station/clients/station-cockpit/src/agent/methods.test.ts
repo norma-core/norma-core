@@ -912,6 +912,7 @@ const METHOD_NAMES = [
   'cameras.format',
   'kinematics.models',
   'kinematics.solve',
+  'kinematics.pose',
   'dogzilla.list',
   'dogzilla.action',
   'dogzilla.stop',

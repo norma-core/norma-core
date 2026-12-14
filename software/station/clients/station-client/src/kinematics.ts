@@ -1,10 +1,11 @@
 /**
- * A station's inverse kinematics, asked over its queues.
+ * A station's kinematics, asked over its queues.
  *
  * The station solves; nothing here does. A command goes on the station's
  * commands queue with an id, and the station writes exactly one result with
  * that id to `kinematics/results`: joint positions that put a model's tip at
- * a target, or why there are none. The models a station can solve for are in
+ * a target, or why there are none; or, asked the other way, where joint
+ * positions put the tip. The models a station can solve for are in
  * `kinematics/models`, as a log of additions and removals whose replay is the
  * list.
  *
@@ -80,15 +81,28 @@ export interface KinematicsAsked {
   toolOffset?: readonly [number, number, number];
 }
 
-export type KinematicsStatus = 'converged' | 'collision' | 'no-convergence' | 'numeric-failure' | 'rejected' | 'busy' | 'unknown';
+/** The other way: where joint positions put a model's point. */
+export interface KinematicsPoseAsked {
+  model: string;
+  /** A value a joint, in the model's order. Each may lie 0.1 past its range, as a servo reads there. */
+  joints: readonly number[];
+  /** A point to say instead, in metres from the model's point in the tip link's frame. */
+  toolOffset?: readonly [number, number, number];
+}
+
+export type KinematicsStatus = 'pose' | 'converged' | 'collision' | 'no-convergence' | 'numeric-failure' | 'rejected' | 'busy' | 'unknown';
 
 export interface KinematicsResult {
   status: KinematicsStatus;
   model: string;
   /** Why a command was rejected; empty otherwise. */
   error: string;
-  /** A value a joint, in the model's order; empty unless the status is "converged". */
+  /** A value a joint, in the model's order; empty unless the status is "converged" or "pose". */
   joints: number[];
+  /** Where `joints` put the model's point, in metres in the base link frame; null where there are no joints. */
+  positionM: [number, number, number] | null;
+  /** How they turn the tip link, a unit quaternion x, y, z, w with w not negative; null where there are no joints. */
+  quaternionXyzw: [number, number, number, number] | null;
   positionErrorM: number | null;
   angleErrorRad: number | null;
   iterations: number;
@@ -127,6 +141,7 @@ const STATUS: Partial<Record<kinematics.Status, KinematicsStatus>> = {
   [kinematics.Status.S_NUMERIC_FAILURE]: 'numeric-failure',
   [kinematics.Status.S_REJECTED]: 'rejected',
   [kinematics.Status.S_BUSY]: 'busy',
+  [kinematics.Status.S_POSE]: 'pose',
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -185,17 +200,20 @@ export async function readKinematicsModels(station: KinematicsStation, queues: K
   }
 }
 
-/** One solve for one model, as the station takes it off its commands queue. */
-export function kinematicsPack(asked: KinematicsAsked, commandId: Uint8Array): Uint8Array {
-  const command: kinematics.ICommand = {
-    modelId: asked.model,
-    positionM: [...asked.position],
-    ...(asked.quaternion ? { quaternionXyzw: [...asked.quaternion] } : {}),
-    ...(asked.seed ? { seed: [...asked.seed] } : {}),
-    ...(asked.start ? { start: [...asked.start] } : {}),
-    ...(asked.avoid ? { avoid: AVOID[asked.avoid] } : {}),
-    ...(asked.toolOffset ? { toolOffsetM: [...asked.toolOffset] } : {}),
-  };
+/** One solve for one model, or one pose asked of it, as the station takes it off its commands queue. */
+export function kinematicsPack(asked: KinematicsAsked | KinematicsPoseAsked, commandId: Uint8Array): Uint8Array {
+  const command: kinematics.ICommand =
+    'joints' in asked
+      ? { modelId: asked.model, joints: [...asked.joints], ...(asked.toolOffset ? { toolOffsetM: [...asked.toolOffset] } : {}) }
+      : {
+          modelId: asked.model,
+          positionM: [...asked.position],
+          ...(asked.quaternion ? { quaternionXyzw: [...asked.quaternion] } : {}),
+          ...(asked.seed ? { seed: [...asked.seed] } : {}),
+          ...(asked.start ? { start: [...asked.start] } : {}),
+          ...(asked.avoid ? { avoid: AVOID[asked.avoid] } : {}),
+          ...(asked.toolOffset ? { toolOffsetM: [...asked.toolOffset] } : {}),
+        };
   const pack = commands.StationCommandsPack.encode({
     commands: [{ commandId, type: drivers.StationCommandType.STC_KINEMATICS_COMMAND, body: kinematics.Command.encode(command).finish() }],
   }).finish();
@@ -208,6 +226,8 @@ function resultOf(result: kinematics.Result): KinematicsResult {
     model: result.modelId,
     error: result.error,
     joints: [...result.joints],
+    positionM: result.positionM.length === 3 ? [result.positionM[0]!, result.positionM[1]!, result.positionM[2]!] : null,
+    quaternionXyzw: result.quaternionXyzw.length === 4 ? [result.quaternionXyzw[0]!, result.quaternionXyzw[1]!, result.quaternionXyzw[2]!, result.quaternionXyzw[3]!] : null,
     positionErrorM: result.positionErrorM ?? null,
     angleErrorRad: result.angleErrorRad ?? null,
     iterations: result.iterations,
@@ -235,10 +255,31 @@ async function newestOf(station: KinematicsStation, queueId: string): Promise<bi
  * is an answer (`ok`), a collision or a rejection included; it is not `ok`
  * only where the station could not be asked or wrote no result in time.
  */
-export async function solveKinematics(
+export function solveKinematics(
   station: KinematicsStation,
   asked: KinematicsAsked,
   options: { queues?: KinematicsQueues; timing?: KinematicsTiming; commandId?: Uint8Array } = {},
+): Promise<KinematicsOutcome> {
+  return ask(station, asked, options);
+}
+
+/**
+ * Asks a station where joint positions put a model's point and how they turn
+ * its tip link, and waits for its result: of status "pose", or "rejected".
+ * Nothing is solved, and no collision is checked.
+ */
+export function poseKinematics(
+  station: KinematicsStation,
+  asked: KinematicsPoseAsked,
+  options: { queues?: KinematicsQueues; timing?: KinematicsTiming; commandId?: Uint8Array } = {},
+): Promise<KinematicsOutcome> {
+  return ask(station, asked, options);
+}
+
+async function ask(
+  station: KinematicsStation,
+  asked: KinematicsAsked | KinematicsPoseAsked,
+  options: { queues?: KinematicsQueues; timing?: KinematicsTiming; commandId?: Uint8Array },
 ): Promise<KinematicsOutcome> {
   const queues = options.queues ?? kinematicsQueues();
   const timing = options.timing ?? TIMING;
@@ -251,7 +292,7 @@ export async function solveKinematics(
     return {
       ok: false,
       sent: false,
-      problem: normFsErrorCode(error) === 'queue-not-found' ? 'the station has no inverse kinematics: it records no kinematics/results' : `the station's kinematics results could not be read: ${said(error)}`,
+      problem: normFsErrorCode(error) === 'queue-not-found' ? 'the station has no kinematics: it records no kinematics/results' : `the station's kinematics results could not be read: ${said(error)}`,
     };
   }
   try {

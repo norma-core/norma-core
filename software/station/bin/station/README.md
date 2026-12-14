@@ -115,6 +115,13 @@ hardware URDFs.
   point given in that link's frame, such as a gripper's jaw tips. For the ElRobot
   follower's jaw tips use `[0.0018, 0.104, 0.0003]`. The orientation stays that of the
   link. Collision checks are unaffected.
+- **Pose at joints:** a `Command` with `joints` (one value per joint in catalogue order)
+  asks the opposite question and solves nothing: the result is `S_POSE`, with
+  `position_m` of the model's point and `quaternion_xyzw` (unit, `w >= 0`) of the tip
+  link in the base frame. Use it to find where a robot is from its measured joints.
+  Each value may pass its limit by 0.1 rad, because measured positions do.
+  `tool_offset_m` applies as for a solve; `position_m`, `quaternion_xyzw`, `seed`,
+  `start` and `avoid` must be left out. No collision is checked.
 - **Results:** set a unique `command_id` on the `DriverCommand` and follow
   `kinematics/results` before sending. Every command gets exactly one result.
   `S_REJECTED` carries the reason in `error`, for example an unknown model or a seed of
@@ -134,6 +141,7 @@ if result.get_status() == kinematics.Status.S_CONVERGED:
 ```
 
 `solve` also takes `quaternion_xyzw`, `seed`, `start`, `avoid` and `tool_offset_m`.
+`await ik.forward("nc-lamp", joints)` asks for the pose at joints.
 See [example_kinematics.py](../../shared/station_py/example_kinematics.py), and the
 [station_py guide](../../shared/station_py/README.md) for frames, statuses and the rules
 an agent should follow before moving an arm.
@@ -141,7 +149,8 @@ an agent should follow before moving an arm.
 An `S_CONVERGED` result includes `joints` in catalogue order, with a default
 position tolerance of 3 mm and an orientation tolerance of 2° when requested.
 `S_NO_CONVERGENCE` means the solver exhausted its search without an accepted
-solution. `joints` is empty for every status except `S_CONVERGED`.
+solution. `joints` is empty for every status except `S_CONVERGED` and `S_POSE`. With
+either, `position_m` and `quaternion_xyzw` give the pose at those joints.
 
 For a model with collision shapes, which every built-in one has, the solver tries up
 to 11 starting configurations, ranks
