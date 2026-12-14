@@ -793,3 +793,19 @@
       \prover("alt-ergo","cvc5",20);
 */
 /*@ proof motion_quotient: motion_quotient_upper, motion_quotient_lower; */
+/* Finiteness of the free step's division and product: the asserted bounds state that they
+ * fit, and motion_division_finite / motion_product_finite conclude. */
+/*@ strategy advance_finite:
+      \prover("alt-ergo","cvc5",10),
+      helper_default;
+*/
+/*@ proof advance_finite: advance_contact_fits, advance_difference_fits, advance_division_fits,
+      advance_scaled_finite, advance_step_fits, advance_step_finite; */
+/* walk_contact's frame and cells, one cell per goal. */
+/*@ strategy contact_split:
+      \tactic("Wp.split", \goal(a && b), \children(contact_split)),
+      \prover("alt-ergo","cvc5",30),
+      helper_default;
+*/
+/*@ proof contact_split: contact_cells, contact_frame, contact_base, contact_inputs,
+      contact_stored; */

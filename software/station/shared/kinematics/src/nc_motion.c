@@ -2325,7 +2325,26 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
       motion_quotient_below(a,b,c) ==> a/b <= c;
     lemma motion_quotient_lower: \forall real a, b, c;
       motion_quotient_above(a,b,c) ==> c <= a/b;
+    predicate motion_division_fits(double x, double y) =
+      \is_finite(x) && \is_finite(y) && 0 < y && -1e305 <= (real)x/y <= 1e305;
+    predicate motion_product_fits(double x, double y) =
+      \is_finite(x) && \is_finite(y) && -1e305 <= (real)x*y <= 1e305;
+    lemma motion_division_finite: \forall double x, y;
+      motion_division_fits(x,y) ==> \is_finite(\div_double(x,y));
+    lemma motion_product_finite: \forall double x, y;
+      motion_product_fits(x,y) ==> \is_finite(\mul_double(x,y));
+    predicate motion_difference_fits(double x, double y) =
+      \is_finite(x) && \is_finite(y) && -1e305 <= (real)x-y <= 1e305;
+    lemma motion_difference_finite: \forall double x, y;
+      motion_difference_fits(x,y) ==> \is_finite(\sub_double(x,y));
+    lemma motion_difference_upper: \forall double x, y;
+      motion_difference_fits(x,y) ==>
+      (real)\sub_double(x,y) <= (real)x-y+\abs((real)x-y)*1.2e-16+1e-300;
     }
+*/
+
+/*@ predicate contact_value{L}(double *p, real bound) =
+      \initialized(p) && \is_finite(*p) && -bound <= *p <= bound;
 */
 
 /*@ requires \valid(walk) && \valid(out) && \separated(walk,out);
@@ -2357,21 +2376,29 @@ static int walk_contact(pair_walk *walk, const double *base, const double d[3], 
     out->contacts += walk->contact ? 1u : 0u;
     walk->least = sum;
     /*@ loop invariant 0 <= i <= 3;
-        loop invariant contact_cells: \forall integer k; 0 <= k < i ==>
-          \initialized(&walk->direction[k]) && \initialized(&walk->fixed[k]) &&
-          \is_finite(walk->direction[k]) && \abs((real)walk->direction[k]) <= 4 &&
-          \is_finite(walk->fixed[k]) && \abs((real)walk->fixed[k]) <= 12.2;
-        loop invariant contact_frame: -4 <= d[0] <= 4 && -4 <= d[1] <= 4 && -4 <= d[2] <= 4 &&
-          (base != \null ==> \forall integer k; 0 <= k < 9 ==> -1.01 <= base[k] <= 1.01);
+        loop invariant contact_cells:
+          (0 < i ==> contact_value(&walk->direction[0],4) && contact_value(&walk->fixed[0],12.2)) &&
+          (1 < i ==> contact_value(&walk->direction[1],4) && contact_value(&walk->fixed[1],12.2)) &&
+          (2 < i ==> contact_value(&walk->direction[2],4) && contact_value(&walk->fixed[2],12.2));
+        loop invariant contact_frame: contact_value(d,4) && contact_value(d+1,4) &&
+          contact_value(d+2,4);
+        loop invariant contact_base: base != \null ==>
+          contact_value(base,1.01) && contact_value(base+1,1.01) && contact_value(base+2,1.01) &&
+          contact_value(base+3,1.01) && contact_value(base+4,1.01) && contact_value(base+5,1.01) &&
+          contact_value(base+6,1.01) && contact_value(base+7,1.01) && contact_value(base+8,1.01);
         loop assigns i, walk->direction[0..2], walk->fixed[0..2];
         loop variant 3 - i;
     */
     for (int i = 0; i < 3; i++) {
+        /* The frame of d and base is kept cell by cell: in quantified form, carrying it across
+         * the stores of an iteration costs the provers most of their time limit. */
         walk->direction[i] = -d[i];
-        /*@ assert contact_inputs: -4 <= d[0] <= 4 && -4 <= d[1] <= 4 && -4 <= d[2] <= 4 &&
-              (base != \null ==> -1.01 <= base[i] <= 1.01 && -1.01 <= base[3+i] <= 1.01 &&
-                -1.01 <= base[6+i] <= 1.01); */
+        /*@ assert contact_inputs: contact_value(d,4) && contact_value(d+1,4) &&
+              contact_value(d+2,4) && (base != \null ==> contact_value(base+i,1.01) &&
+                contact_value(base+(3+i),1.01) && contact_value(base+(6+i),1.01)); */
         walk->fixed[i] = base ? base[i] * d[0] + base[3 + i] * d[1] + base[6 + i] * d[2] : d[i];
+        /*@ assert contact_stored: contact_value(&walk->direction[i],4) &&
+              contact_value(&walk->fixed[i],12.2); */
     }
     return 1;
 }
@@ -2418,6 +2445,8 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
         walk->least = least;
         /*@ assert advance_least: \is_finite(walk->least) &&
               -1.4e10 <= walk->least <= (double)NC_MOTION_START_OVERLAP; */
+        /*@ assert advance_contact_fits:
+              motion_division_fits((double)CONTACT_STEP,walk->pair.rate); */
         step = CONTACT_STEP / walk->pair.rate;
         /*@ assert advance_contact_step: 0 <= step <= 1e299; */
     } else {
@@ -2444,15 +2473,28 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
             /@ assert advance_ratio: 0 <= (real)reach/norm <= (real)speed*(1+3e-16)+2e-302; @/
             const double quotient = reach / norm;
             /@ assert advance_quotient: 0 <= quotient <= (real)speed*(1+5e-16)+3e-302; @/
+            /@ assert advance_difference_fits:
+                 motion_difference_fits(quotient,walk->pair.drift); @/
             const double gap = quotient - walk->pair.drift;
+            /@ assert advance_gap_low: -2 <= gap; @/
+            /@ assert advance_gap_real: (real)quotient-walk->pair.drift <=
+                 (real)walk->pair.rate*64.0001+2.0001; @/
+            /@ assert advance_gap_high: gap <= (real)walk->pair.rate*64.001+2.001; @/
             /@ assert advance_gap: -2 <= gap <= (real)walk->pair.rate*64.001+2.001; @/
             /@ assert advance_division_range:
                  motion_quotient_below(gap,walk->pair.rate,2.002e301) &&
                  motion_quotient_above(gap,walk->pair.rate,-2.0001e301); @/
             /@ assert advance_division:
                  -2.0001e301 <= (real)gap/walk->pair.rate <= 2.002e301; @/
+            /@ assert advance_division_fits: motion_division_fits(gap,walk->pair.rate); @/
+            /@ assert advance_scaled_finite: \is_finite(\div_double(gap,walk->pair.rate)); @/
             const double scaled = gap / walk->pair.rate;
             /@ assert advance_scaled: -2.1e301 <= scaled <= 2.1e301; @/
+            /@ assert advance_step_fits:
+                 motion_product_fits(scaled,\sub_double((double)1.0,(double)1e-9)); @/
+            /@ assert advance_step_finite: \is_finite(\mul_double(\div_double(
+                 \sub_double(\div_double(reach,norm),walk->pair.drift),walk->pair.rate),
+                 \sub_double((double)1.0,(double)1e-9))); @/
           }
         */
         step =
