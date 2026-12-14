@@ -441,6 +441,7 @@ class SetupResponse:
     version: int = 0
     instance_id_bytes: typing.Optional[bytes] = None
     instance_id: typing.Optional[bytes] = None
+    mesh_peer_id: typing.Optional[bytes] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -452,6 +453,10 @@ class SetupResponse:
             res += 1 + bytes_len_size + bytes_len
         if self.instance_id is not None and len(self.instance_id) > 0:
             bytes_len = len(self.instance_id)
+            bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
+            res += 1 + bytes_len_size + bytes_len
+        if self.mesh_peer_id is not None and len(self.mesh_peer_id) > 0:
+            bytes_len = len(self.mesh_peer_id)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
             res += 1 + bytes_len_size + bytes_len
         return res
@@ -472,6 +477,8 @@ class SetupResponse:
             target.append_bytes(b'\x12', self.instance_id_bytes)
         if self.instance_id is not None and len(self.instance_id) > 0:
             target.append_bytes(b'\x1a', self.instance_id.encode('utf-8'))
+        if self.mesh_peer_id is not None and len(self.mesh_peer_id) > 0:
+            target.append_bytes(b'"', self.mesh_peer_id)
 
 
 class SetupResponseReader:
@@ -479,6 +486,7 @@ class SetupResponseReader:
         self._version: int = 0
         self._instance_id_bytes: typing.Optional[memoryview] = None
         self._instance_id: typing.Optional[str] = None
+        self._mesh_peer_id: typing.Optional[memoryview] = None
 
         if not src:
             return
@@ -500,6 +508,10 @@ class SetupResponseReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._instance_id = result.value.tobytes().decode('utf-8')
+                case 4:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._mesh_peer_id = result.value
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -511,6 +523,9 @@ class SetupResponseReader:
 
     def get_instance_id(self) -> str:
         return self._instance_id if self._instance_id is not None else ''
+
+    def get_mesh_peer_id(self) -> memoryview:
+        return self._mesh_peer_id if self._mesh_peer_id is not None else memoryview(b'')
 
 
 @dataclasses.dataclass

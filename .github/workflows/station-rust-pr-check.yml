@@ -189,6 +189,16 @@ jobs:
       - name: Test
         run: cargo test --workspace $CARGO_EXCLUDE_LIBCAMERA --locked --no-fail-fast
 
+      - name: Test station_py over TCP and Mesh
+        env:
+          STATION_PY_BINARY: target/debug/station
+        run: |
+          cargo build --locked -p station
+          python3 -m venv target/station-py
+          target/station-py/bin/python -m unittest -v software.station.shared.station_py.test_connections
+          target/station-py/bin/python -m pip install -r software/station/shared/station_py/requirements-mesh.txt
+          target/station-py/bin/python -m unittest -v software.station.shared.station_py.test_connections
+
       # Each feature alone, and none, so the cfg branches off the default set compile.
       - name: Check feature combinations
         run: |

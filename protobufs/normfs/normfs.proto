@@ -40,6 +40,8 @@ message SetupResponse {
     uint64 version = 1;
     bytes  instance_id_bytes = 2;
     string instance_id = 3;
+    // Public 48-byte Mesh identity for connecting to this endpoint.
+    bytes  mesh_peer_id = 4;
 }
 
 message PingRequest {
