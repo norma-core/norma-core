@@ -97,6 +97,9 @@ LEMMA_BLOCK = "/*@ axiomatic SampleValue {"
 # property list, are the evidence for this group. One run of all three ran out of memory,
 # and so did the first split once the walk helpers had grown the context; the three slowest
 # goals of split 1 (sample_path_pre, sample_init_iter, seg_out_shapes) now run in 2 and 3.
+# With the walk-state facts in the context split 2 ran out of memory too; its three slowest
+# goals (seg_fk_shape_fields, sample_path_fk_kept, sample_path_pre) now run in split 4.
+# check_pair_walk carries the walk state from the iteration head across the same calls.
 CHECK_PAIR_SAMPLING = {
     "check_pair_sampling_1": (
         "pair_order",
@@ -137,12 +140,10 @@ CHECK_PAIR_SAMPLING = {
         "seg_fk_origins",
         "seg_fk_axes",
         "seg_fk_model",
-        "seg_fk_shape_fields",
         "seg_fk_shape_vertices",
         "seg_fk_shapes",
         "sample_q_kept",
         "sample_ends_kept",
-        "sample_path_fk_kept",
         "sample_path_fk",
         "step_model",
         "step_pair_shapes",
@@ -154,7 +155,6 @@ CHECK_PAIR_SAMPLING = {
         "sample_path_here",
         "sample_anchor",
         "sample_anchor_cells",
-        "sample_path_pre",
     ),
     "check_pair_sampling_3": (
         "low_layout",
@@ -186,6 +186,24 @@ CHECK_PAIR_SAMPLING = {
         "sample_low_kept",
         "sample_init_iter",
         "seg_out_shapes",
+    ),
+    "check_pair_sampling_4": (
+        "seg_fk_shape_fields",
+        "sample_path_fk_kept",
+        "sample_path_pre",
+    ),
+    "check_pair_walk": (
+        "pair_walk_fk_apart",
+        "iter_cells",
+        "seg_out_walk",
+        "seg_q_walk",
+        "seg_fk_walk",
+        "step_walk",
+        "low_walk",
+        "high_walk",
+        "walk_iter_kept",
+        "walk_iter_cells",
+        "walk_iter_state",
     ),
 }
 # Each mutation must leave the named property unproved. Properties are proved from the
@@ -695,7 +713,7 @@ def check_pair_sampling(args, build, sources, inputs, before):
     passed = unchanged and all(result["passed"] for result in results.values())
     report = {
         "passed": passed,
-        "scope": "check_pair sampling group only; check_pair is not proved as a whole",
+        "scope": "check_pair sampling and walk groups only; check_pair is not proved as a whole",
         "whole_motion_proof": False,
         "source_unchanged": unchanged,
         "results": results,
