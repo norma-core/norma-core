@@ -346,6 +346,8 @@ export const METHODS = {
       'It is a question, written to the station\'s command queue for its solver alone, so it does not stand behind Motion; it is not a change, and has no receipt. ' +
       'The answer has `position` (`x`, `y`, `z`, metres) of the model\'s point (kinematics.models says what it is) and `quaternion` ([x, y, z, w], of unit length with w not negative) of its tip link, both in the frame of the model\'s base link as its description has it, which is the robot\'s own frame and not the bench\'s; and the joints it was asked at. A place it answers is one kinematics.solve takes. ' +
       'A joint may lie a little past its range (0.1 rad), as a servo reads there. Nothing is solved and no collision is checked: it says where the description puts the point, not that the robot may stand so. ' +
+      'It is the measuring step of calibrating a space: with the tip set by hand on a known point of the bench, of a camera\'s view or of a fixture, "robot" answers where that point is in the robot\'s own frame; several such points, with where each is known to be, are what the robot\'s place in that space is worked out from. That working out is not done here, and no call does it. ' +
+      'A place it answers is as true as the description and the servos\' calibration are: it is worked from the joints as read, not measured at the tip. ' +
       'Refused, with why, where the station has no solver or no such model, what is asked is malformed or further outside a joint\'s range, the robot named has not the model\'s joints or one of them is not read, the station rejected the command or had too many waiting, or it recorded no result in 10 s',
   },
   'dogzilla.list': {

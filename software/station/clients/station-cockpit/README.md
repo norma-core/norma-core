@@ -399,6 +399,12 @@ there. It knows nothing else on the bench. A solve moves nothing and needs no
 base link frame. `atDeg` takes a pose by joint names in place of a robot. It
 solves nothing and checks no collision.
 
+It is the measuring step of calibrating a space: with the tip set on a point
+whose place is known, it says where that point is in the robot's frame. The
+robot's place in the space is worked out from several such pairs, which no
+call does. A place answered is as true as the description and the servos'
+calibration, not a measurement at the tip.
+
 ## DOGZILLA
 
 A station with the `yahboom-dogzilla-lite` driver reports each DOGZILLA on its
