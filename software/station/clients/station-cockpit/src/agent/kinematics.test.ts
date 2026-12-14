@@ -124,6 +124,53 @@ describe('kinematics.models', () => {
   });
 });
 
+describe('kinematics.pose', () => {
+  const posed = (): kinematics.IResult => ({ status: kinematics.Status.S_POSE, positionM: [0.12345, -0.2, 0.3], quaternionXyzw: [0, 0, 0.6, 0.8] });
+
+  it('asks where a robot stands by its joints as read, and says the place and the turn in the base link frame', async () => {
+    const station = stationOf(posed);
+    const said = result(await kinematicsCall('kinematics.pose', { model: 'lamp', robot: 'Lamp' }, worldOf(station), undefined, QUICK));
+    expect(station.sent[0]).toMatchObject({ modelId: 'lamp', positionM: [], quaternionXyzw: [], seed: [], start: [], toolOffsetM: [] });
+    expect(station.sent[0]!.joints[0]).toBeCloseTo(50 * RAD, 9);
+    expect(station.wrote).toEqual(['commands']);
+    expect(said).toMatchObject({ site: 'bench-a', model: 'lamp', status: 'pose', robot: 'Lamp', position: { x: 0.12345, y: -0.2, z: 0.3 }, quaternion: [0, 0, 0.6, 0.8], baseLink: 'base', tipLink: 'head' });
+    expect(said.joints).toMatchObject([{ name: 'shoulder', kind: 'revolute', deg: 50 }]);
+    expect(said.words).toBe(
+      "as Lamp stands, lamp's point (on head) is at x 0.1235, y -0.2000, z 0.3000, in metres in the frame of base, the model's base link, and head is turned [0.0000, 0.0000, 0.6000, 0.8000] (x, y, z, w). Joints: shoulder 50.0°. This is the description worked forward by the station; nothing was solved, checked for collision, or moved.",
+    );
+  });
+
+  it('takes a pose said by joint names, a tool point, and a joint a little past its range', async () => {
+    const station = stationOf(posed);
+    const said = result(await kinematicsCall('kinematics.pose', { model: 'arm', atDeg: { yaw: 93, lift: 0 }, toolX: 0, toolY: 0.1, toolZ: 0 }, worldOf(station), undefined, QUICK));
+    expect(station.sent[0]!.joints[0]).toBeCloseTo(93 * RAD, 9);
+    expect(station.sent[0]).toMatchObject({ modelId: 'arm', toolOffsetM: [0, 0.1, 0] });
+    expect(said.words).toContain("at the pose given, arm's tool point is at");
+    expect(said.robot).toBeUndefined();
+  });
+
+  it('refuses before anything is sent what it can judge itself, and says what the station refused', async () => {
+    const station = stationOf(posed);
+    const world = worldOf(station);
+    const ask = async (params: unknown): Promise<string> => refusal(await kinematicsCall('kinematics.pose', params, world, undefined, QUICK));
+    expect(await ask(null)).toBe('kinematics.pose takes { "model", "robot" or "atDeg", "toolX"?, "toolY"?, "toolZ"? }');
+    expect(await ask({ model: 'crane', robot: 'Lamp' })).toBe('"model" is one of the models the station solves for, as kinematics.models gives them: lamp, arm');
+    expect(await ask({ model: 'lamp' })).toBe('the pose asked about is said once: "robot", as it stands now, or "atDeg"');
+    expect(await ask({ model: 'lamp', robot: 'Lamp', atDeg: { shoulder: 10 } })).toBe('the pose asked about is said once: "robot", as it stands now, or "atDeg"');
+    expect(await ask({ model: 'arm', atDeg: { yaw: 0 } })).toBe('"atDeg" is a pose of arm: every joint by its name to its angle in degrees (metres for one that slides): "yaw", "lift"; it leaves out "lift"');
+    expect(await ask({ model: 'arm', atDeg: { yaw: 120, lift: 0 } })).toBe('the pose given is outside the range of yaw (120.0°, of -90.0° to 90.0°)');
+    expect(await ask({ model: 'arm', robot: 'Lamp' })).toContain('Lamp has no joint "yaw" of arm');
+    expect(await ask({ model: 'lamp', robot: 'Lamp', x: 1 })).toContain('not "x"');
+    expect(station.sent).toEqual([]);
+
+    const rejected = stationOf(() => ({ status: kinematics.Status.S_REJECTED, error: 'joints must have 1 values' }));
+    expect(refusal(await kinematicsCall('kinematics.pose', { model: 'lamp', robot: 'Lamp' }, worldOf(rejected), undefined, QUICK))).toBe('the station rejected the command: joints must have 1 values');
+    // A station from before the question answers it as a solve it cannot make.
+    const older = stationOf(() => ({ status: kinematics.Status.S_CONVERGED, joints: [0.1] }));
+    expect(refusal(await kinematicsCall('kinematics.pose', { model: 'lamp', robot: 'Lamp' }, worldOf(older), undefined, QUICK))).toBe('the station answered no pose (converged); it may be older than this question');
+  });
+});
+
 describe('kinematics.solve', () => {
   it('answers the joints by name in degrees, as servos.plan takes a pose, with Motion off', async () => {
     const station = stationOf(converged([30 * RAD, -10 * RAD]));

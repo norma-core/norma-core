@@ -290,6 +290,7 @@ export function agentGuide({ url, key, server }: GuideInput): string {
     '- **It moves nothing, and needs no Motion.** It is a question written to the station\'s queue for its solver alone. The answer\'s `status` is `converged` (with `toDeg`, joints by name in degrees), `collision` (with the two parts that would touch, and how far along the motion) or `no-convergence`, which does not show the place is out of reach. A collision asked again answers the same: ask for another place, another turn, or a way in two moves.',
     '- **To move there**, give `toDeg` to `servos_plan`, see its plan, and move that with `servos_pose`. The plan is the console\'s own and is checked its own way; the two agree on the pose at the end.',
     '- The station\'s check knows the robot and its table, and nothing else on the bench: not what stands there, what is held, or a cable.',
+    '- **The other way**, `kinematics_pose` says where joints put a model\'s point and how they turn its tip link: `"robot"`, as it stands now, or `"atDeg"`, a pose by joint names. It answers `position` (metres) and `quaternion` (`[x, y, z, w]`) in the model\'s base link frame, the frame `kinematics_solve` takes a place in. Use it to learn where a robot\'s tip is, as when marking out the space it works in. Nothing is solved, checked or moved.',
     '',
     '## Wi-Fi lamps',
     '',

@@ -1,6 +1,7 @@
 /**
- * What an agent may ask of a station's inverse kinematics: which models it
- * solves for, and the joints that put a model's tip at a place.
+ * What an agent may ask of a station's kinematics: which models it solves
+ * for, the joints that put a model's tip at a place, and the place joints
+ * put it at.
  *
  * The station solves, in C that is partly proved; nothing here does, and
  * `servos.plan` stays the console's own arithmetic. The two meet in degrees
@@ -19,11 +20,13 @@
 
 import {
   kinematicsQueues,
+  poseKinematics,
   readKinematicsModels,
   solveKinematics,
   type KinematicsAsked,
   type KinematicsAvoid,
   type KinematicsModel,
+  type KinematicsPoseAsked,
   type KinematicsQueues,
   type KinematicsResult,
   type KinematicsTiming,
@@ -41,6 +44,8 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 
 /** Every field kinematics.solve takes. */
 const SOLVE_FIELDS = ['model', 'x', 'y', 'z', 'quaternion', 'robot', 'fromDeg', 'avoid', 'toolX', 'toolY', 'toolZ'] as const;
+/** Every field kinematics.pose takes. */
+const POSE_FIELDS = ['model', 'robot', 'atDeg', 'toolX', 'toolY', 'toolZ'] as const;
 const AVOIDS: readonly KinematicsAvoid[] = ['none', 'self', 'self-and-table'];
 /** How far a pose read off a robot may lie past a joint's range and still be where a motion starts: the station takes 0.1 rad. */
 const PAST_RAD = 0.1;
@@ -128,8 +133,8 @@ function three(asked: Record<string, unknown>, names: readonly [string, string, 
 }
 
 /** A pose for a model, a value a joint in its order, from angles said by joint name; or why it is none. */
-function poseSaid(model: KinematicsModel, said: unknown): number[] | { problem: string } {
-  const form = `"fromDeg" is a pose of ${model.id}: every joint by its name to its angle in degrees (metres for one that slides): ${quoted(model.joints.map((joint) => joint.name))}`;
+function poseSaid(model: KinematicsModel, said: unknown, field: 'fromDeg' | 'atDeg' = 'fromDeg'): number[] | { problem: string } {
+  const form = `"${field}" is a pose of ${model.id}: every joint by its name to its angle in degrees (metres for one that slides): ${quoted(model.joints.map((joint) => joint.name))}`;
   if (!isRecord(said)) {
     return { problem: form };
   }
@@ -252,6 +257,110 @@ function solveAsked(at: SiteWorld, models: readonly KinematicsModel[], params: u
   };
 }
 
+interface PoseAsked {
+  command: KinematicsPoseAsked;
+  model: KinematicsModel;
+  /** The robot whose pose is asked about, by its label; null where the pose was said. */
+  robot: string | null;
+}
+
+/** What a call asks the place of, judged against the station's models before anything is sent; or what is wrong with it, in words. */
+function poseAsked(at: SiteWorld, models: readonly KinematicsModel[], params: unknown): PoseAsked | string {
+  if (!isRecord(params)) {
+    return 'kinematics.pose takes { "model", "robot" or "atDeg", "toolX"?, "toolY"?, "toolZ"? }';
+  }
+  const unknown = Object.keys(params).filter((field) => !(POSE_FIELDS as readonly string[]).includes(field));
+  if (unknown.length > 0) {
+    return `kinematics.pose takes ${quoted(POSE_FIELDS)}; not ${quoted(unknown)}${besideSaid(unknown)}`;
+  }
+  const model = models.find((one) => one.id === params.model);
+  if (!model) {
+    return `"model" is one of the models the station solves for, as kinematics.models gives them: ${modelsSaid(models)}`;
+  }
+  const tool = three(params, ['toolX', 'toolY', 'toolZ'], "a point in the tip link's frame", false);
+  if (tool !== null && 'problem' in tool) {
+    return tool.problem;
+  }
+  if ((params.robot !== undefined) === (params.atDeg !== undefined)) {
+    return 'the pose asked about is said once: "robot", as it stands now, or "atDeg"';
+  }
+  const from = params.robot !== undefined ? poseOfRobot(at, model, params.robot) : poseSaid(model, params.atDeg, 'atDeg');
+  if ('problem' in from) {
+    return from.problem;
+  }
+  const pose = Array.isArray(from) ? from : from.pose;
+  // The station takes a joint a little past its range, as a servo reads there, and no further.
+  const outside = model.joints.filter((joint, index) => pose[index]! < joint.lower - PAST_RAD || pose[index]! > joint.upper + PAST_RAD);
+  if (outside.length > 0) {
+    return `the pose given is outside the range of ${outside.map((joint) => `${joint.name} (${valueSaid(joint.kind, pose[model.joints.indexOf(joint)]!)}, of ${valueSaid(joint.kind, joint.lower)} to ${valueSaid(joint.kind, joint.upper)})`).join(', ')}`;
+  }
+  return { model, robot: Array.isArray(from) ? null : from.robot, command: { model: model.id, joints: pose, ...(tool ? { toolOffset: tool } : {}) } };
+}
+
+/** Where joints put a model's point, in words and as data. */
+function placeOf(at: SiteWorld, asked: PoseAsked, result: KinematicsResult): AgentAnswer {
+  const { model, command } = asked;
+  if (result.status === 'rejected') {
+    return fail(`the station rejected the command: ${result.error || 'it did not say why'}`);
+  }
+  if (result.status === 'busy') {
+    return fail('the station has too many commands waiting; wait a moment and ask again');
+  }
+  if (result.status !== 'pose' || result.positionM === null || result.quaternionXyzw === null) {
+    return fail(`the station answered no pose (${result.status}); it may be older than this question`);
+  }
+  const [x, y, z] = result.positionM;
+  const whose = `${model.id}'s ${command.toolOffset ? 'tool point' : `point (on ${model.tipLink})`}`;
+  const stands = asked.robot ? `as ${asked.robot} stands` : 'at the pose given';
+  const words = [
+    `${stands}, ${whose} is at x ${fmt(x, 4)}, y ${fmt(y, 4)}, z ${fmt(z, 4)}, in metres in the frame of ${model.baseLink}, the model's base link,`,
+    `and ${model.tipLink} is turned [${result.quaternionXyzw.map((part) => fmt(part, 4)).join(', ')}] (x, y, z, w).`,
+    `Joints: ${model.joints.map((joint, index) => `${joint.name} ${valueSaid(joint.kind, command.joints[index]!)}`).join(', ')}.`,
+    'This is the description worked forward by the station; nothing was solved, checked for collision, or moved.',
+  ].join(' ');
+  return ok({
+    site: at.id,
+    model: model.id,
+    status: result.status,
+    words,
+    position: { x, y, z },
+    quaternion: result.quaternionXyzw,
+    baseLink: model.baseLink,
+    tipLink: model.tipLink,
+    joints: model.joints.map((joint, index) => ({
+      name: joint.name,
+      kind: joint.kind,
+      value: command.joints[index]!,
+      ...(joint.kind === 'revolute' ? { deg: Number(fmt(command.joints[index]! * DEG, 2)) } : {}),
+    })),
+    ...(asked.robot ? { robot: asked.robot } : {}),
+  });
+}
+
+/** Asks where joints put a model's point, on a site whose station has a solver. What the call asks is judged before anything is sent. */
+async function poseAt(world: World, params: unknown, site?: string, timing?: KinematicsTiming): Promise<AgentAnswer> {
+  const at = world.site(site);
+  if (!at) {
+    return fail(noSite(world, site));
+  }
+  const models = await modelsOf(at);
+  if ('problem' in models) {
+    return fail(models.problem);
+  }
+  if (models.length === 0) {
+    return fail(`site ${at.id}: its station solves no inverse kinematics`);
+  }
+  const asked = poseAsked(at, models, params);
+  if (typeof asked === 'string') {
+    return fail(asked);
+  }
+  const outcome = await poseKinematics(at.servos(), asked.command, { queues: queuesOf(at), ...(timing ? { timing } : {}) });
+  if (!outcome.ok) {
+    return fail(`${outcome.problem}${outcome.sent ? '' : '; nothing was sent to the station'}`);
+  }
+  return placeOf(at, asked, outcome.result);
+}
+
 /** What a result says was checked, in words. */
 function checkedSaid(result: KinematicsResult): string {
   if (result.pathChecked) {
@@ -337,13 +446,15 @@ async function solve(world: World, params: unknown, site?: string, timing?: Kine
   return answerOf(at, asked, outcome.result);
 }
 
-/** The methods that ask a station's inverse kinematics. `timing` is how long a solve waits, unless a test hurries it. */
+/** The methods that ask a station's kinematics. `timing` is how long a solve waits, unless a test hurries it. */
 export async function kinematicsCall(method: string, params: unknown, world: World, site?: string, timing?: KinematicsTiming): Promise<AgentAnswer> {
   switch (method) {
     case 'kinematics.models':
       return listModels(world, params, site);
     case 'kinematics.solve':
       return solve(world, params, site, timing);
+    case 'kinematics.pose':
+      return poseAt(world, params, site, timing);
     default:
       return fail(`there is no method ${JSON.stringify(method)}`);
   }

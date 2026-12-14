@@ -336,6 +336,18 @@ export const METHODS = {
       'The answer says its `status`: "converged", with the joints in the model\'s order (`joints`) and by name in degrees (`toDeg`, which servos.plan takes as a pose), how near the tip comes (`positionErrorM`, within 3 mm; `angleErrorRad`, within 2 degrees) and what was checked; "collision", with the two parts that would touch (`collision`) and how far along the motion (`collisionAt`, 0 to 1); or "no-convergence", which does not show the place is out of reach. ' +
       'Refused, with why, where the station has no solver or no such model, what is asked is malformed or outside a joint\'s range, the robot named has not the model\'s joints, the station rejected the command or had too many waiting, or it recorded no result in 10 s',
   },
+  'kinematics.pose': {
+    params:
+      '{ "model": "elrobot-follower", "robot": "Arm" } or { "model", "atDeg": { every joint by name: degrees }, "toolX"?, "toolY"?, "toolZ"? }. ' +
+      'The pose asked about, said once: "robot", one of the site\'s robots as it stands now, its joints taken by the model\'s names; or "atDeg", every joint of the model by its name to its angle in degrees (metres for one that slides). ' +
+      '"toolX", "toolY", "toolZ": a step from the model\'s point, in the tip link\'s frame, to a point whose place is said in its stead, as the tips of a gripper\'s jaws',
+    what:
+      'asks the site\'s station where joints put a model\'s point and how they turn its tip link: kinematics.solve the other way, and it moves nothing. The station works its description forward; the console only asks and says what it answered. ' +
+      'It is a question, written to the station\'s command queue for its solver alone, so it does not stand behind Motion; it is not a change, and has no receipt. ' +
+      'The answer has `position` (`x`, `y`, `z`, metres) of the model\'s point (kinematics.models says what it is) and `quaternion` ([x, y, z, w], of unit length with w not negative) of its tip link, both in the frame of the model\'s base link as its description has it, which is the robot\'s own frame and not the bench\'s; and the joints it was asked at. A place it answers is one kinematics.solve takes. ' +
+      'A joint may lie a little past its range (0.1 rad), as a servo reads there. Nothing is solved and no collision is checked: it says where the description puts the point, not that the robot may stand so. ' +
+      'Refused, with why, where the station has no solver or no such model, what is asked is malformed or further outside a joint\'s range, the robot named has not the model\'s joints or one of them is not read, the station rejected the command or had too many waiting, or it recorded no result in 10 s',
+  },
   'dogzilla.list': {
     params: `{ "dogzilla"?: one of the site's DOGZILLAs, by its label on the screen ("DOGZILLA Lite") or its key ("dogzilla:…"), ${DETAIL_WORDS} }; the site travels beside the call, and every site is listed where none is named`,
     what:

@@ -1045,6 +1045,12 @@ safety system: a person must watch.
   goes as `seed`, brought inside the joints' ranges. A robot's pose is taken by
   the model's joint names, and a robot that has not all of them is refused:
   nothing guesses which model a robot is.
+- **`kinematics.pose` is the same question the other way**, through
+  `poseKinematics`: joints go, and the station answers where they put the
+  model's point and how they turn its tip link. It too is a read, not in
+  `MOTION`. Its pose is `robot`, as it stands, or `atDeg`; a joint may lie 0.1
+  rad past its range, as the station takes it, and no collision is checked.
+  The quaternion is the station's: nothing here works a description forward.
 - **The queues are found beside the results queue** the station's latest frame
   shows (`queuesOf`), under its prefix; under none where the frame shows no
   such queue.

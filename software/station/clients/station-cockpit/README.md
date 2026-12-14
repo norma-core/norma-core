@@ -393,6 +393,12 @@ there. It knows nothing else on the bench. A solve moves nothing and needs no
 **Motion**: its answer gives the joints by name in degrees (`toDeg`), which
 `servos.plan` takes as a pose.
 
+`kinematics.pose` asks the other way: `{ "model": "elrobot-follower", "robot":
+"Arm" }` answers where the robot's joints, as it stands, put the model's point
+(`position`, metres) and how they turn its tip link (`quaternion`), in the same
+base link frame. `atDeg` takes a pose by joint names in place of a robot. It
+solves nothing and checks no collision.
+
 ## DOGZILLA
 
 A station with the `yahboom-dogzilla-lite` driver reports each DOGZILLA on its
