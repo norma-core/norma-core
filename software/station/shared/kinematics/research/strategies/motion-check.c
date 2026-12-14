@@ -673,7 +673,6 @@
 /* walk_side and walk_direction: the shape facts across the local arrays and the stores go
  * through motion_kept, the locals apart through motion_local_apart; the direction cells are read
  * through the stores and havocs cell by cell. */
-/*@ proof motion_kept: walk_gap_low, walk_gap_high; */
 /* As motion_kept, but every definition is opened before any prover runs: the context holds
  * the shape facts of both operands at three states, and a prover try at each level costs
  * more than the whole proof. What is left goes to motion_kept. */
@@ -696,7 +695,7 @@
       \prover("alt-ergo","cvc5",10),
       motion_kept;
 */
-/*@ proof walk_kept: walk_gap_second, find_first, find_second; */
+/*@ proof walk_kept: find_first, find_second; */
 /* The shape facts at the end of walk_direction, past a store and two havocs. Only the shape
  * hypothesis of the operand in the goal is opened and the others are cleared: opening them
  * all exceeds the depth. The requires list high before low, and \incontext takes the first. */
@@ -737,6 +736,46 @@
 */
 /*@ proof walk_end_first: direction_first; */
 /*@ proof walk_end_second: direction_second; */
+/* walk_side's shape facts across the local initializers and the first gap, one shape per
+ * goal as at the end of walk_direction (requires high before low). Only the apart facts of
+ * the point are opened, not the outputs of the side; not filtered, as Wp.filter drops the
+ * allocation facts of the local point. */
+/*@ strategy side_end_first:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(side_end_drop));
+*/
+/*@ strategy side_end_drop:
+      \tactic("Wp.clear", \incontext(h:P_motion_placed((..))), \select(h), \children(side_end_hyp));
+*/
+/*@ strategy side_end_hyp:
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(side_end_strip));
+*/
+/*@ strategy side_end_second:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(side_end_keep));
+*/
+/*@ strategy side_end_keep:
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(side_end_strip));
+*/
+/*@ strategy side_end_strip:
+      \tactic("Wp.clear", \incontext(h:P_motion_placed((..))), \select(h), \children(side_end_strip)),
+      side_end_open;
+*/
+/*@ strategy side_end_open:
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(side_end_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(side_end_open)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(side_end_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(side_end_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_extent((..))), \children(side_end_open)),
+      \tactic("Wp.split", \goal(g), \children(side_end_open)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(side_end_open)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(side_end_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(side_end_open)),
+      side_end_leaf;
+*/
+/*@ strategy side_end_leaf:
+      \prover("alt-ergo","cvc5",30);
+*/
+/*@ proof side_end_first: walk_gap_low, walk_gap_second_low; */
+/*@ proof side_end_second: walk_gap_high, walk_gap_second_high; */
 /*@ proof motion_local_apart: walk_gap_point; */
 /*@ strategy walk_cells:
       \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g), \children(walk_cells)),
