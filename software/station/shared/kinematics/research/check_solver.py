@@ -371,7 +371,9 @@ def solver_stages():
         ),
         "trace-full-retarget": (
             ("fk_links_full_retarget",),
-            replace(LEMMA, active=("fk_links_prefix_retarget", "fk_trace_inputs_parts")),
+            replace(
+                LEMMA, active=("fk_links_prefix_retarget", "fk_trace_inputs_parts")
+            ),
         ),
         "trace-endpoint-retarget": (
             ("fk_endpoint_trace_retarget",),
@@ -399,7 +401,11 @@ def solver_stages():
         ),
         "pose-reals": (("pose_real_value",), LEMMA),
         "frame-values": (
-            ("solve_frame_origin_budget", "solve_frame_origin_value", "solve_frame_tip_value"),
+            (
+                "solve_frame_origin_budget",
+                "solve_frame_origin_value",
+                "solve_frame_tip_value",
+            ),
             fk.Recipe(
                 ("converged-trace.c", "frame_values"),
                 active=(
@@ -545,8 +551,10 @@ LEMMA_CONTROLS = {
         "accept-result-bridge",
         "acceptance_result_bridge",
         "nc_acceptance.c",
-        "      acceptance_position_square(actual,target) <=\n"
-        "        (position-chain_position)*(position-chain_position) &&",
+        (
+            "      acceptance_position_square(actual,target) <=\n"
+            "        (position-chain_position)*(position-chain_position) &&"
+        ),
         "      acceptance_position_square(actual,target) <= position*position &&",
     ),
 }
@@ -651,7 +659,9 @@ def solver_plan():
     )
     # The workspace value witnesses the by-value trace; the strategy names it.
     plan["fk_endpoint_capture"] = fk.Recipe(
-        ("converged-trace.c", "trace_capture"), provers="qed,alt-ergo,z3,cvc5,tip", timeout=15
+        ("converged-trace.c", "trace_capture"),
+        provers="qed,alt-ergo,z3,cvc5,tip",
+        timeout=15,
     )
     # nc_ik_solve's phases and the wrappers that give them block footprints.
     inputs = ("solve_frame_inputs",)
@@ -1087,7 +1097,9 @@ def main():
     for name, (stage, lemma, *mutation) in LEMMA_CONTROLS.items():
         if args.only or args.lemmas or args.functions:
             break
-        result = fk.run(args, build / name, stages[stage][1], properties=(lemma,), mutation=mutation)
+        result = fk.run(
+            args, build / name, stages[stage][1], properties=(lemma,), mutation=mutation
+        )
         result["rejected"] = (
             result["clean"]
             and result["selected"]

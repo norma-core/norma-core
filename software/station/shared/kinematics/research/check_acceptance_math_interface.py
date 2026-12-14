@@ -183,18 +183,15 @@ def check_converged(header, c, lean):
         "fk_links_prefix",
     )
     require(
-        compact(lean_body(lean, "TracePrefix"))
-        == compact(EXPECTED_LEAN_PREFIX),
+        compact(lean_body(lean, "TracePrefix")) == compact(EXPECTED_LEAN_PREFIX),
         "TracePrefix",
     )
     require(
-        compact(c_body(header, "solve_converged_trace"))
-        == compact(EXPECTED_CONVERGED),
+        compact(c_body(header, "solve_converged_trace")) == compact(EXPECTED_CONVERGED),
         "solve_converged_trace",
     )
     require(
-        compact(lean_body(lean, "ConvergedTrace"))
-        == compact(EXPECTED_LEAN_CONVERGED),
+        compact(lean_body(lean, "ConvergedTrace")) == compact(EXPECTED_LEAN_CONVERGED),
         "ConvergedTrace",
     )
     # The value forms repeat the pointer forms with the endpoint as a value.
@@ -265,9 +262,7 @@ def check_converged(header, c, lean):
 
 
 def inductive_text(text, name):
-    matches = re.findall(
-        "inductive " + name + "\\{L\\}.*?\\n    \\}", text, re.DOTALL
-    )
+    matches = re.findall("inductive " + name + "\\{L\\}.*?\\n    \\}", text, re.DOTALL)
     require(len(matches) == 1, name)
     return matches[0]
 
@@ -315,9 +310,13 @@ def check_held(header):
     trace = c_body(header, "solve_converged_trace")
     for old, new in [
         ("fk_links_prefix(m,q,l,", "fk_links_result(m,r,l,"),
-        ("acceptance_result_value(m,q,target,actual,cr,cp,tr,chord,position,angle)",
-         "acceptance_result_held(m,r,target,actual,cr,cp,tr,chord,"
-         "r.position_error,r.angle_error)"),
+        (
+            "acceptance_result_value(m,q,target,actual,cr,cp,tr,chord,position,angle)",
+            (
+                "acceptance_result_held(m,r,target,actual,cr,cp,tr,chord,"
+                "r.position_error,r.angle_error)"
+            ),
+        ),
     ]:
         require(trace.count(old) == 1, old)
         trace = trace.replace(old, new)
