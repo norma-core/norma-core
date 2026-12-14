@@ -73,6 +73,18 @@ mesh:
 }
 
 #[test]
+fn base64url_peer_ids_can_start_with_a_hyphen() {
+    let peer = NodeId([0xf8; 48]);
+    let id = peer.to_b64url();
+    assert!(id.starts_with('-'));
+    let config = args(&["--mesh-listen", LISTEN, "--mesh-allow-peer", &id])
+        .resolve(None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(config.access, MeshAccess::Only(vec![peer]));
+}
+
+#[test]
 fn a_bad_allow_list_cannot_open_access() {
     let yaml = r#"listen: "127.0.0.1:0"
 allow-peers: []"#;

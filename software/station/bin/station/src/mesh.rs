@@ -12,7 +12,7 @@ pub(super) struct MeshArgs {
     mesh_listen: Option<SocketAddr>,
 
     /// Restrict queue access to these IDs (repeatable). '*' allows every authenticated peer.
-    #[arg(long, value_name = "NODE_ID|*")]
+    #[arg(long, value_name = "NODE_ID|*", allow_hyphen_values = true)]
     mesh_allow_peer: Vec<String>,
 
     /// Add a UDP relay for discovery and fallback (repeatable).
