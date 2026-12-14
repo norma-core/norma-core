@@ -832,6 +832,101 @@
       \prover("alt-ergo","cvc5",20);
 */
 /*@ proof motion_quotient: motion_quotient_upper, motion_quotient_lower; */
+/* The walk fields across one write group of check_pair's iteration: the out stores, the q of
+ * sample_path, the stores of nc_fk, one placement. Then chained and transferred by lemma. Not
+ * filtered: Wp.filter drops the allocation facts that keep the local walk apart from out. */
+/*@ strategy walk_seg:
+      \tactic("Wp.clear", \incontext(h:P_sample_placement((..))), \select(h), \children(walk_seg)),
+      \tactic("Wp.clear", \incontext(h:P_scene_placement((..))), \select(h), \children(walk_seg)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_compose((..))), \select(h), \children(walk_seg)),
+      \tactic("Wp.unfold", \goal(g:P_walk_fields_kept((..))), \select(g), \children(walk_seg)),
+      walk_seg_peel;
+*/
+/*@ strategy walk_seg_peel:
+      \tactic("Wp.havoc", \ingoal(e:memcpy(memcpy(m,a,u,a,2),b,v,b,12)[q]), \select(e), \children(walk_seg_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,192)[q]), \select(e), \children(walk_seg_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,48)[q]), \select(e), \children(walk_seg_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,16)[q]), \select(e), \children(walk_seg_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,12)[q]), \select(e), \children(walk_seg_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,2)[q]), \select(e), \children(walk_seg_peel)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(walk_seg_peel)),
+      \tactic("Wp.split", \goal(g), \children(walk_seg_peel)),
+      \prover("alt-ergo","cvc5",10);
+*/
+/*@ proof walk_seg: seg_out_walk, seg_q_walk, low_walk, high_walk; */
+/* Across nc_fk the walk is kept apart by walk_fk_apart, one fact per cell and store region,
+ * asserted once before the loop; each cell is peeled off the three store sizes of nc_fk with
+ * its separation side goal closed by one of these facts. */
+/*@ strategy walk_fk_seg:
+      \tactic("Wp.clear", \incontext(h:P_sample_placement((..))), \select(h), \children(walk_fk_seg)),
+      \tactic("Wp.clear", \incontext(h:P_scene_placement((..))), \select(h), \children(walk_fk_seg)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_compose((..))), \select(h), \children(walk_fk_seg)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_fk_apart((..))), \select(h), \children(walk_fk_seg)),
+      \tactic("Wp.unfold", \goal(g:P_walk_fields_kept((..))), \select(g), \children(walk_fk_peel)),
+      walk_fk_peel;
+*/
+/*@ strategy walk_fk_peel:
+      \tactic("Wp.split", \goal(a && b), \children(walk_fk_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,192)[q]), \select(e), \children(walk_fk_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,48)[q]), \select(e), \children(walk_fk_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,12)[q]), \select(e), \children(walk_fk_peel)),
+      \prover("alt-ergo","cvc5",10);
+*/
+/*@ proof walk_fk_seg: seg_fk_walk; */
+/*@ strategy walk_fk_cells:
+      \tactic("Wp.lemma", \goal(P_walk_fk_apart(w,k)), \param("lemma","walk_fk_apart_cells"),
+        \param("P1",w), \param("P2",k), \children(walk_fk_cells)),
+      \prover("alt-ergo","cvc5",10);
+*/
+/*@ proof walk_fk_cells: pair_walk_fk_apart; */
+/*@ strategy walk_fk_apart_lemma:
+      \tactic("Wp.unfold", \goal(g:P_walk_fk_apart((..))), \select(g), \children(walk_fk_apart_lemma)),
+      \tactic("Wp.split", \goal(a && b), \children(walk_fk_apart_lemma)),
+      \prover("alt-ergo","cvc5",10);
+*/
+/*@ proof walk_fk_apart_lemma: walk_fk_apart_cells; */
+/* The walk facts of the iteration head carried to here. walk_fields_kept is opened in the
+ * context, so that Qed reduces its reads through the constant-offset stores of the placement
+ * calls, and the goal is opened and split cell by cell. Wp.filter would drop the facts at the
+ * earlier labels, so the sequent is only cleared of the placement facts. */
+/*@ strategy walk_carry:
+      \tactic("Wp.clear", \incontext(h:P_sample_placement((..))), \select(h), \children(walk_carry)),
+      \tactic("Wp.clear", \incontext(h:P_scene_placement((..))), \select(h), \children(walk_carry)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_compose((..))), \select(h), \children(walk_carry)),
+      \tactic("Wp.clear", \incontext(h:P_budget_value_complete((..))), \select(h), \children(walk_carry)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_fields_kept((..))), \select(h), \children(walk_carry)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_cells((..))), \select(h), \children(walk_carry)),
+      \tactic("Wp.unfold", \goal(g:P_walk_cells((..))), \select(g), \children(walk_carry)),
+      \tactic("Wp.unfold", \goal(g:P_walk_fields_kept((..))), \select(g), \children(walk_carry)),
+      \tactic("Wp.unfold", \goal(g:P_walk_phase((..))), \select(g), \children(walk_carry)),
+      \tactic("Wp.unfold", \goal(g:P_walk_pair((..))), \select(g), \children(walk_carry)),
+      \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g), \children(walk_carry)),
+      \tactic("Wp.split", \goal(a && b), \children(walk_carry)),
+      \prover("alt-ergo","cvc5",10);
+*/
+/*@ proof walk_carry: step_walk, walk_iter_kept, walk_iter_cells; */
+/* The walk state as flat cell facts at the iteration head, and back from the cells at the
+ * placement end, both at one label, by walk_cells_from_state and walk_state_from_cells. */
+/*@ strategy walk_cells_label:
+      \tactic("Wp.clear", \incontext(h:P_sample_placement((..))), \select(h), \children(walk_cells_label)),
+      \tactic("Wp.clear", \incontext(h:P_scene_placement((..))), \select(h), \children(walk_cells_label)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_compose((..))), \select(h), \children(walk_cells_label)),
+      \tactic("Wp.clear", \incontext(h:P_budget_value_complete((..))), \select(h), \children(walk_cells_label)),
+      \tactic("Wp.split", \goal(a && b), \children(walk_cells_label)),
+      \prover("alt-ergo","cvc5",10);
+*/
+/*@ proof walk_cells_label: walk_iter_state; */
+/*@ strategy walk_cells_head:
+      \tactic("Wp.lemma", \goal(P_walk_cells(i,f,n,k,c)), \param("lemma","walk_cells_from_state"),
+        \param("P1",i), \param("P2",f), \param("P3",n), \param("P4",k), \param("P5",c),
+        \children(walk_cells_parts)),
+      \prover("alt-ergo","cvc5",10);
+*/
+/*@ strategy walk_cells_parts:
+      \tactic("Wp.split", \goal(a && b), \children(walk_cells_parts)),
+      \prover("alt-ergo","cvc5",10);
+*/
+/*@ proof walk_cells_head: iter_cells; */
 /* Finiteness of the free step's division and product: the asserted bounds state that they
  * fit, and motion_division_finite / motion_product_finite conclude. */
 /*@ strategy advance_finite:

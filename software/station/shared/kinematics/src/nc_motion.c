@@ -95,14 +95,14 @@ static double path_value(double start, double goal, double s) {
     return x < low ? low : (x > high ? high : x);
 }
 
-/*@ requires count <= 16;
-    requires \valid_read(start+(0..count-1)) && \initialized(start+(0..count-1));
-    requires \valid_read(goal+(0..count-1)) && \initialized(goal+(0..count-1));
-    requires \forall integer i; 0 <= i < count ==> \is_finite(start[i]) && \is_finite(goal[i]) &&
+/*@ requires sample_in_1: count <= 16;
+    requires sample_in_2: \valid_read(start+(0..count-1)) && \initialized(start+(0..count-1));
+    requires sample_in_3: \valid_read(goal+(0..count-1)) && \initialized(goal+(0..count-1));
+    requires sample_in_4: \forall integer i; 0 <= i < count ==> \is_finite(start[i]) && \is_finite(goal[i]) &&
       -1e6 <= start[i] <= 1e6 && -1e6 <= goal[i] <= 1e6;
-    requires \is_finite(s) && 0 <= s <= 1;
-    requires \valid(q+(0..15));
-    requires \separated(q+(0..15),start+(0..count-1)) &&
+    requires sample_in_5: \is_finite(s) && 0 <= s <= 1;
+    requires sample_in_6: \valid(q+(0..15));
+    requires sample_in_7: \separated(q+(0..15),start+(0..count-1)) &&
       \separated(q+(0..15),goal+(0..count-1));
     terminates \true; exits \false;
     assigns q[0..15];
@@ -155,24 +155,24 @@ static int moves(const pair_motion *pair, const double *start, const double *goa
     return 0;
 }
 
-/*@ requires \valid(pair) && \valid_read(pair->low) && \valid_read(pair->high);
-    requires \initialized(&pair->low) && \initialized(&pair->high) && \initialized(&pair->radius);
-    requires \initialized(&pair->low->link) && \initialized(&pair->high->link);
-    requires \initialized(pair->high->local.p+(0..2));
-    requires \valid_read(m) && \initialized(&m->count) && m->count <= 16;
-    requires -1 <= pair->low->link < pair->high->link < m->count;
-    requires \is_finite(pair->radius) && 0 <= pair->radius <= 5e6;
-    requires translation_bounded(&pair->high->local,1e6);
-    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
+/*@ requires travel_in_1: \valid(pair) && \valid_read(pair->low) && \valid_read(pair->high);
+    requires travel_in_2: \initialized(&pair->low) && \initialized(&pair->high) && \initialized(&pair->radius);
+    requires travel_in_3: \initialized(&pair->low->link) && \initialized(&pair->high->link);
+    requires travel_in_4: \initialized(pair->high->local.p+(0..2));
+    requires travel_in_5: \valid_read(m) && \initialized(&m->count) && m->count <= 16;
+    requires travel_in_6: -1 <= pair->low->link < pair->high->link < m->count;
+    requires travel_in_7: \is_finite(pair->radius) && 0 <= pair->radius <= 5e6;
+    requires travel_in_8: translation_bounded(&pair->high->local,1e6);
+    requires travel_in_9: \forall integer j; pair->low->link < j <= pair->high->link ==>
       \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
       translation_bounded(&m->joints[j].origin,1e6);
-    requires \valid_read(start+(0..15)) && \valid_read(goal+(0..15));
-    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
+    requires travel_in_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15));
+    requires travel_in_11: \forall integer j; pair->low->link < j <= pair->high->link ==>
       \initialized(start+j) && \initialized(goal+j) && \is_finite(start[j]) &&
       \is_finite(goal[j]) && -1e6 <= start[j] <= 1e6 && -1e6 <= goal[j] <= 1e6;
-    requires \separated(pair,m) && \separated(pair,pair->low) && \separated(pair,pair->high) &&
+    requires travel_in_12: \separated(pair,m) && \separated(pair,pair->low) && \separated(pair,pair->high) &&
       \separated(pair,start+(0..15)) && \separated(pair,goal+(0..15));
-    requires \separated(m->joints+(0..15), &__fc_errno) &&
+    requires travel_in_13: \separated(m->joints+(0..15), &__fc_errno) &&
       \separated(&pair->high->local, &__fc_errno);
     terminates \true; exits \false;
     assigns pair->rate, pair->drift;
@@ -1153,16 +1153,16 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
         \separated(p,s->shape->mesh.vertices[j]+(0..2)));
 */
 
-/*@ requires motion_placed((placed_shape*)low);
-    requires motion_placed((placed_shape*)high);
-    requires motion_ready((placed_shape*)low);
-    requires motion_ready((placed_shape*)high);
-    requires \valid_read(d+(0..2)) && \initialized(d+(0..2)) && \separated(d+(0..2),&__fc_errno);
-    requires \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]);
-    requires \valid(sum) && \valid(radius) && \separated(sum,radius);
-    requires \separated(sum,d+(0..2)) && \separated(radius,d+(0..2));
-    requires motion_slot((placed_shape*)low,sum) && motion_slot((placed_shape*)high,sum);
-    requires motion_slot((placed_shape*)low,radius) && motion_slot((placed_shape*)high,radius);
+/*@ requires gap_in_1: motion_placed((placed_shape*)low);
+    requires gap_in_2: motion_placed((placed_shape*)high);
+    requires gap_in_3: motion_ready((placed_shape*)low);
+    requires gap_in_4: motion_ready((placed_shape*)high);
+    requires gap_in_5: \valid_read(d+(0..2)) && \initialized(d+(0..2)) && \separated(d+(0..2),&__fc_errno);
+    requires gap_in_6: \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]);
+    requires gap_in_7: \valid(sum) && \valid(radius) && \separated(sum,radius);
+    requires gap_in_8: \separated(sum,d+(0..2)) && \separated(radius,d+(0..2));
+    requires gap_in_9: motion_slot((placed_shape*)low,sum) && motion_slot((placed_shape*)high,sum);
+    requires gap_in_10: motion_slot((placed_shape*)low,radius) && motion_slot((placed_shape*)high,radius);
     terminates \true; exits \false;
     assigns *sum, *radius;
     ensures pair_gap_status: \result == 0 || \result == 1;
@@ -1401,14 +1401,14 @@ static void overlap_aim(double d[3], const overlap_state *s)
 
 /* Replace d by the direction of least overlap among 54 fixed to the shapes, if that is better.
  * They include the face normals of boxes, so the depth below a table is accurate. */
-/*@ requires motion_placed((placed_shape*)low);
-    requires motion_placed((placed_shape*)high);
-    requires motion_ready((placed_shape*)low);
-    requires motion_ready((placed_shape*)high);
-    requires \valid(d+(0..2)) && motion_direction(d,4);
-    requires motion_output((placed_shape*)low,d) && motion_output((placed_shape*)high,d);
-    requires \valid(sum) && \initialized(sum) && \is_finite(*sum) && -1.4e10 <= *sum;
-    requires \separated(sum,d+(0..2));
+/*@ requires overlap_in_1: motion_placed((placed_shape*)low);
+    requires overlap_in_2: motion_placed((placed_shape*)high);
+    requires overlap_in_3: motion_ready((placed_shape*)low);
+    requires overlap_in_4: motion_ready((placed_shape*)high);
+    requires overlap_in_5: \valid(d+(0..2)) && motion_direction(d,4);
+    requires overlap_in_6: motion_output((placed_shape*)low,d) && motion_output((placed_shape*)high,d);
+    requires overlap_in_7: \valid(sum) && \initialized(sum) && \is_finite(*sum) && -1.4e10 <= *sum;
+    requires overlap_in_8: \separated(sum,d+(0..2));
     terminates \true; exits \false;
     assigns d[0..2], *sum;
     ensures overlap_range: motion_direction(d,4) && \initialized(sum) && \is_finite(*sum) &&
@@ -2163,20 +2163,136 @@ typedef struct {
         -1e6 <= start[j] <= 1e6 && -1e6 <= goal[j] <= 1e6;
 */
 
+/* The walk fields that the sample and placement calls of an iteration do not write, unchanged
+ * from A to B: everything but the placed poses and allowances. Carried across one write group
+ * at a time, as the model and the shapes are. In a block so that only goals that name these
+ * predicates receive the lemmas. It contains no axioms. */
+/*@ axiomatic WalkKept {
+    predicate walk_fields_kept{A,B}(pair_walk *k) =
+      (\at(\initialized(&k->s),A) ==> \at(\initialized(&k->s),B)) &&
+        (\at(\is_finite(k->s),A) <==> \at(\is_finite(k->s),B)) &&
+        \at((real)k->s,A) == \at((real)k->s,B) &&
+      (\at(\initialized(&k->least),A) ==> \at(\initialized(&k->least),B)) &&
+        (\at(\is_finite(k->least),A) <==> \at(\is_finite(k->least),B)) &&
+        \at((real)k->least,A) == \at((real)k->least,B) &&
+      (\at(\initialized(&k->contact),A) ==> \at(\initialized(&k->contact),B)) &&
+      \at(k->contact,A) == \at(k->contact,B) &&
+      (\at(\initialized(&k->pair.radius),A) ==> \at(\initialized(&k->pair.radius),B)) &&
+        (\at(\is_finite(k->pair.radius),A) <==> \at(\is_finite(k->pair.radius),B)) &&
+        \at((real)k->pair.radius,A) == \at((real)k->pair.radius,B) &&
+      (\at(\initialized(&k->pair.rate),A) ==> \at(\initialized(&k->pair.rate),B)) &&
+        (\at(\is_finite(k->pair.rate),A) <==> \at(\is_finite(k->pair.rate),B)) &&
+        \at((real)k->pair.rate,A) == \at((real)k->pair.rate,B) &&
+      (\at(\initialized(&k->pair.drift),A) ==> \at(\initialized(&k->pair.drift),B)) &&
+        (\at(\is_finite(k->pair.drift),A) <==> \at(\is_finite(k->pair.drift),B)) &&
+        \at((real)k->pair.drift,A) == \at((real)k->pair.drift,B) &&
+      \at(k->pair.low,A) == \at(k->pair.low,B) && \at(k->pair.high,A) == \at(k->pair.high,B) &&
+      \at(k->low.shape,A) == \at(k->low.shape,B) && \at(k->high.shape,A) == \at(k->high.shape,B) &&
+      (\at(\initialized(&k->direction[0]),A) ==> \at(\initialized(&k->direction[0]),B)) &&
+        (\at(\is_finite(k->direction[0]),A) <==> \at(\is_finite(k->direction[0]),B)) &&
+        \at((real)k->direction[0],A) == \at((real)k->direction[0],B) &&
+      (\at(\initialized(&k->direction[1]),A) ==> \at(\initialized(&k->direction[1]),B)) &&
+        (\at(\is_finite(k->direction[1]),A) <==> \at(\is_finite(k->direction[1]),B)) &&
+        \at((real)k->direction[1],A) == \at((real)k->direction[1],B) &&
+      (\at(\initialized(&k->direction[2]),A) ==> \at(\initialized(&k->direction[2]),B)) &&
+        (\at(\is_finite(k->direction[2]),A) <==> \at(\is_finite(k->direction[2]),B)) &&
+        \at((real)k->direction[2],A) == \at((real)k->direction[2],B) &&
+      (\at(\initialized(&k->fixed[0]),A) ==> \at(\initialized(&k->fixed[0]),B)) &&
+        (\at(\is_finite(k->fixed[0]),A) <==> \at(\is_finite(k->fixed[0]),B)) &&
+        \at((real)k->fixed[0],A) == \at((real)k->fixed[0],B) &&
+      (\at(\initialized(&k->fixed[1]),A) ==> \at(\initialized(&k->fixed[1]),B)) &&
+        (\at(\is_finite(k->fixed[1]),A) <==> \at(\is_finite(k->fixed[1]),B)) &&
+        \at((real)k->fixed[1],A) == \at((real)k->fixed[1],B) &&
+      (\at(\initialized(&k->fixed[2]),A) ==> \at(\initialized(&k->fixed[2]),B)) &&
+        (\at(\is_finite(k->fixed[2]),A) <==> \at(\is_finite(k->fixed[2]),B)) &&
+        \at((real)k->fixed[2],A) == \at((real)k->fixed[2],B);
+    lemma walk_fields_chain{A,B,C}: \forall pair_walk *k;
+      walk_fields_kept{A,B}(k) && walk_fields_kept{B,C}(k) ==> walk_fields_kept{A,C}(k);
+    lemma walk_phase_kept{A,B}: \forall pair_walk *k;
+      walk_fields_kept{A,B}(k) && walk_phase{A}(k) ==> walk_phase{B}(k);
+    lemma walk_pair_kept{A,B}: \forall pair_walk *k;
+      walk_fields_kept{A,B}(k) && walk_pair{A}(k) ==> walk_pair{B}(k);
+    lemma walk_direction_kept{A,B}: \forall pair_walk *k, real bound;
+      walk_fields_kept{A,B}(k) && motion_direction{A}(\at(&k->direction[0],A),bound) ==>
+      motion_direction{B}(\at(&k->direction[0],A),bound);
+    lemma walk_fixed_kept{A,B}: \forall pair_walk *k, real bound;
+      walk_fields_kept{A,B}(k) && motion_direction{A}(\at(&k->fixed[0],A),bound) ==>
+      motion_direction{B}(\at(&k->fixed[0],A),bound);
+    predicate walk_cells{L}(pair_walk *k, integer first) =
+      \initialized(&k->s) && \is_finite(k->s) && 0 <= k->s <= 1 &&
+      \initialized(&k->contact) && (k->contact == 0 || k->contact == 1) &&
+      \initialized(&k->least) && \is_finite(k->least) &&
+        -1.4e10 <= k->least <= (double)NC_MOTION_START_OVERLAP &&
+      \initialized(&k->direction[0]) && \is_finite(k->direction[0]) && \abs((real)k->direction[0]) <= 64 &&
+      \initialized(&k->direction[1]) && \is_finite(k->direction[1]) && \abs((real)k->direction[1]) <= 64 &&
+      \initialized(&k->direction[2]) && \is_finite(k->direction[2]) && \abs((real)k->direction[2]) <= 64 &&
+      \initialized(&k->fixed[0]) && \is_finite(k->fixed[0]) && \abs((real)k->fixed[0]) <= 12.2 &&
+      \initialized(&k->fixed[1]) && \is_finite(k->fixed[1]) && \abs((real)k->fixed[1]) <= 12.2 &&
+      \initialized(&k->fixed[2]) && \is_finite(k->fixed[2]) && \abs((real)k->fixed[2]) <= 12.2 &&
+      (first == 0 ==> \initialized(&k->pair.radius) && \initialized(&k->pair.rate) &&
+        \initialized(&k->pair.drift) && \is_finite(k->pair.radius) &&
+        0 <= k->pair.radius <= 5e6 && \is_finite(k->pair.rate) && 1e-301 <= k->pair.rate <= 4e15 &&
+        \is_finite(k->pair.drift) && 0 <= k->pair.drift <= 2);
+    lemma walk_cells_from_state{L}: \forall pair_walk *k, integer first;
+      walk_phase(k) && motion_direction(&k->direction[0],64) &&
+      motion_direction(&k->fixed[0],12.2) && (first == 0 ==> walk_pair(k)) ==>
+      walk_cells(k,first);
+    lemma walk_state_from_cells{L}: \forall pair_walk *k, integer first;
+      walk_cells(k,first) ==> walk_phase(k) && motion_direction(&k->direction[0],64) &&
+      motion_direction(&k->fixed[0],12.2) &&
+      (first == 0 ==> walk_pair(k));
+    predicate walk_fk_apart(nc_ik_workspace *w, pair_walk *k) =
+      \separated(w->links+(0..15),&k->s) && \separated(&w->end,&k->s) &&
+        \separated(((double *)w->axes)+(0..47),&k->s) && \separated(((double *)w->origins)+(0..47),&k->s) &&
+      \separated(w->links+(0..15),&k->least) && \separated(&w->end,&k->least) &&
+        \separated(((double *)w->axes)+(0..47),&k->least) && \separated(((double *)w->origins)+(0..47),&k->least) &&
+      \separated(w->links+(0..15),&k->contact) && \separated(&w->end,&k->contact) &&
+        \separated(((double *)w->axes)+(0..47),&k->contact) && \separated(((double *)w->origins)+(0..47),&k->contact) &&
+      \separated(w->links+(0..15),&k->pair.radius) && \separated(&w->end,&k->pair.radius) &&
+        \separated(((double *)w->axes)+(0..47),&k->pair.radius) && \separated(((double *)w->origins)+(0..47),&k->pair.radius) &&
+      \separated(w->links+(0..15),&k->pair.rate) && \separated(&w->end,&k->pair.rate) &&
+        \separated(((double *)w->axes)+(0..47),&k->pair.rate) && \separated(((double *)w->origins)+(0..47),&k->pair.rate) &&
+      \separated(w->links+(0..15),&k->pair.drift) && \separated(&w->end,&k->pair.drift) &&
+        \separated(((double *)w->axes)+(0..47),&k->pair.drift) && \separated(((double *)w->origins)+(0..47),&k->pair.drift) &&
+      \separated(w->links+(0..15),&k->pair.low) && \separated(&w->end,&k->pair.low) &&
+        \separated(((double *)w->axes)+(0..47),&k->pair.low) && \separated(((double *)w->origins)+(0..47),&k->pair.low) &&
+      \separated(w->links+(0..15),&k->pair.high) && \separated(&w->end,&k->pair.high) &&
+        \separated(((double *)w->axes)+(0..47),&k->pair.high) && \separated(((double *)w->origins)+(0..47),&k->pair.high) &&
+      \separated(w->links+(0..15),&k->low.shape) && \separated(&w->end,&k->low.shape) &&
+        \separated(((double *)w->axes)+(0..47),&k->low.shape) && \separated(((double *)w->origins)+(0..47),&k->low.shape) &&
+      \separated(w->links+(0..15),&k->high.shape) && \separated(&w->end,&k->high.shape) &&
+        \separated(((double *)w->axes)+(0..47),&k->high.shape) && \separated(((double *)w->origins)+(0..47),&k->high.shape) &&
+      \separated(w->links+(0..15),&k->direction[0]) && \separated(&w->end,&k->direction[0]) &&
+        \separated(((double *)w->axes)+(0..47),&k->direction[0]) && \separated(((double *)w->origins)+(0..47),&k->direction[0]) &&
+      \separated(w->links+(0..15),&k->direction[1]) && \separated(&w->end,&k->direction[1]) &&
+        \separated(((double *)w->axes)+(0..47),&k->direction[1]) && \separated(((double *)w->origins)+(0..47),&k->direction[1]) &&
+      \separated(w->links+(0..15),&k->direction[2]) && \separated(&w->end,&k->direction[2]) &&
+        \separated(((double *)w->axes)+(0..47),&k->direction[2]) && \separated(((double *)w->origins)+(0..47),&k->direction[2]) &&
+      \separated(w->links+(0..15),&k->fixed[0]) && \separated(&w->end,&k->fixed[0]) &&
+        \separated(((double *)w->axes)+(0..47),&k->fixed[0]) && \separated(((double *)w->origins)+(0..47),&k->fixed[0]) &&
+      \separated(w->links+(0..15),&k->fixed[1]) && \separated(&w->end,&k->fixed[1]) &&
+        \separated(((double *)w->axes)+(0..47),&k->fixed[1]) && \separated(((double *)w->origins)+(0..47),&k->fixed[1]) &&
+      \separated(w->links+(0..15),&k->fixed[2]) && \separated(&w->end,&k->fixed[2]) &&
+        \separated(((double *)w->axes)+(0..47),&k->fixed[2]) && \separated(((double *)w->origins)+(0..47),&k->fixed[2]);
+    lemma walk_fk_apart_cells: \forall nc_ik_workspace *w, pair_walk *k;
+      \separated(w,k) ==> walk_fk_apart(w,k);
+    }
+*/
+
 /* The FK evidence of one sample by value, so that it outlives the workspace. Ghost: absent
  * from the object. */
 /*@ ghost
-  /@ requires \valid_read(m) && \initialized(&m->count) && 1 <= m->count <= 16;
+  /@ requires capture_in_1: \valid_read(m) && \initialized(&m->count) && 1 <= m->count <= 16;
      requires capture_ready: (\forall integer j; 0 <= j < m->count ==>
          \initialized(m->joints[j].origin.r+(0..8)) && \initialized(m->joints[j].origin.p+(0..2)) &&
          \initialized(m->joints[j].axis+(0..2)) && \initialized(&m->joints[j].kind));
-     requires \valid_read(q+(0..15)) && \initialized(q+(0..m->count-1));
-     requires \valid_read(w) && (\forall integer k; 0 <= k < m->count ==>
+     requires capture_in_2: \valid_read(q+(0..15)) && \initialized(q+(0..m->count-1));
+     requires capture_in_3: \valid_read(w) && (\forall integer k; 0 <= k < m->count ==>
        \initialized(w->links[k].r+(0..8)) && \initialized(w->links[k].p+(0..2)));
-     requires \separated(m+(..),&__fc_errno) && \separated(q+(..),&__fc_errno) &&
+     requires capture_in_4: \separated(m+(..),&__fc_errno) && \separated(q+(..),&__fc_errno) &&
        \separated(w+(..),&__fc_errno);
      requires capture_trace: fk_trace_prefix((nc_model*)m,(double*)q,(nc_ik_workspace*)w,m->count);
-     requires \valid_read(start+(0..m->count-1)) && \valid_read(goal+(0..m->count-1));
+     requires capture_in_5: \valid_read(start+(0..m->count-1)) && \valid_read(goal+(0..m->count-1));
      requires capture_path: motion_path_sampled((double*)start,(double*)goal,(double*)q,s,m->count);
      terminates \true; exits \false;
      assigns \nothing;
@@ -2259,17 +2375,17 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
 
 /* The direction along which the pair is measured at this sample. Only its size is claimed:
  * the certificate of pair_gap holds for any direction. */
-/*@ requires \valid(walk);
+/*@ requires direction_in_1: \valid(walk);
     requires direction_high: motion_placed(&walk->high);
     requires direction_low: motion_placed(&walk->low);
-    requires \initialized(&walk->contact) && (walk->contact == 0 || walk->contact == 1);
-    requires motion_direction(&walk->direction[0],64) && motion_direction(&walk->fixed[0],12.2);
-    requires walk_base((double*)base) && \separated(base+(0..8),walk);
-    requires \valid(d+(0..2)) && \separated(d+(0..2),walk) && \separated(d+(0..2),base+(0..8)) &&
+    requires direction_in_2: \initialized(&walk->contact) && (walk->contact == 0 || walk->contact == 1);
+    requires direction_in_3: motion_direction(&walk->direction[0],64) && motion_direction(&walk->fixed[0],12.2);
+    requires direction_in_4: walk_base((double*)base) && \separated(base+(0..8),walk);
+    requires direction_in_5: \valid(d+(0..2)) && \separated(d+(0..2),walk) && \separated(d+(0..2),base+(0..8)) &&
       \separated(d+(0..2),&__fc_errno);
-    requires motion_output(&walk->low,&walk->direction[0]) &&
+    requires direction_in_6: motion_output(&walk->low,&walk->direction[0]) &&
       motion_output(&walk->high,&walk->direction[0]);
-    requires motion_apart(&walk->low,d) && motion_apart(&walk->high,d);
+    requires direction_in_7: motion_apart(&walk->low,d) && motion_apart(&walk->high,d);
     terminates \true; exits \false;
     assigns walk->direction[0..2], d[0..2];
     ensures direction_kept: motion_direction(&walk->direction[0],64);
@@ -2348,15 +2464,15 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
       \initialized(p) && \is_finite(*p) && -bound <= *p <= bound;
 */
 
-/*@ requires \valid(walk) && \valid(out) && \separated(walk,out);
-    requires walk_base((double*)base) && \separated(base+(0..8),walk) &&
+/*@ requires contact_in_1: \valid(walk) && \valid(out) && \separated(walk,out);
+    requires contact_in_2: walk_base((double*)base) && \separated(base+(0..8),walk) &&
       \separated(base+(0..8),out);
-    requires \valid_read(d+(0..2)) && motion_direction((double*)d,4) &&
+    requires contact_in_3: \valid_read(d+(0..2)) && motion_direction((double*)d,4) &&
       \separated(d+(0..2),walk) && \separated(d+(0..2),out) &&
       \separated(d+(0..2),&__fc_errno);
-    requires \separated(walk,&__fc_errno) && \separated(out,&__fc_errno);
-    requires \is_finite(sum) && -1.4e10 <= sum;
-    requires \initialized(&out->contacts) && out->contacts < 4294967295u;
+    requires contact_in_4: \separated(walk,&__fc_errno) && \separated(out,&__fc_errno);
+    requires contact_in_5: \is_finite(sum) && -1.4e10 <= sum;
+    requires contact_in_6: \initialized(&out->contacts) && out->contacts < 4294967295u;
     terminates \true; exits \false;
     assigns walk->contact, walk->least, walk->direction[0..2], walk->fixed[0..2], out->contacts;
     ensures contact_status: \result == 0 || \result == 1;
@@ -2407,12 +2523,12 @@ static int walk_contact(pair_walk *walk, const double *base, const double d[3], 
 /* Accept the interval from walk->s that the gap along d certifies, and move past it. With
  * contact, the interval may overlap by CONTACT_LIMIT and |d| is at least 0.999; otherwise
  * it is apart. rate is at least 1e-301, so both steps are finite. */
-/*@ requires \valid(walk) && walk_pair(walk) && walk_phase(walk) && walk->s < 1;
-    requires \valid_read(d+(0..2)) && motion_direction((double*)d,64);
-    requires \separated(walk,d+(0..2)) && \separated(walk,&__fc_errno) &&
+/*@ requires advance_in_1: \valid(walk) && walk_pair(walk) && walk_phase(walk) && walk->s < 1;
+    requires advance_in_2: \valid_read(d+(0..2)) && motion_direction((double*)d,64);
+    requires advance_in_3: \separated(walk,d+(0..2)) && \separated(walk,&__fc_errno) &&
       \separated(d+(0..2),&__fc_errno);
-    requires \is_finite(sum) && -1.4e10 <= sum;
-    requires \is_finite(radius);
+    requires advance_in_4: \is_finite(sum) && -1.4e10 <= sum;
+    requires advance_in_5: \is_finite(radius);
     terminates \true; exits \false;
     assigns walk->s, walk->least;
     ensures advance_status: \result == 0 || \result == 1;
@@ -2598,6 +2714,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
           motion_shape_fk_apart{Pre}((nc_shape*)b,w); */
     /*@ assert pair_model_walk_apart: motion_model_walk_apart((nc_model*)m,&walk); */
     /*@ assert pair_links_walk_apart: motion_links_walk_apart(w,&walk); */
+    /*@ assert pair_walk_fk_apart: walk_fk_apart(w,&walk); */
     /*@ assert pair_shape_walk_apart: motion_shape_fields_walk_apart((nc_shape*)a,&walk) &&
           motion_shape_fields_walk_apart((nc_shape*)b,&walk) &&
           motion_shape_vertices_walk_apart{Pre}((nc_shape*)a,&walk) &&
@@ -2638,6 +2755,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         double q[NC_IK_MAX_DOF], d[3], sum = 0.0, radius = 0.0;
         const double *base;
         /*@ ghost Iter: ; */
+        /*@ assert iter_cells: walk_cells(&walk,first); */
         /*@ assert sample_path_iter: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
         /*@ assert iter_inputs: motion_model_kept{Here,Pre}((nc_model*)m) &&
               motion_shape_kept{Here,Pre}((nc_shape*)walk.low.shape) &&
@@ -2664,6 +2782,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               motion_shape_kept{Here,Iter}((nc_shape*)b); */
         /*@ assert out_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
               motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
+        /*@ assert seg_out_walk: walk_fields_kept{Iter,Here}(&walk); */
         sample_path(m->count, start, goal, walk.s, q);
         /*@ assert sample_count: m->count == \at(m->count,Iter); */
         /*@ assert sample_fk_cells: motion_model_cells((nc_model*)m); */
@@ -2701,6 +2820,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               motion_shape_vertices_kept_at{Here,Sample,Pre}((nc_shape*)b); */
         /*@ assert seg_q_shapes: motion_shape_kept{Here,Sample}((nc_shape*)a) &&
               motion_shape_kept{Here,Sample}((nc_shape*)b); */
+        /*@ assert seg_q_walk: walk_fields_kept{Sample,Here}(&walk); */
         if (!nc_fk(m, q, w))
             return NC_MOTION_BLOCKED;
         /*@ assert seg_fk_scalars: motion_model_scalars_kept{Here,Sampled}((nc_model*)m); */
@@ -2713,6 +2833,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               motion_shape_vertices_kept_at{Here,Sampled,Pre}((nc_shape*)b); */
         /*@ assert seg_fk_shapes: motion_shape_kept{Here,Sampled}((nc_shape*)a) &&
               motion_shape_kept{Here,Sampled}((nc_shape*)b); */
+        /*@ assert seg_fk_walk: walk_fields_kept{Sampled,Here}(&walk); */
+        /*@ assert step_walk: walk_fields_kept{Iter,Here}(&walk); */
         /*@ assert sample_q_kept: \forall integer j; 0 <= j < m->count ==>
               \is_finite(q[j]) && q[j] == \at(q[j],Sampled); */
         /*@ assert sample_ends_kept: walk.s == \at(walk.s,Sampled) &&
@@ -2780,6 +2902,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert step_high: motion_model_kept{Here,LowCall}((nc_model*)m) &&
               walk.high.shape == \at(walk.high.shape,LowCall) &&
               motion_shape_kept{Here,LowCall}((nc_shape*)walk.high.shape); */
+        /*@ assert low_walk: walk_fields_kept{LowCall,Here}(&walk); */
         /*@ ghost HighCall: ; */
         /*@ assert placed_inputs: budget_value_inputs{Here,Here}((nc_model*)m,&q[0],v); */
         /*@ assert placed_local: fk_pose_numeric_equal{Here,Here}((nc_pose*)&walk.high.shape->local); */
@@ -2815,6 +2938,12 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               \at((real)walk.low.allowance[1],HighCall) == walk.low.allowance[1]; */
         /*@ assert sample_low_kept: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk.low.shape,
               walk.low.world,walk.low.allowance[0],walk.low.allowance[1]); */
+        /*@ assert high_walk: walk_fields_kept{HighCall,Here}(&walk); */
+        /*@ assert walk_iter_kept: walk_fields_kept{Iter,Here}(&walk); */
+        /*@ assert walk_iter_cells: walk_cells(&walk,first); */
+        /*@ assert walk_iter_state: walk_phase(&walk) &&
+              motion_direction(&walk.direction[0],64) && motion_direction(&walk.fixed[0],12.2) &&
+              (first == 0 ==> walk_pair(&walk)); */
         /* nc_pair_projection needs pose quality, which placement does not prove: checked as
          * nc_scene_check does. A world-fixed shape has no link pose to check. */
         if (!nc_pose_valid(&walk.low.world) || !nc_pose_valid(&walk.high.world) ||
