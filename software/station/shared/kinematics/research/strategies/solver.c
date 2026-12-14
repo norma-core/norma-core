@@ -393,6 +393,16 @@
       end_frame_leaf;
 */
 /*@ proof result_open: solve_end_result; */
+/* The model inputs from return back to entry: the frame lemma with its
+ * operands named from the goal; the solver frame gives its premises. */
+/*@ strategy model_inputs_apply:
+      \tactic("Wp.lemma", \goal(P_solve_model_inputs(fb,ib,fa,ia,m)),
+        \param("lemma","solve_frame_model_inputs"), \param("P1",fb), \param("P2",ib),
+        \param("P3",fa), \param("P4",ia), \param("P5",m),
+        \children(trace_inputs_premises)),
+      solver_leaf;
+*/
+/*@ proof model_inputs_apply: solve_end_inputs; */
 /*@ strategy solve_cut_long:
       \prover("alt-ergo","z3","cvc5",60),
       solve_cut_goal;
