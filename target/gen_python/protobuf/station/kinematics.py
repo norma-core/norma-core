@@ -24,6 +24,7 @@ class Status(enum.IntEnum):
     S_NUMERIC_FAILURE = 4
     S_REJECTED = 5
     S_BUSY = 6
+    S_POSE = 7
 
 class JointKind(enum.IntEnum):
     JK_UNSUPPORTED = 0
@@ -47,6 +48,7 @@ class Command:
     start: typing.Optional[list[float]] = None
     avoid: Avoid = Avoid(0)
     tool_offset_m: typing.Optional[list[float]] = None
+    joints: typing.Optional[list[float]] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -86,6 +88,13 @@ class Command:
             res += 1 + (((self.avoid.value | 1).bit_length() + 6) // 7)
         if self.tool_offset_m:
             arr = self.tool_offset_m
+            if len(arr) == 1:
+                res += 1 + 8
+            elif len(arr) > 1:
+                packed_size = len(arr) * 8
+                res += 1 + (((packed_size | 1).bit_length() + 6) // 7) + packed_size
+        if self.joints:
+            arr = self.joints
             if len(arr) == 1:
                 res += 1 + 8
             elif len(arr) > 1:
@@ -152,6 +161,15 @@ class Command:
                 target.append_bytes_tag(7, packed_size)
                 for v in arr:
                     target.append_float64_without_tag(v)
+        if self.joints:
+            arr = self.joints
+            if len(arr) == 1:
+                target.append_float64(8, arr[0])
+            elif len(arr) > 1:
+                packed_size = len(arr) * 8
+                target.append_bytes_tag(8, packed_size)
+                for v in arr:
+                    target.append_float64_without_tag(v)
 
 
 class CommandReader:
@@ -168,6 +186,8 @@ class CommandReader:
         self._avoid: Avoid = Avoid(0)
         self._tool_offset_m_offsets: typing.Optional[list[int]] = None
         self._tool_offset_m_wires: typing.Optional[list[gremlin.ProtoWireType]] = None
+        self._joints_offsets: typing.Optional[list[int]] = None
+        self._joints_wires: typing.Optional[list[gremlin.ProtoWireType]] = None
 
         if not src:
             return
@@ -239,6 +259,18 @@ class CommandReader:
                         self._tool_offset_m_wires = []
                     self._tool_offset_m_offsets.append(offset)
                     self._tool_offset_m_wires.append(tag.wire)
+                    if tag.wire == gremlin.ProtoWireType.BYTES:
+                        length_result = self._buf.read_varint(offset)
+                        offset += length_result.size + length_result.value
+                    else:
+                        result = self._buf.read_float64(offset)
+                        offset += result.size
+                case 8:
+                    if self._joints_offsets is None:
+                        self._joints_offsets = []
+                        self._joints_wires = []
+                    self._joints_offsets.append(offset)
+                    self._joints_wires.append(tag.wire)
                     if tag.wire == gremlin.ProtoWireType.BYTES:
                         length_result = self._buf.read_varint(offset)
                         offset += length_result.size + length_result.value
@@ -344,6 +376,24 @@ class CommandReader:
             return result
         return []
 
+    def get_joints(self) -> list[float]:
+        if self._joints_offsets:
+            result: list[float] = []
+            for start_offset, wire_type in zip(self._joints_offsets, self._joints_wires):
+                if wire_type == gremlin.ProtoWireType.BYTES:
+                    length_result = self._buf.read_varint(start_offset)
+                    offset = start_offset + length_result.size
+                    end_offset = offset + length_result.value
+                    while offset < end_offset:
+                        value_result = self._buf.read_float64(offset)
+                        result.append(value_result.value)
+                        offset += value_result.size
+                else:
+                    value_result = self._buf.read_float64(start_offset)
+                    result.append(value_result.value)
+            return result
+        return []
+
 
 @dataclasses.dataclass
 class Result:
@@ -363,6 +413,8 @@ class Result:
     path_checked: bool = False
     collision: typing.Optional[list[typing.Optional[bytes]]] = None
     collision_at: float = 0.0
+    position_m: typing.Optional[list[float]] = None
+    quaternion_xyzw: typing.Optional[list[float]] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -412,6 +464,20 @@ class Result:
                     res += 1
         if self.collision_at != 0.0:
             res += 10
+        if self.position_m:
+            arr = self.position_m
+            if len(arr) == 1:
+                res += 2 + 8
+            elif len(arr) > 1:
+                packed_size = len(arr) * 8
+                res += 2 + (((packed_size | 1).bit_length() + 6) // 7) + packed_size
+        if self.quaternion_xyzw:
+            arr = self.quaternion_xyzw
+            if len(arr) == 1:
+                res += 2 + 8
+            elif len(arr) > 1:
+                packed_size = len(arr) * 8
+                res += 2 + (((packed_size | 1).bit_length() + 6) // 7) + packed_size
         return res
 
     def encode(self) -> bytes:
@@ -465,6 +531,24 @@ class Result:
                     target.append_bytes_size_with_tag(b'\xa2\x01', 0)
         if self.collision_at != 0.0:
             target.append_float64(b'\xa9\x01', self.collision_at)
+        if self.position_m:
+            arr = self.position_m
+            if len(arr) == 1:
+                target.append_float64(22, arr[0])
+            elif len(arr) > 1:
+                packed_size = len(arr) * 8
+                target.append_bytes_tag(22, packed_size)
+                for v in arr:
+                    target.append_float64_without_tag(v)
+        if self.quaternion_xyzw:
+            arr = self.quaternion_xyzw
+            if len(arr) == 1:
+                target.append_float64(23, arr[0])
+            elif len(arr) > 1:
+                packed_size = len(arr) * 8
+                target.append_bytes_tag(23, packed_size)
+                for v in arr:
+                    target.append_float64_without_tag(v)
 
 
 class ResultReader:
@@ -485,6 +569,10 @@ class ResultReader:
         self._path_checked: bool = False
         self._collision: typing.Optional[list[str]] = None
         self._collision_at: float = 0.0
+        self._position_m_offsets: typing.Optional[list[int]] = None
+        self._position_m_wires: typing.Optional[list[gremlin.ProtoWireType]] = None
+        self._quaternion_xyzw_offsets: typing.Optional[list[int]] = None
+        self._quaternion_xyzw_wires: typing.Optional[list[gremlin.ProtoWireType]] = None
 
         if not src:
             return
@@ -564,6 +652,30 @@ class ResultReader:
                     result = self._buf.read_float64(offset)
                     offset += result.size
                     self._collision_at = result.value
+                case 22:
+                    if self._position_m_offsets is None:
+                        self._position_m_offsets = []
+                        self._position_m_wires = []
+                    self._position_m_offsets.append(offset)
+                    self._position_m_wires.append(tag.wire)
+                    if tag.wire == gremlin.ProtoWireType.BYTES:
+                        length_result = self._buf.read_varint(offset)
+                        offset += length_result.size + length_result.value
+                    else:
+                        result = self._buf.read_float64(offset)
+                        offset += result.size
+                case 23:
+                    if self._quaternion_xyzw_offsets is None:
+                        self._quaternion_xyzw_offsets = []
+                        self._quaternion_xyzw_wires = []
+                    self._quaternion_xyzw_offsets.append(offset)
+                    self._quaternion_xyzw_wires.append(tag.wire)
+                    if tag.wire == gremlin.ProtoWireType.BYTES:
+                        length_result = self._buf.read_varint(offset)
+                        offset += length_result.size + length_result.value
+                    else:
+                        result = self._buf.read_float64(offset)
+                        offset += result.size
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -626,6 +738,42 @@ class ResultReader:
 
     def get_collision_at(self) -> float:
         return self._collision_at
+
+    def get_position_m(self) -> list[float]:
+        if self._position_m_offsets:
+            result: list[float] = []
+            for start_offset, wire_type in zip(self._position_m_offsets, self._position_m_wires):
+                if wire_type == gremlin.ProtoWireType.BYTES:
+                    length_result = self._buf.read_varint(start_offset)
+                    offset = start_offset + length_result.size
+                    end_offset = offset + length_result.value
+                    while offset < end_offset:
+                        value_result = self._buf.read_float64(offset)
+                        result.append(value_result.value)
+                        offset += value_result.size
+                else:
+                    value_result = self._buf.read_float64(start_offset)
+                    result.append(value_result.value)
+            return result
+        return []
+
+    def get_quaternion_xyzw(self) -> list[float]:
+        if self._quaternion_xyzw_offsets:
+            result: list[float] = []
+            for start_offset, wire_type in zip(self._quaternion_xyzw_offsets, self._quaternion_xyzw_wires):
+                if wire_type == gremlin.ProtoWireType.BYTES:
+                    length_result = self._buf.read_varint(start_offset)
+                    offset = start_offset + length_result.size
+                    end_offset = offset + length_result.value
+                    while offset < end_offset:
+                        value_result = self._buf.read_float64(offset)
+                        result.append(value_result.value)
+                        offset += value_result.size
+                else:
+                    value_result = self._buf.read_float64(start_offset)
+                    result.append(value_result.value)
+            return result
+        return []
 
 
 @dataclasses.dataclass

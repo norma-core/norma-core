@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MockStation } from '../test/mock-station.js';
 import { History } from './history.js';
-import { kinematicsModels, kinematicsQueues, readKinematicsModels, solveKinematics, type KinematicsStation } from './kinematics.js';
+import { kinematicsModels, kinematicsQueues, poseKinematics, readKinematicsModels, solveKinematics, type KinematicsStation } from './kinematics.js';
 import { NormFsClient } from './normfs.js';
 import { commands, kinematics } from './proto/proto.js';
 
@@ -63,8 +63,21 @@ describe('kinematics', () => {
       3,
     );
     const outcome = await solveKinematics(solver, { model: 'arm', position: [0.1, 0.2, 0.3], start: [0, 0], avoid: 'self', toolOffset: [0, 0.1, 0] }, { timing: FAST });
-    expect(outcome).toMatchObject({ ok: true, result: { status: 'converged', joints: [0.1, 0.2], positionErrorM: 0.001, angleErrorRad: null, pathChecked: true, collisionAt: null } });
-    expect(asked).toMatchObject({ modelId: 'arm', positionM: [0.1, 0.2, 0.3], quaternionXyzw: [], start: [0, 0], avoid: kinematics.Avoid.A_SELF, toolOffsetM: [0, 0.1, 0] });
+    expect(outcome).toMatchObject({ ok: true, result: { status: 'converged', joints: [0.1, 0.2], positionM: null, quaternionXyzw: null, positionErrorM: 0.001, angleErrorRad: null, pathChecked: true, collisionAt: null } });
+    expect(asked).toMatchObject({ modelId: 'arm', positionM: [0.1, 0.2, 0.3], quaternionXyzw: [], start: [0, 0], avoid: kinematics.Avoid.A_SELF, toolOffsetM: [0, 0.1, 0], joints: [] });
+  });
+
+  it('asks for the pose at joints with nothing a solve takes, and reads the pose the station answers', async () => {
+    const station = new MockStation();
+    station.ensureQueue(QUEUES.results);
+    let asked: kinematics.Command | null = null;
+    const solver = await stationWith(station, (command) => {
+      asked = command;
+      return { status: kinematics.Status.S_POSE, modelId: command.modelId, joints: command.joints, positionM: [0.1, 0.2, 0.3], quaternionXyzw: [0, 0, 0, 1] };
+    });
+    const outcome = await poseKinematics(solver, { model: 'arm', joints: [0.1, 0.2], toolOffset: [0, 0.1, 0] }, { timing: FAST });
+    expect(outcome).toMatchObject({ ok: true, result: { status: 'pose', joints: [0.1, 0.2], positionM: [0.1, 0.2, 0.3], quaternionXyzw: [0, 0, 0, 1], positionErrorM: null, collisionChecked: false } });
+    expect(asked).toMatchObject({ modelId: 'arm', joints: [0.1, 0.2], positionM: [], quaternionXyzw: [], seed: [], start: [], avoid: kinematics.Avoid.A_DEFAULT, toolOffsetM: [0, 0.1, 0] });
   });
 
   it('says a station without the results queue has no solver, and sends nothing', async () => {

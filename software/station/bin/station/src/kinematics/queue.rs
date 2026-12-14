@@ -1,4 +1,6 @@
-use super::{Avoid, Catalogue, JointKind, Model, SolveRequest, SolveResponse, SolveStatus};
+use super::{
+    Avoid, Catalogue, ForwardRequest, JointKind, Model, SolveRequest, SolveResponse, SolveStatus,
+};
 use crate::station_proto::kinematics as proto;
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
@@ -197,7 +199,10 @@ fn answer(catalogue: &Catalogue, command_id: Bytes, command: proto::Command) -> 
     let solved = catalogue
         .get(&command.model_id)
         .ok_or_else(|| anyhow::anyhow!("unknown model ID"))
-        .and_then(|model| model.solve(request(&command)?));
+        .and_then(|model| match command.joints.is_empty() {
+            true => model.solve(request(&command)?),
+            false => model.forward(forward_request(&command)?),
+        });
     match solved {
         Ok(response) => result_record(command_id, response),
         Err(e) => unsolved(
@@ -207,6 +212,35 @@ fn answer(catalogue: &Catalogue, command_id: Bytes, command: proto::Command) -> 
             e.to_string(),
         ),
     }
+}
+
+fn tool_offset(command: &proto::Command) -> Result<Option<[f64; 3]>> {
+    match command.tool_offset_m.as_slice() {
+        [] => Ok(None),
+        values => Ok(Some(<[f64; 3]>::try_from(values).map_err(|_| {
+            anyhow::anyhow!("tool_offset_m must have 3 values or none")
+        })?)),
+    }
+}
+
+/// A command with `joints` asks for their pose, and says nothing a solve would take.
+fn forward_request(command: &proto::Command) -> Result<ForwardRequest> {
+    ensure!(
+        command.position_m.is_empty()
+            && command.quaternion_xyzw.is_empty()
+            && command.seed.is_empty()
+            && command.start.is_empty()
+            && command.avoid == proto::Avoid::ADefault as i32,
+        "joints ask for their pose: position_m, quaternion_xyzw, seed, start and avoid must be left out"
+    );
+    ensure!(
+        command.joints.len() <= super::MAX_JOINTS,
+        "too many joint values"
+    );
+    Ok(ForwardRequest {
+        joints: command.joints.clone(),
+        tool_offset_m: tool_offset(command)?,
+    })
 }
 
 fn request(command: &proto::Command) -> Result<SolveRequest> {
@@ -219,13 +253,7 @@ fn request(command: &proto::Command) -> Result<SolveRequest> {
                 .map_err(|_| anyhow::anyhow!("quaternion_xyzw must have 4 values or none"))?,
         ),
     };
-    let tool_offset_m = match command.tool_offset_m.as_slice() {
-        [] => None,
-        values => Some(
-            <[f64; 3]>::try_from(values)
-                .map_err(|_| anyhow::anyhow!("tool_offset_m must have 3 values or none"))?,
-        ),
-    };
+    let tool_offset_m = tool_offset(command)?;
     let avoid = match proto::Avoid::try_from(command.avoid) {
         Ok(proto::Avoid::ADefault) => None,
         Ok(proto::Avoid::ANone) => Some(Avoid::None),
@@ -278,8 +306,17 @@ fn result_record(command_id: Bytes, response: SolveResponse) -> proto::Result {
         SolveStatus::Collision => proto::Status::SCollision,
         SolveStatus::NoConvergence => proto::Status::SNoConvergence,
         SolveStatus::NumericFailure => proto::Status::SNumericFailure,
+        SolveStatus::Pose => proto::Status::SPose,
     };
     proto::Result {
+        position_m: response
+            .pose
+            .map(|pose| pose.position_m.to_vec())
+            .unwrap_or_default(),
+        quaternion_xyzw: response
+            .pose
+            .map(|pose| pose.quaternion_xyzw.to_vec())
+            .unwrap_or_default(),
         joints: response.joints.unwrap_or_default(),
         position_error_m: response.position_error_m,
         angle_error_rad: response.angle_error_rad,
@@ -604,6 +641,63 @@ mod tests {
         assert_eq!(result.status(), proto::Status::SBusy);
         assert_eq!(result.command_id.as_ref(), b"late");
         assert_eq!(result.model_id, "nc-lamp");
+    }
+
+    #[test]
+    fn answers_joints_with_their_pose_and_refuses_them_beside_a_target() {
+        let catalogue = Catalogue::load().unwrap();
+        let joints = vec![0.1, -0.2, 0.3, 0.2, -0.1];
+        let command = proto::Command {
+            model_id: "so101-follower".into(),
+            joints: joints.clone(),
+            ..Default::default()
+        };
+        let result = answer(&catalogue, Bytes::from_static(b"pose"), command.clone());
+        assert_eq!(result.status(), proto::Status::SPose, "{}", result.error);
+        assert_eq!(result.joints, joints);
+        assert_eq!(result.position_m.len(), 3);
+        let norm = result.quaternion_xyzw.iter().map(|v| v * v).sum::<f64>();
+        assert_eq!(result.quaternion_xyzw.len(), 4);
+        assert!((norm - 1.).abs() < 1e-12);
+        assert!(!result.collision_checked && !result.path_checked);
+
+        // The pose it answers is a target the same joints solve.
+        let solved = answer(
+            &catalogue,
+            Bytes::from_static(b"back"),
+            proto::Command {
+                model_id: "so101-follower".into(),
+                position_m: result.position_m.clone(),
+                quaternion_xyzw: result.quaternion_xyzw.clone(),
+                seed: joints.clone(),
+                avoid: proto::Avoid::ANone as i32,
+                ..Default::default()
+            },
+        );
+        assert_eq!(solved.status(), proto::Status::SConverged);
+        assert_eq!(solved.joints, joints);
+        assert_eq!(solved.position_m, result.position_m);
+        assert_eq!(solved.quaternion_xyzw, result.quaternion_xyzw);
+
+        for mixed in [
+            proto::Command {
+                position_m: vec![0.; 3],
+                ..command.clone()
+            },
+            proto::Command {
+                seed: joints.clone(),
+                ..command.clone()
+            },
+            proto::Command {
+                avoid: proto::Avoid::ANone as i32,
+                ..command.clone()
+            },
+        ] {
+            let refused = answer(&catalogue, Bytes::from_static(b"mixed"), mixed);
+            assert_eq!(refused.status(), proto::Status::SRejected);
+            assert!(refused.error.starts_with("joints ask for their pose"));
+            assert!(refused.position_m.is_empty() && refused.joints.is_empty());
+        }
     }
 
     #[test]

@@ -918,7 +918,8 @@ export namespace kinematics {
         S_NO_CONVERGENCE = 3,
         S_NUMERIC_FAILURE = 4,
         S_REJECTED = 5,
-        S_BUSY = 6
+        S_BUSY = 6,
+        S_POSE = 7
     }
 
     /** JointKind enum. */
@@ -952,6 +953,9 @@ export namespace kinematics {
 
         /** Command toolOffsetM */
         toolOffsetM?: (number[]|null);
+
+        /** Command joints */
+        joints?: (number[]|null);
     }
 
     /** Represents a Command. */
@@ -983,6 +987,9 @@ export namespace kinematics {
 
         /** Command toolOffsetM. */
         public toolOffsetM: number[];
+
+        /** Command joints. */
+        public joints: number[];
 
         /**
          * Creates a new Command instance using the specified properties.
@@ -1109,6 +1116,12 @@ export namespace kinematics {
 
         /** Result collisionAt */
         collisionAt?: (number|null);
+
+        /** Result positionM */
+        positionM?: (number[]|null);
+
+        /** Result quaternionXyzw */
+        quaternionXyzw?: (number[]|null);
     }
 
     /** Represents a Result. */
@@ -1164,6 +1177,12 @@ export namespace kinematics {
 
         /** Result collisionAt. */
         public collisionAt?: (number|null);
+
+        /** Result positionM. */
+        public positionM: number[];
+
+        /** Result quaternionXyzw. */
+        public quaternionXyzw: number[];
 
         /**
          * Creates a new Result instance using the specified properties.

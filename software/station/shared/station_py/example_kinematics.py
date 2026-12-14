@@ -1,7 +1,8 @@
 """
-Example: Inverse kinematics through Station
+Example: Kinematics through Station
 
-Lists the built-in models, then solves for a position of the lamp's head.
+Lists the built-in models, solves for a position of the lamp's head, then asks for
+the pose at the joints it got.
 Station needs no extra flag for this; start it with --tcp.
 """
 
@@ -34,6 +35,10 @@ async def main():
     result = await ik.solve("nc-lamp", [0.29909, 0.0, 0.23013])
     if result.get_status() == kinematics.Status.S_CONVERGED:
         logger.info(f"joints: {[round(value, 4) for value in result.get_joints()]}")
+        pose = await ik.forward("nc-lamp", result.get_joints())
+        if pose.get_status() == kinematics.Status.S_POSE:
+            logger.info(f"position: {[round(value, 5) for value in pose.get_position_m()]}")
+            logger.info(f"quaternion: {[round(value, 5) for value in pose.get_quaternion_xyzw()]}")
     else:
         logger.info(f"{result.get_status().name} {result.get_error()}")
     ik.close()

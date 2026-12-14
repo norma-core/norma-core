@@ -1,7 +1,8 @@
-# Inverse kinematics with `station_py`
+# Kinematics with `station_py`
 
 A guide for AI agents, and people, that ask a running Station for joint positions
-that put a robot's tool at a target. Read it before sending the first command.
+that put a robot's tool at a target, or for where the tool is at given joint positions.
+Read it before sending the first command.
 
 **The solver answers questions. It never moves a robot.** A result is a list of
 joint values. Turning them into motor commands is a separate step that you perform
@@ -110,9 +111,39 @@ Every command gets exactly one result. Always check `get_status()` first.
 | `S_REJECTED` | The command was invalid. `get_error()` says why | Fix the request |
 | `S_BUSY` | More than 32 commands were waiting | Wait briefly and send it again |
 
-`get_joints()` is empty for every status except `S_CONVERGED`.
+`get_joints()` is empty for every status except `S_CONVERGED` and `S_POSE`. With
+`S_CONVERGED`, `get_position_m()` and `get_quaternion_xyzw()` give the pose those
+joints reach, which is within the tolerances above of the target.
 `get_collision_checked()` and `get_path_checked()` say which checks actually ran.
 A `KinematicsTimeout` means no result arrived; Station may be down.
+
+## From joints to a pose: `forward`
+
+`forward` is the opposite question: where is the tool when the joints stand at given
+values? Use it to find where a robot is from its measured joints, for example to
+record points while calibrating a workspace.
+
+```python
+result = await ik.forward("so101-follower", [0.1, -0.2, 0.3, 0.2, -0.1])
+if result.get_status() == kinematics.Status.S_POSE:
+    position = result.get_position_m()         # three metres, base frame
+    orientation = result.get_quaternion_xyzw() # unit quaternion, w >= 0
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `model_id` | An ID from the catalogue |
+| `joints` | One value per joint in the model's order, radians or metres |
+| `tool_offset_m` | A point in the tip link's frame to report instead of the model's point |
+| `timeout` | Seconds to wait for the result (default 10) |
+
+- The status is `S_POSE`, or `S_REJECTED` with `get_error()`.
+- The position is that of the model's point (`get_tip_point_m()` in the catalogue). The
+  orientation is that of the tip link; the model's `get_comment()` says how its axes lie.
+- Each joint may pass its limit by 0.1 rad, because measured positions do.
+- Nothing is solved and no collision is checked: both check flags are false.
+- The joints are URDF values, not motor steps; see
+  [From joints to the robot](#from-joints-to-the-robot).
 
 ## Collision checks
 

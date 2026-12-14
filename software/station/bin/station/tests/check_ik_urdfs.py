@@ -146,6 +146,7 @@ STATUS = {
     kinematics.Status.S_NUMERIC_FAILURE: "numeric_failure",
     kinematics.Status.S_REJECTED: "rejected",
     kinematics.Status.S_BUSY: "busy",
+    kinematics.Status.S_POSE: "pose",
 }
 AVOID = {
     None: kinematics.Avoid.A_DEFAULT,
@@ -219,10 +220,39 @@ class Ik:
             "status": status,
             "error": result.get_error(),
             "joints": result.get_joints() if status == "converged" else None,
+            "position_m": result.get_position_m(),
+            "quaternion_xyzw": result.get_quaternion_xyzw(),
             "collision_checked": result.get_collision_checked(),
             "path_checked": result.get_path_checked(),
             "collision": result.get_collision(),
         }
+
+    def forward(self, model_id, joints, tool_offset_m=None):
+        result = self.run(
+            self.helper.forward(
+                model_id, joints, tool_offset_m=tool_offset_m, timeout=30.0
+            )
+        )
+        return {
+            "model_id": result.get_model_id(),
+            "status": STATUS[result.get_status()],
+            "error": result.get_error(),
+            "joints": result.get_joints(),
+            "position_m": result.get_position_m(),
+            "quaternion_xyzw": result.get_quaternion_xyzw(),
+            "collision_checked": result.get_collision_checked(),
+            "path_checked": result.get_path_checked(),
+        }
+
+
+def assert_pose(result, position, orientation, context):
+    """The pose a result carries is the one the independent forward kinematics gives."""
+    said_p, said_q = result["position_m"], result["quaternion_xyzw"]
+    assert len(said_p) == 3 and len(said_q) == 4 and said_q[3] >= 0, (context, result)
+    assert abs(sum(value * value for value in said_q) - 1) <= 1e-12, (context, result)
+    assert dist(said_p, position) <= 1e-9, (context, said_p, position)
+    cosine = abs(sum(a * b for a, b in zip(said_q, orientation)))
+    assert cosine >= 1 - 1e-12, (context, said_q, orientation)
 
 
 # Tracked descriptions the Station does not solve inverse kinematics for.
@@ -271,6 +301,11 @@ def exercise(ik):
                 for value, (low, high) in zip(witness, limits)
             ]
             position, orientation = forward(chain, witness)
+            posed = ik.forward(key, witness)
+            assert posed["status"] == "pose" and posed["model_id"] == key, posed
+            assert posed["joints"] == witness, (key, trial, posed)
+            assert not posed["collision_checked"] and not posed["path_checked"]
+            assert_pose(posed, position, orientation, (key, trial))
             for mode, seed, full in (
                 ("witness_position", witness, False),
                 ("witness_pose", witness, True),
@@ -296,12 +331,14 @@ def exercise(ik):
                         trial,
                         result,
                     )
+                    assert not result["position_m"] and not result["quaternion_xyzw"]
                     continue
                 assert len(values) == len(limits) and all(
                     isfinite(value) and low <= value <= high
                     for value, (low, high) in zip(values, limits)
                 ), (key, mode, trial, result)
                 checked_p, checked_q = forward(chain, values)
+                assert_pose(result, checked_p, checked_q, (key, mode, trial))
                 position_error = dist(position, checked_p)
                 assert position_error <= 0.003 + 1e-12, (
                     key,
@@ -411,6 +448,45 @@ def exercise_tool(ik):
             assert dist(target, reached) <= 0.003 + 1e-12, (target, reached)
 
 
+def exercise_forward(ik):
+    """A tool offset moves the point reported; joints past the tolerance are refused."""
+    model = next(model for model in ik.models() if model["id"] == "elrobot-follower")
+    limits = [(joint["lower"], joint["upper"]) for joint in model["joints"]]
+    joints = [low + 0.3 * (high - low) for low, high in limits]
+    jaw_tips = [0.0018, 0.104, 0.0003]
+    link = ik.forward(model["id"], joints)
+    tips = ik.forward(model["id"], joints, tool_offset_m=jaw_tips)
+    assert link["status"] == tips["status"] == "pose", (link, tips)
+    assert tips["quaternion_xyzw"] == link["quaternion_xyzw"]
+    expected = [
+        a + b
+        for a, b in zip(link["position_m"], rotate(link["quaternion_xyzw"], jaw_tips))
+    ]
+    assert dist(tips["position_m"], expected) <= 1e-12, (tips, expected)
+
+    past = [limits[0][1] + 0.05, *joints[1:]]
+    assert ik.forward(model["id"], past)["status"] == "pose"
+    name = model["joints"][0]["name"]
+    for far in ([limits[0][1] + 0.2, *joints[1:]], [float("nan"), *joints[1:]]):
+        refused = ik.forward(model["id"], far)
+        assert refused["status"] == "rejected", refused
+        assert refused["error"] == f"joints are outside the limits of {name}", refused
+        assert not refused["position_m"] and not refused["joints"], refused
+    short = ik.forward(model["id"], joints[:-1])
+    assert short["error"] == f"joints must have {len(joints)} values", short
+    mixed = ik.run(
+        ik.helper._ask(
+            model["id"],
+            kinematics.Command(
+                model_id=model["id"], joints=joints, position_m=[0.0] * 3
+            ),
+            30.0,
+        )
+    )
+    assert STATUS[mixed.get_status()] == "rejected", mixed.get_error()
+    assert mixed.get_error().startswith("joints ask for their pose"), mixed.get_error()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--station", type=Path, default=ROOT / "target/debug/station")
@@ -464,6 +540,7 @@ def main():
                 )
                 assert rejected["status"] == "rejected", rejected
                 assert rejected["error"] == "seed must have 5 values", rejected
+                exercise_forward(ik)
                 ik.close()
             finally:
                 if proc.poll() is None:

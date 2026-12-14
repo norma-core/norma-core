@@ -3026,6 +3026,7 @@ export const kinematics = $root.kinematics = (() => {
      * @property {number} S_NUMERIC_FAILURE=4 S_NUMERIC_FAILURE value
      * @property {number} S_REJECTED=5 S_REJECTED value
      * @property {number} S_BUSY=6 S_BUSY value
+     * @property {number} S_POSE=7 S_POSE value
      */
     kinematics.Status = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -3036,6 +3037,7 @@ export const kinematics = $root.kinematics = (() => {
         values[valuesById[4] = "S_NUMERIC_FAILURE"] = 4;
         values[valuesById[5] = "S_REJECTED"] = 5;
         values[valuesById[6] = "S_BUSY"] = 6;
+        values[valuesById[7] = "S_POSE"] = 7;
         return values;
     })();
 
@@ -3070,6 +3072,7 @@ export const kinematics = $root.kinematics = (() => {
          * @property {Array.<number>|null} [start] Command start
          * @property {kinematics.Avoid|null} [avoid] Command avoid
          * @property {Array.<number>|null} [toolOffsetM] Command toolOffsetM
+         * @property {Array.<number>|null} [joints] Command joints
          */
 
         /**
@@ -3086,6 +3089,7 @@ export const kinematics = $root.kinematics = (() => {
             this.seed = [];
             this.start = [];
             this.toolOffsetM = [];
+            this.joints = [];
             if (properties)
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -3149,6 +3153,14 @@ export const kinematics = $root.kinematics = (() => {
         Command.prototype.toolOffsetM = $util.emptyArray;
 
         /**
+         * Command joints.
+         * @member {Array.<number>} joints
+         * @memberof kinematics.Command
+         * @instance
+         */
+        Command.prototype.joints = $util.emptyArray;
+
+        /**
          * Creates a new Command instance using the specified properties.
          * @function create
          * @memberof kinematics.Command
@@ -3208,6 +3220,12 @@ export const kinematics = $root.kinematics = (() => {
                 writer.uint32(/* id 7, wireType 2 =*/58).fork();
                 for (let i = 0; i < message.toolOffsetM.length; ++i)
                     writer.double(message.toolOffsetM[i]);
+                writer.ldelim();
+            }
+            if (message.joints != null && message.joints.length) {
+                writer.uint32(/* id 8, wireType 2 =*/66).fork();
+                for (let i = 0; i < message.joints.length; ++i)
+                    writer.double(message.joints[i]);
                 writer.ldelim();
             }
             return writer;
@@ -3353,6 +3371,23 @@ export const kinematics = $root.kinematics = (() => {
                             message.toolOffsetM.push(reader.double());
                         break;
                     }
+                case 8: {
+                        if (!(message.joints && message.joints.length))
+                            message.joints = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.joints.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.joints.push(reader.double());
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -3445,6 +3480,13 @@ export const kinematics = $root.kinematics = (() => {
                     if (typeof message.toolOffsetM[i] !== "number")
                         return "toolOffsetM: number[] expected";
             }
+            if (message.joints != null && Object.hasOwnProperty.call(message, "joints")) {
+                if (!Array.isArray(message.joints))
+                    return "joints: array expected";
+                for (let i = 0; i < message.joints.length; ++i)
+                    if (typeof message.joints[i] !== "number")
+                        return "joints: number[] expected";
+            }
             return null;
         };
 
@@ -3527,6 +3569,13 @@ export const kinematics = $root.kinematics = (() => {
                 for (let i = 0; i < object.toolOffsetM.length; ++i)
                     message.toolOffsetM[i] = Number(object.toolOffsetM[i]);
             }
+            if (object.joints) {
+                if (!Array.isArray(object.joints))
+                    throw TypeError(".kinematics.Command.joints: array expected");
+                message.joints = [];
+                for (let i = 0; i < object.joints.length; ++i)
+                    message.joints[i] = Number(object.joints[i]);
+            }
             return message;
         };
 
@@ -3553,6 +3602,7 @@ export const kinematics = $root.kinematics = (() => {
                 object.seed = [];
                 object.start = [];
                 object.toolOffsetM = [];
+                object.joints = [];
             }
             if (options.defaults) {
                 object.modelId = "";
@@ -3586,6 +3636,11 @@ export const kinematics = $root.kinematics = (() => {
                 object.toolOffsetM = [];
                 for (let j = 0; j < message.toolOffsetM.length; ++j)
                     object.toolOffsetM[j] = options.json && !isFinite(message.toolOffsetM[j]) ? String(message.toolOffsetM[j]) : message.toolOffsetM[j];
+            }
+            if (message.joints && message.joints.length) {
+                object.joints = [];
+                for (let j = 0; j < message.joints.length; ++j)
+                    object.joints[j] = options.json && !isFinite(message.joints[j]) ? String(message.joints[j]) : message.joints[j];
             }
             return object;
         };
@@ -3640,6 +3695,8 @@ export const kinematics = $root.kinematics = (() => {
          * @property {boolean|null} [pathChecked] Result pathChecked
          * @property {Array.<string>|null} [collision] Result collision
          * @property {number|null} [collisionAt] Result collisionAt
+         * @property {Array.<number>|null} [positionM] Result positionM
+         * @property {Array.<number>|null} [quaternionXyzw] Result quaternionXyzw
          */
 
         /**
@@ -3653,6 +3710,8 @@ export const kinematics = $root.kinematics = (() => {
         function Result(properties) {
             this.joints = [];
             this.collision = [];
+            this.positionM = [];
+            this.quaternionXyzw = [];
             if (properties)
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -3779,6 +3838,22 @@ export const kinematics = $root.kinematics = (() => {
          */
         Result.prototype.collisionAt = null;
 
+        /**
+         * Result positionM.
+         * @member {Array.<number>} positionM
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.positionM = $util.emptyArray;
+
+        /**
+         * Result quaternionXyzw.
+         * @member {Array.<number>} quaternionXyzw
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.quaternionXyzw = $util.emptyArray;
+
         // OneOf field names bound to virtual getters and setters
         let $oneOfFields;
 
@@ -3863,6 +3938,18 @@ export const kinematics = $root.kinematics = (() => {
                     writer.uint32(/* id 20, wireType 2 =*/162).string(message.collision[i]);
             if (message.collisionAt != null && Object.hasOwnProperty.call(message, "collisionAt"))
                 writer.uint32(/* id 21, wireType 1 =*/169).double(message.collisionAt);
+            if (message.positionM != null && message.positionM.length) {
+                writer.uint32(/* id 22, wireType 2 =*/178).fork();
+                for (let i = 0; i < message.positionM.length; ++i)
+                    writer.double(message.positionM[i]);
+                writer.ldelim();
+            }
+            if (message.quaternionXyzw != null && message.quaternionXyzw.length) {
+                writer.uint32(/* id 23, wireType 2 =*/186).fork();
+                for (let i = 0; i < message.quaternionXyzw.length; ++i)
+                    writer.double(message.quaternionXyzw[i]);
+                writer.ldelim();
+            }
             return writer;
         };
 
@@ -3988,6 +4075,40 @@ export const kinematics = $root.kinematics = (() => {
                         message.collisionAt = reader.double();
                         break;
                     }
+                case 22: {
+                        if (!(message.positionM && message.positionM.length))
+                            message.positionM = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.positionM.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.positionM.push(reader.double());
+                        break;
+                    }
+                case 23: {
+                        if (!(message.quaternionXyzw && message.quaternionXyzw.length))
+                            message.quaternionXyzw = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.quaternionXyzw.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.quaternionXyzw.push(reader.double());
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -4059,6 +4180,7 @@ export const kinematics = $root.kinematics = (() => {
                 case 4:
                 case 5:
                 case 6:
+                case 7:
                     break;
                 }
             if (message.error != null && Object.hasOwnProperty.call(message, "error"))
@@ -4101,6 +4223,20 @@ export const kinematics = $root.kinematics = (() => {
                 properties._collisionAt = 1;
                 if (typeof message.collisionAt !== "number")
                     return "collisionAt: number expected";
+            }
+            if (message.positionM != null && Object.hasOwnProperty.call(message, "positionM")) {
+                if (!Array.isArray(message.positionM))
+                    return "positionM: array expected";
+                for (let i = 0; i < message.positionM.length; ++i)
+                    if (typeof message.positionM[i] !== "number")
+                        return "positionM: number[] expected";
+            }
+            if (message.quaternionXyzw != null && Object.hasOwnProperty.call(message, "quaternionXyzw")) {
+                if (!Array.isArray(message.quaternionXyzw))
+                    return "quaternionXyzw: array expected";
+                for (let i = 0; i < message.quaternionXyzw.length; ++i)
+                    if (typeof message.quaternionXyzw[i] !== "number")
+                        return "quaternionXyzw: number[] expected";
             }
             return null;
         };
@@ -4192,6 +4328,10 @@ export const kinematics = $root.kinematics = (() => {
             case 6:
                 message.status = 6;
                 break;
+            case "S_POSE":
+            case 7:
+                message.status = 7;
+                break;
             }
             if (object.error != null)
                 message.error = String(object.error);
@@ -4221,6 +4361,20 @@ export const kinematics = $root.kinematics = (() => {
             }
             if (object.collisionAt != null)
                 message.collisionAt = Number(object.collisionAt);
+            if (object.positionM) {
+                if (!Array.isArray(object.positionM))
+                    throw TypeError(".kinematics.Result.positionM: array expected");
+                message.positionM = [];
+                for (let i = 0; i < object.positionM.length; ++i)
+                    message.positionM[i] = Number(object.positionM[i]);
+            }
+            if (object.quaternionXyzw) {
+                if (!Array.isArray(object.quaternionXyzw))
+                    throw TypeError(".kinematics.Result.quaternionXyzw: array expected");
+                message.quaternionXyzw = [];
+                for (let i = 0; i < object.quaternionXyzw.length; ++i)
+                    message.quaternionXyzw[i] = Number(object.quaternionXyzw[i]);
+            }
             return message;
         };
 
@@ -4244,6 +4398,8 @@ export const kinematics = $root.kinematics = (() => {
             if (options.arrays || options.defaults) {
                 object.joints = [];
                 object.collision = [];
+                object.positionM = [];
+                object.quaternionXyzw = [];
             }
             if (options.defaults) {
                 if ($util.Long) {
@@ -4334,6 +4490,16 @@ export const kinematics = $root.kinematics = (() => {
                 object.collisionAt = options.json && !isFinite(message.collisionAt) ? String(message.collisionAt) : message.collisionAt;
                 if (options.oneofs)
                     object._collisionAt = "collisionAt";
+            }
+            if (message.positionM && message.positionM.length) {
+                object.positionM = [];
+                for (let j = 0; j < message.positionM.length; ++j)
+                    object.positionM[j] = options.json && !isFinite(message.positionM[j]) ? String(message.positionM[j]) : message.positionM[j];
+            }
+            if (message.quaternionXyzw && message.quaternionXyzw.length) {
+                object.quaternionXyzw = [];
+                for (let j = 0; j < message.quaternionXyzw.length; ++j)
+                    object.quaternionXyzw[j] = options.json && !isFinite(message.quaternionXyzw[j]) ? String(message.quaternionXyzw[j]) : message.quaternionXyzw[j];
             }
             return object;
         };

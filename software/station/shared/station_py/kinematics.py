@@ -1,4 +1,4 @@
-"""Inverse kinematics through Station's queues.
+"""Inverse and forward kinematics through Station's queues.
 
 Station answers `STC_KINEMATICS_COMMAND` commands with one entry in `kinematics/results`
 and keeps its catalogue of models as add and remove events in `kinematics/models`.
@@ -124,20 +124,67 @@ class Kinematics:
 
         Returns:
             The kinematics.ResultReader for this command. Check get_status():
-            S_CONVERGED carries get_joints(); S_REJECTED carries get_error().
+            S_CONVERGED carries get_joints() and the pose they reach, get_position_m() and
+            get_quaternion_xyzw(); S_REJECTED carries get_error().
 
         Raises:
             KinematicsTimeout: If no result arrived in time
         """
-        command = kinematics.Command(
-            model_id=model_id,
-            position_m=list(position_m),
-            quaternion_xyzw=list(quaternion_xyzw or ()),
-            seed=list(seed or ()),
-            start=list(start or ()),
-            avoid=kinematics.Avoid.A_DEFAULT if avoid is None else avoid,
-            tool_offset_m=list(tool_offset_m or ()),
+        return await self._ask(
+            model_id,
+            kinematics.Command(
+                model_id=model_id,
+                position_m=list(position_m),
+                quaternion_xyzw=list(quaternion_xyzw or ()),
+                seed=list(seed or ()),
+                start=list(start or ()),
+                avoid=kinematics.Avoid.A_DEFAULT if avoid is None else avoid,
+                tool_offset_m=list(tool_offset_m or ()),
+            ),
+            timeout,
         )
+
+    async def forward(
+        self,
+        model_id: str,
+        joints: Sequence[float],
+        *,
+        tool_offset_m: Optional[Sequence[float]] = None,
+        timeout: float = 10.0,
+    ) -> "kinematics.ResultReader":
+        """
+        Get the pose of the model's tip link in its base frame at joint positions.
+
+        Nothing is solved and no collision is checked. Each joint may lie up to 0.1
+        (radians or metres) past its limit, as a servo reads there.
+
+        Args:
+            model_id: A model ID from read_models()
+            joints: One value per joint in the model's order, radians or metres
+            tool_offset_m: Point in the tip link's frame instead of its origin
+            timeout: Seconds to wait for the result
+
+        Returns:
+            The kinematics.ResultReader for this command. Check get_status():
+            S_POSE carries get_position_m(), three metres, and get_quaternion_xyzw(),
+            a unit quaternion with w >= 0; S_REJECTED carries get_error().
+
+        Raises:
+            KinematicsTimeout: If no result arrived in time
+        """
+        return await self._ask(
+            model_id,
+            kinematics.Command(
+                model_id=model_id,
+                joints=list(joints),
+                tool_offset_m=list(tool_offset_m or ()),
+            ),
+            timeout,
+        )
+
+    async def _ask(
+        self, model_id: str, command: "kinematics.Command", timeout: float
+    ) -> "kinematics.ResultReader":
         command_id = uuid.uuid4().bytes
         waiting = asyncio.get_running_loop().create_future()
         self._waiting[command_id] = waiting
@@ -160,7 +207,7 @@ class Kinematics:
 
 
 async def new_kinematics(client: Client) -> Kinematics:
-    """Create a Kinematics helper that is ready to solve."""
+    """Create a Kinematics helper that is ready to solve and to give poses."""
     helper = Kinematics(client)
     await helper.start()
     return helper
