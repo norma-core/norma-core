@@ -17,62 +17,7 @@ use tokio::net::TcpListener;
 #[folder = "../../clients/station-viewer/dist"]
 struct Asset;
 
-pub(crate) async fn send_embedded_asset<S>(
-    mut socket: fastwebsockets::WebSocket<S>,
-    path: &str,
-    accept_gzip: bool,
-) -> anyhow::Result<()>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-{
-    let path = path.trim_start_matches('/');
-    let asset = match path {
-        "index.html" => Asset::get("index.html"),
-        path if !path.ends_with(".gz")
-            && ["assets/", "devices/", "libav/"]
-                .iter()
-                .any(|prefix| path.starts_with(prefix))
-            && path
-                .split('/')
-                .all(|segment| !segment.is_empty() && segment != "." && segment != "..") =>
-        {
-            Asset::get(path)
-        }
-        path if [
-            "favicon.svg",
-            "favicon.ico",
-            "logo.svg",
-            "logo_with_text.svg",
-        ]
-        .contains(&path) =>
-        {
-            Asset::get(path)
-        }
-        _ => None,
-    };
-    let gzip = match asset {
-        Some(_) if accept_gzip => Asset::get(&format!("{path}.gz")),
-        _ => None,
-    };
-    let (found, data) = match (&gzip, &asset) {
-        (Some(gzip), _) => (2, gzip.data.as_ref()),
-        (None, Some(asset)) => (1, asset.data.as_ref()),
-        (None, None) => (0, [].as_slice()),
-    };
-    let mut payload = Vec::with_capacity(data.len() + 1);
-    payload.push(found);
-    payload.extend_from_slice(data);
-    tokio::time::timeout(std::time::Duration::from_secs(60), async {
-        socket
-            .write_frame(fastwebsockets::Frame::binary(payload.into()))
-            .await?;
-        socket.flush().await
-    })
-    .await??;
-    Ok(())
-}
-
-fn empty() -> BoxBody<Bytes, hyper::Error> {
+pub(super) fn empty() -> BoxBody<Bytes, hyper::Error> {
     Empty::<Bytes>::new()
         .map_err(|never| match never {})
         .boxed()
@@ -203,103 +148,109 @@ impl WebServer {
             }
         }
 
-        let gz_path = format!("{}.gz", asset_path);
-
-        // Determine which encodings are available for this asset
-        let mut available_encodings = Vec::new();
-        if Asset::get(&gz_path).is_some() {
-            available_encodings.push(content_encoding::Encoding::Gzip);
-        }
-        if Asset::get(asset_path).is_some() {
-            available_encodings.push(content_encoding::Encoding::Identity);
-        }
-
-        // Negotiate the best encoding based on client preferences
-        let chosen_encoding = if !available_encodings.is_empty() {
-            content_encoding::negotiate_encoding(req.headers(), &available_encodings)
-        } else {
-            content_encoding::Encoding::Identity
-        };
-
-        // Select the appropriate file based on negotiated encoding
-        let (asset_result, encoding_used) = match chosen_encoding {
-            content_encoding::Encoding::Gzip => (Asset::get(&gz_path), Some("gzip")),
-            content_encoding::Encoding::Identity => (Asset::get(asset_path), None),
-        };
-
-        if let Some(content) = asset_result {
-            let mime = mime_guess::from_path(asset_path).first_or_octet_stream();
-            let mut response = Response::new(full(content.data.to_vec()));
-            response.headers_mut().insert(
-                hyper::header::CONTENT_TYPE,
-                hyper::header::HeaderValue::from_str(mime.as_ref())?,
-            );
-
-            // Add Content-Encoding header if serving compressed content
-            if let Some(encoding) = encoding_used {
-                response.headers_mut().insert(
-                    hyper::header::CONTENT_ENCODING,
-                    hyper::header::HeaderValue::from_static(encoding),
-                );
-            }
-
-            // Add Vary header for proper cache behavior
-            response.headers_mut().insert(
-                hyper::header::VARY,
-                hyper::header::HeaderValue::from_static("Accept-Encoding"),
-            );
-
-            let has_js_hash = asset_path
-                .matches(r"-[a-zA-Z0-9]{8,}\.js(\.gz)?$")
-                .next()
-                .is_some();
-
-            let is_static_asset = asset_path.ends_with(".stl")
-                || asset_path.ends_with(".stl.gz")
-                || asset_path.ends_with(".urdf")
-                || asset_path.ends_with(".urdf.gz")
-                || asset_path == "logo.svg";
-
-            // libav.js files carry their version in the name; its loader does not.
-            let is_versioned_libav = asset_path
-                .strip_prefix("libav/libav-")
-                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
-
-            let cache_header = if has_js_hash || is_static_asset || is_versioned_libav {
-                "public, max-age=31536000, immutable"
-            } else {
-                "no-store, no-cache, must-revalidate"
-            };
-            response.headers_mut().insert(
-                hyper::header::CACHE_CONTROL,
-                hyper::header::HeaderValue::from_static(cache_header),
-            );
-            return Ok(response);
-        }
-
-        let is_get_or_head =
-            req.method() == hyper::Method::GET || req.method() == hyper::Method::HEAD;
-        if is_get_or_head
-            && Self::is_spa_route(uri_path)
-            && let Some(content) = Asset::get("index.html")
-        {
-            let mime = mime_guess::from_path("index.html").first_or_octet_stream();
-            let mut response = Response::new(full(content.data.to_vec()));
-            response.headers_mut().insert(
-                hyper::header::CONTENT_TYPE,
-                hyper::header::HeaderValue::from_str(mime.as_ref())?,
-            );
-            response.headers_mut().insert(
-                hyper::header::CACHE_CONTROL,
-                hyper::header::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
-            );
-            return Ok(response);
-        }
-
-        let mut response = Response::new(empty());
-        *response.status_mut() = hyper::StatusCode::NOT_FOUND;
-        Ok(response)
+        Ok(embedded_response(&req, asset_path)?)
     }
+}
+
+pub(super) fn embedded_response(
+    req: &Request<Incoming>,
+    asset_path: &str,
+) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::header::InvalidHeaderValue> {
+    let gz_path = format!("{}.gz", asset_path);
+
+    // Determine which encodings are available for this asset
+    let mut available_encodings = Vec::new();
+    if Asset::get(&gz_path).is_some() {
+        available_encodings.push(content_encoding::Encoding::Gzip);
+    }
+    if Asset::get(asset_path).is_some() {
+        available_encodings.push(content_encoding::Encoding::Identity);
+    }
+
+    // Negotiate the best encoding based on client preferences
+    let chosen_encoding = if !available_encodings.is_empty() {
+        content_encoding::negotiate_encoding(req.headers(), &available_encodings)
+    } else {
+        content_encoding::Encoding::Identity
+    };
+
+    // Select the appropriate file based on negotiated encoding
+    let (asset_result, encoding_used) = match chosen_encoding {
+        content_encoding::Encoding::Gzip => (Asset::get(&gz_path), Some("gzip")),
+        content_encoding::Encoding::Identity => (Asset::get(asset_path), None),
+    };
+
+    if let Some(content) = asset_result {
+        let mime = mime_guess::from_path(asset_path).first_or_octet_stream();
+        let mut response = Response::new(full(content.data.to_vec()));
+        response.headers_mut().insert(
+            hyper::header::CONTENT_TYPE,
+            hyper::header::HeaderValue::from_str(mime.as_ref())?,
+        );
+
+        // Add Content-Encoding header if serving compressed content
+        if let Some(encoding) = encoding_used {
+            response.headers_mut().insert(
+                hyper::header::CONTENT_ENCODING,
+                hyper::header::HeaderValue::from_static(encoding),
+            );
+        }
+
+        // Add Vary header for proper cache behavior
+        response.headers_mut().insert(
+            hyper::header::VARY,
+            hyper::header::HeaderValue::from_static("Accept-Encoding"),
+        );
+
+        let has_js_hash = asset_path
+            .matches(r"-[a-zA-Z0-9]{8,}\.js(\.gz)?$")
+            .next()
+            .is_some();
+
+        let is_static_asset = asset_path.ends_with(".stl")
+            || asset_path.ends_with(".stl.gz")
+            || asset_path.ends_with(".urdf")
+            || asset_path.ends_with(".urdf.gz")
+            || asset_path == "logo.svg";
+
+        // libav.js files carry their version in the name; its loader does not.
+        let is_versioned_libav = asset_path
+            .strip_prefix("libav/libav-")
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+
+        let cache_header = if has_js_hash || is_static_asset || is_versioned_libav {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-store, no-cache, must-revalidate"
+        };
+        response.headers_mut().insert(
+            hyper::header::CACHE_CONTROL,
+            hyper::header::HeaderValue::from_static(cache_header),
+        );
+        return Ok(response);
+    }
+
+    let is_get_or_head = req.method() == hyper::Method::GET || req.method() == hyper::Method::HEAD;
+    if is_get_or_head
+        && WebServer::is_spa_route(req.uri().path())
+        && let Some(content) = Asset::get("index.html")
+    {
+        let mime = mime_guess::from_path("index.html").first_or_octet_stream();
+        let mut response = Response::new(full(content.data.to_vec()));
+        response.headers_mut().insert(
+            hyper::header::CONTENT_TYPE,
+            hyper::header::HeaderValue::from_str(mime.as_ref())?,
+        );
+        response.headers_mut().insert(
+            hyper::header::CACHE_CONTROL,
+            hyper::header::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+        );
+        return Ok(response);
+    }
+
+    let mut response = Response::new(empty());
+    *response.status_mut() = hyper::StatusCode::NOT_FOUND;
+    Ok(response)
 }
 
 pub async fn start_server(
@@ -368,61 +319,4 @@ pub async fn start_server(
 
     pairing.abort();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fastwebsockets::{OpCode, Role, WebSocket};
-
-    #[tokio::test]
-    async fn embedded_asset_reaches_the_cloud_through_a_buffered_transport() {
-        let (station, cloud) = tokio::io::duplex(1 << 20);
-        let station = tokio::io::BufWriter::with_capacity(1 << 20, station);
-        send_embedded_asset(
-            WebSocket::after_handshake(station, Role::Client),
-            "index.html",
-            false,
-        )
-        .await
-        .unwrap();
-
-        let mut cloud = WebSocket::after_handshake(cloud, Role::Server);
-        let frame = cloud.read_frame().await.unwrap();
-        let asset = Asset::get("index.html").unwrap();
-        assert_eq!(frame.opcode, OpCode::Binary);
-        assert!(frame.fin);
-        assert_eq!(frame.payload[0], 1);
-        assert_eq!(&frame.payload[1..], asset.data.as_ref());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_cloud_reader_slower_than_ten_seconds_still_receives_the_whole_asset() {
-        use tokio::io::AsyncReadExt;
-        let asset = Asset::get("index.html").unwrap();
-        let chunk = asset.data.len() / 20 + 1;
-        let (station, mut cloud) = tokio::io::duplex(chunk);
-        let sent = tokio::spawn(async move {
-            send_embedded_asset(
-                WebSocket::after_handshake(station, Role::Client),
-                "index.html",
-                false,
-            )
-            .await
-        });
-        let mut received = Vec::new();
-        let mut buffer = vec![0; chunk];
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            match cloud.read(&mut buffer).await.unwrap() {
-                0 => break,
-                n => received.extend_from_slice(&buffer[..n]),
-            }
-        }
-        sent.await.unwrap().unwrap();
-        let mut cloud = WebSocket::after_handshake(std::io::Cursor::new(received), Role::Server);
-        let frame = cloud.read_frame().await.unwrap();
-        assert_eq!(frame.payload[0], 1);
-        assert_eq!(&frame.payload[1..], asset.data.as_ref());
-    }
 }

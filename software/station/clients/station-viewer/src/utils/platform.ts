@@ -6,7 +6,7 @@ export function isElectron(): boolean {
   return window.location.protocol === 'file:';
 }
 
-const viewerBase = /^\/stations\/([a-f0-9]{64})\/viewer\/([a-f0-9]{64})\//;
+const viewerBase = /^\/stations\/([A-Za-z0-9_-]{64})\/viewer\/([a-f0-9]{64})\//;
 
 export function cloudViewerBase(): string | undefined {
   if (typeof document === 'undefined') return undefined;

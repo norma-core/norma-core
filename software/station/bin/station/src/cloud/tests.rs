@@ -1,9 +1,7 @@
 use super::*;
 use bytes::Bytes;
-use fastwebsockets::{Frame, Role, WebSocket};
-use normfs::{NormFsSettings, proto as fs_proto};
-use normfs_crypto::{PublicSigningKey, SigningKeyType, TypedSignature};
-use sha1::Sha1;
+use normfs::{NormFS, NormFsSettings};
+use prost::Message;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -76,33 +74,23 @@ async fn reply(mut stream: TcpStream, status: u16, body: &[u8]) {
     stream.write_all(body).await.unwrap();
 }
 
-fn registration_response(body: &[u8]) -> Vec<u8> {
+fn registration_response(body: &[u8], expected: ncmesh::NodeId) -> Vec<u8> {
     let request = proto::ClientRequest::decode(body).unwrap();
     let station = request.station.unwrap().register.unwrap();
     assert_eq!(station.key_type, proto::StationKeyType::SktMlDsa65 as i32);
-    let mut id_hash = Sha256::new();
-    id_hash.update(b"norm-cloud.station.id.v2\0");
-    id_hash.update([station.key_type as u8]);
-    id_hash.update(&station.public_key);
-    assert_eq!(id_hash.finalize().as_slice(), station.id.as_ref());
-    let mut proof = b"norm-cloud.station.register.v2\0".to_vec();
+    let key = ncmesh::PublicKey::try_from_slice(&station.public_key).unwrap();
+    assert_eq!(key.node_id(), expected);
+    assert_eq!(station.id.as_ref(), expected.as_bytes());
+    let mut proof = b"norm-cloud.station.register.v3\0".to_vec();
     proof.push(station.key_type as u8);
     proof.extend_from_slice(&request.trx);
     proof.extend_from_slice(&Sha256::digest([42; 64]));
     proof.extend_from_slice(&station.id);
     proof.extend_from_slice(&Sha256::digest(station.name.as_bytes()));
-    let key = PublicSigningKey {
-        kind: SigningKeyType::MlDsa65,
-        bytes: station.public_key,
-    };
-    let signature = TypedSignature {
-        kind: SigningKeyType::MlDsa65,
-        bytes: station.signature,
-    };
-    key.verify(&proof, &signature).unwrap();
+    let signature = station.signature.as_ref().try_into().unwrap();
+    assert!(key.verify(&proof, signature));
     proof[30] ^= 1;
-    assert!(key.verify(&proof, &signature).is_err());
-    let hex: String = station.id.iter().map(|b| format!("{b:02x}")).collect();
+    assert!(!key.verify(&proof, signature));
     proto::ServerResponse {
         trx: request.trx,
         status: proto::ResponseStatus::RsOk as i32,
@@ -111,7 +99,7 @@ fn registration_response(body: &[u8]) -> Vec<u8> {
             registered: Some(proto::StationEntry {
                 id: station.id,
                 team_id: Bytes::copy_from_slice(Uuid::new_v4().as_bytes()),
-                api_path: format!("/stations/{hex}"),
+                api_path: format!("/stations/{}", expected.to_b64url()),
             }),
         }),
     }
@@ -121,15 +109,17 @@ fn registration_response(body: &[u8]) -> Vec<u8> {
 #[tokio::test]
 async fn registration_retries_frozen_proof_and_stops_on_complete_bad_response() {
     let (listener, client) = fixture().await;
-    let (_dir, fs) = fs().await;
-    let registration = register::Registration::new(&client, &fs).unwrap();
+    let (dir, fs) = fs().await;
+    let identity = StationIdentity::new(&fs, dir.path());
+    let expected = fs.get_mesh_peer_id();
+    let registration = register::Registration::new(&client, &identity).unwrap();
     let server = tokio::spawn(async move {
         let (stream, head, original) = request(&listener).await;
         assert_eq!(
             header(&head, "authorization"),
             Some(format!("Bearer {}", URL_SAFE_NO_PAD.encode([42; 64])).as_str())
         );
-        let response = registration_response(&original);
+        let response = registration_response(&original, expected);
         reply(stream, 500, b"retry").await;
         let (stream, _, retry) = request(&listener).await;
         assert_eq!(original, retry);
@@ -148,8 +138,10 @@ async fn registration_retries_frozen_proof_and_stops_on_complete_bad_response() 
 #[tokio::test]
 async fn interrupted_registration_body_can_retry_but_application_denial_cannot() {
     let (listener, client) = fixture().await;
-    let (_dir, fs) = fs().await;
-    let registration = register::Registration::new(&client, &fs).unwrap();
+    let (dir, fs) = fs().await;
+    let identity = StationIdentity::new(&fs, dir.path());
+    let expected = fs.get_mesh_peer_id();
+    let registration = register::Registration::new(&client, &identity).unwrap();
     let server = tokio::spawn(async move {
         let (mut stream, _, original) = request(&listener).await;
         stream
@@ -160,7 +152,8 @@ async fn interrupted_registration_body_can_retry_but_application_denial_cannot()
         let (stream, _, retry) = request(&listener).await;
         assert_eq!(original, retry);
         let mut response =
-            proto::ServerResponse::decode(registration_response(&retry).as_slice()).unwrap();
+            proto::ServerResponse::decode(registration_response(&retry, expected).as_slice())
+                .unwrap();
         response.station.as_mut().unwrap().result = proto::StationResult::StrForbidden as i32;
         reply(stream, 200, &response.encode_to_vec()).await;
     });
@@ -170,214 +163,37 @@ async fn interrupted_registration_body_can_retry_but_application_denial_cannot()
     fs.close().await.unwrap();
 }
 
-async fn accept_ws(listener: &TcpListener, path: &str) -> WebSocket<TcpStream> {
-    let (mut stream, head, body) = request(listener).await;
-    assert!(body.is_empty());
-    let uri = head.split_whitespace().nth(1).unwrap();
-    assert!(uri.ends_with(path), "unexpected request path: {uri}");
-    assert_eq!(
-        header(&head, "authorization"),
-        Some(format!("Bearer {}", URL_SAFE_NO_PAD.encode([42; 64])).as_str())
-    );
-    let key = header(&head, "sec-websocket-key").unwrap();
-    let accept = base64::engine::general_purpose::STANDARD.encode(Sha1::digest(format!(
-        "{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-    )));
-    stream.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").as_bytes()).await.unwrap();
-    WebSocket::after_handshake(stream, Role::Server)
-}
-
-async fn fs_response(ws: &mut WebSocket<TcpStream>) -> fs_proto::ServerResponse {
-    let frame = tokio::time::timeout(Duration::from_secs(5), ws.read_frame())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(frame.opcode, OpCode::Binary);
-    fs_proto::ServerResponse::decode(Bytes::copy_from_slice(&frame.payload)).unwrap()
-}
-
-fn fs_request(request: fs_proto::Request<'_>) -> Frame<'static> {
-    Frame::binary(request.encode().unwrap().into())
-}
-
 #[tokio::test]
-async fn outbound_channel_serves_real_normfs_and_control_loss_closes_channels() {
+async fn registration_finishes_after_https_response_and_does_not_open_a_channel() {
     let (listener, client) = fixture().await;
-    let (_dir, fs) = fs().await;
-    let path = register::Registration::new(&client, &fs).unwrap().path;
-    let connection = tokio::spawn({
-        let client = client.clone();
-        let fs = fs.clone();
-        let path = path.clone();
-        async move { client.control(fs, &path).await }
-    });
-    let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
-    let channel = Uuid::new_v4();
-    control
-        .write_frame(Frame::binary(
-            proto::CloudMessage {
-                open: Some(proto::OpenConnection {
-                    id: Bytes::copy_from_slice(channel.as_bytes()),
-                    read_only: false,
-                    asset_path: String::new(),
-                    accept_gzip: false,
-                }),
-            }
-            .encode_to_vec()
-            .into(),
-        ))
-        .await
-        .unwrap();
-    let mut data = accept_ws(&listener, &format!("{path}/channels/{channel}")).await;
-    assert_eq!(*client.state.lock(), super::RelayState::Online);
-    data.write_frame(fs_request(fs_proto::Request::Setup { version: 1 }))
-        .await
-        .unwrap();
-    let response = fs_response(&mut data).await;
-    let setup = response.setup().unwrap();
-    assert_eq!(setup.instance_id_bytes(), fs.get_instance_id_bytes());
-    assert_eq!(
-        setup.mesh_peer_id().as_ref(),
-        fs.get_mesh_peer_id().as_bytes()
-    );
-    data.write_frame(fs_request(fs_proto::Request::Write {
-        write_id: 7,
-        queue_id: "relay/test",
-        packets: &[Bytes::from_static(b"through cloud")],
-    }))
+    let (dir, fs) = fs().await;
+    let identity = StationIdentity::new(&fs, dir.path());
+    let expected = fs.get_mesh_peer_id();
+    let server = async {
+        let (stream, head, body) = request(&listener).await;
+        assert!(head.starts_with("POST /exec "));
+        let request = proto::ClientRequest::decode(body.as_slice()).unwrap();
+        let register = request.station.unwrap().register.unwrap();
+        assert_ne!(register.public_key, fs.get_instance_signing_key().bytes);
+        reply(stream, 200, &registration_response(&body, expected)).await;
+        // A replacement client prepared by configuration reload must not register twice.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    };
+    let register = async {
+        client.run(&identity).await;
+        assert_eq!(*client.state.lock(), RegistrationState::Registered);
+        client.run(&identity).await;
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(server, register);
+    })
     .await
     .unwrap();
-    let response = fs_response(&mut data).await;
-    let write = response.write().unwrap();
-    assert_eq!(write.write_id(), 7);
-    assert_eq!(
-        write.result_value(),
-        fs_proto::write_response::Result::WrDone as i32
-    );
-    data.write_frame(fs_request(fs_proto::Request::Read {
-        read_id: 8,
-        queue_id: "relay/test",
-        offset: None,
-        limit: 1,
-        step: 1,
-        accept_encodings: &[],
-    }))
-    .await
-    .unwrap();
-    let mut found = false;
-    loop {
-        let response = fs_response(&mut data).await;
-        let read = response.read().unwrap();
-        assert_eq!(read.read_id(), 8);
-        match fs_proto::read_response::Result::try_from(read.result_value()).unwrap() {
-            fs_proto::read_response::Result::RrStart => {}
-            fs_proto::read_response::Result::RrEntry => {
-                assert_eq!(read.data(), b"through cloud"[..]);
-                found = true;
-            }
-            fs_proto::read_response::Result::RrEnd => break,
-            other => panic!("unexpected read result: {other:?}"),
-        }
-    }
-    assert!(found);
-    drop(control);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), connection)
-            .await
-            .unwrap()
-            .unwrap()
-            .retry
-    );
-    let closed = tokio::time::timeout(Duration::from_secs(5), data.read_frame())
-        .await
-        .unwrap();
-    assert!(closed.is_err() || closed.unwrap().opcode == OpCode::Close);
     fs.close().await.unwrap();
-}
-
-fn open_frame(id: Uuid) -> Frame<'static> {
-    Frame::binary(
-        proto::CloudMessage {
-            open: Some(proto::OpenConnection {
-                id: Bytes::copy_from_slice(id.as_bytes()),
-                read_only: false,
-                asset_path: String::new(),
-                accept_gzip: false,
-            }),
-        }
-        .encode_to_vec()
-        .into(),
-    )
-}
-
-#[tokio::test]
-async fn an_open_beyond_the_channel_limit_is_skipped_and_the_link_stays_up() {
-    let (listener, client) = fixture().await;
-    let (_dir, fs) = fs().await;
-    let path = register::Registration::new(&client, &fs).unwrap().path;
-    let connection = tokio::spawn({
-        let client = client.clone();
-        let fs = fs.clone();
-        let path = path.clone();
-        async move { client.control(fs, &path).await }
-    });
-    let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
-    let mut channels = Vec::new();
-    for _ in 0..MAX_CHANNELS {
-        let id = Uuid::new_v4();
-        control.write_frame(open_frame(id)).await.unwrap();
-        channels.push(accept_ws(&listener, &format!("{path}/channels/{id}")).await);
-    }
-    control
-        .write_frame(open_frame(Uuid::new_v4()))
-        .await
-        .unwrap();
-    assert!(
-        tokio::time::timeout(Duration::from_millis(300), listener.accept())
-            .await
-            .is_err()
-    );
-    assert!(!connection.is_finished());
-    drop(channels.pop());
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let id = Uuid::new_v4();
-    control.write_frame(open_frame(id)).await.unwrap();
-    accept_ws(&listener, &format!("{path}/channels/{id}")).await;
-    drop(control);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), connection)
-            .await
-            .unwrap()
-            .unwrap()
-            .retry
-    );
-    fs.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn rejects_false_upgrade_and_stops_on_revoked_access() {
-    let (listener, client) = fixture().await;
-    let server = tokio::spawn(async move {
-        let (mut stream, _, _) = request(&listener).await;
-        stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: wrong\r\n\r\n").await.unwrap();
-        let (stream, _, _) = request(&listener).await;
-        reply(stream, 403, b"").await;
-    });
-    let failed = client
-        .connect("/stations/test/connect")
-        .await
-        .err()
-        .unwrap();
-    assert!(failed.error.to_string().contains("accept key"));
-    assert!(
-        !client
-            .connect("/stations/test/connect")
-            .await
-            .err()
-            .unwrap()
-            .retry
-    );
-    server.await.unwrap();
 }
 
 #[test]
@@ -402,104 +218,12 @@ fn rejects_ambiguous_origins_and_redacts_credentials() {
 }
 
 #[tokio::test]
-async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
-    let (listener, client) = fixture().await;
-    let (_dir, fs) = fs().await;
-    let client_for_path = client.clone();
-    let task = tokio::spawn(client.run(fs.clone()));
-    let (stream, _, registration) = request(&listener).await;
-    reply(stream, 200, &registration_response(&registration)).await;
-    let path = register::Registration::new(&client_for_path, &fs)
-        .unwrap()
-        .path;
-    let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
-    let id = Uuid::new_v4();
-    control
-        .write_frame(Frame::binary(
-            proto::CloudMessage {
-                open: Some(proto::OpenConnection {
-                    id: Bytes::copy_from_slice(id.as_bytes()),
-                    read_only: false,
-                    asset_path: String::new(),
-                    accept_gzip: false,
-                }),
-            }
-            .encode_to_vec()
-            .into(),
-        ))
-        .await
-        .unwrap();
-    let mut data = accept_ws(&listener, &format!("{path}/channels/{id}")).await;
-    data.write_frame(fs_request(fs_proto::Request::Write {
-        write_id: 1,
-        queue_id: "device/commands",
-        packets: &[Bytes::from_static(b"once")],
-    }))
-    .await
-    .unwrap();
-    assert_eq!(
-        fs_response(&mut data).await.write().unwrap().result_value(),
-        0
-    );
-    drop(control);
-    let closed = tokio::time::timeout(Duration::from_secs(5), data.read_frame())
-        .await
-        .unwrap();
-    assert!(closed.is_err() || closed.unwrap().opcode == OpCode::Close);
-    // The next HTTP request must be the new control upgrade, not registration.
-    let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
-    let id = Uuid::new_v4();
-    control
-        .write_frame(Frame::binary(
-            proto::CloudMessage {
-                open: Some(proto::OpenConnection {
-                    id: Bytes::copy_from_slice(id.as_bytes()),
-                    read_only: true,
-                    asset_path: String::new(),
-                    accept_gzip: false,
-                }),
-            }
-            .encode_to_vec()
-            .into(),
-        ))
-        .await
-        .unwrap();
-    let mut data = accept_ws(&listener, &format!("{path}/channels/{id}")).await;
-    data.write_frame(fs_request(fs_proto::Request::Read {
-        read_id: 2,
-        queue_id: "device/commands",
-        offset: None,
-        limit: 10,
-        step: 1,
-        accept_encodings: &[],
-    }))
-    .await
-    .unwrap();
-    let mut entries = 0;
-    loop {
-        let response = fs_response(&mut data).await;
-        let read = response.read().unwrap();
-        match fs_proto::read_response::Result::try_from(read.result_value()).unwrap() {
-            fs_proto::read_response::Result::RrStart => {}
-            fs_proto::read_response::Result::RrEntry => {
-                assert_eq!(read.data(), b"once"[..]);
-                entries += 1;
-            }
-            fs_proto::read_response::Result::RrEnd => break,
-            other => panic!("unexpected read result: {other:?}"),
-        }
-    }
-    assert_eq!(entries, 1);
-    task.abort();
-    assert!(task.await.unwrap_err().is_cancelled());
-    fs.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn expired_registration_can_retry_with_a_fresh_signed_request() {
     let (listener, client) = fixture().await;
-    let (_dir, fs) = fs().await;
-    let mut registration = register::Registration::new(&client, &fs).unwrap();
+    let (dir, fs) = fs().await;
+    let identity = StationIdentity::new(&fs, dir.path());
+    let expected = fs.get_mesh_peer_id();
+    let mut registration = register::Registration::new(&client, &identity).unwrap();
     let deadline = Instant::now() + Duration::from_secs(23 * 60 * 60);
     let server = tokio::spawn(async move {
         let (stream, _, first) = request(&listener).await;
@@ -512,12 +236,48 @@ async fn expired_registration_can_retry_with_a_fresh_signed_request() {
             first.station.unwrap().register.unwrap().id,
             next.station.unwrap().register.unwrap().id
         );
-        reply(stream, 200, &registration_response(&renewed)).await;
+        reply(stream, 200, &registration_response(&renewed, expected)).await;
     });
     assert!(client.register(&registration).await.err().unwrap().retry);
     registration
-        .refresh_if_expired(&client, &fs, deadline)
+        .refresh_if_expired(&client, &identity, deadline)
         .unwrap();
     client.register(&registration).await.ok().unwrap();
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn registration_refuses_another_mesh_key_or_a_mismatched_response() {
+    let (listener, client) = fixture().await;
+    let (dir, fs) = fs().await;
+    let mut identity = StationIdentity::new(&fs, dir.path());
+    let expected = fs.get_mesh_peer_id();
+    let registration = register::Registration::new(&client, &identity).unwrap();
+    identity.mesh_id = ncmesh::NodeId([9; 48]);
+    assert!(register::Registration::new(&client, &identity).is_err());
+    let server = tokio::spawn(async move {
+        for wrong_id in [true, false] {
+            let (stream, _, body) = request(&listener).await;
+            let response = registration_response(&body, expected);
+            let mut response = proto::ServerResponse::decode(response.as_slice()).unwrap();
+            let entry = response
+                .station
+                .as_mut()
+                .unwrap()
+                .registered
+                .as_mut()
+                .unwrap();
+            if wrong_id {
+                entry.id = Bytes::from_static(&[9; 48]);
+            } else {
+                entry.api_path = format!("/stations/{}", identity.mesh_id.to_b64url());
+            }
+            reply(stream, 200, &response.encode_to_vec()).await;
+        }
+    });
+    for _ in 0..2 {
+        assert!(!client.register(&registration).await.err().unwrap().retry);
+    }
+    server.await.unwrap();
+    fs.close().await.unwrap();
 }

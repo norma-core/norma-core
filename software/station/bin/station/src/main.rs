@@ -550,7 +550,7 @@ impl Station {
             .map(Arc::new);
         let (normfs, flush_to_cloud) = Self::initialize_normfs(args, &config).await?;
 
-        log::info!("Station ID: {}", normfs.get_instance_id());
+        log::info!("NormFS instance ID: {}", normfs.get_instance_id());
 
         Ok(Station {
             cloud,
@@ -1406,11 +1406,13 @@ async fn start_services(
         server_handle = Some(station.start_server(tcp_addr).await?);
     }
 
+    let identity = cloud::StationIdentity::new(&station.normfs, &station.base_path);
     let (cloud_updates, cloud_clients) = tokio::sync::watch::channel(station.cloud.clone());
     let configuration = Arc::new(cloud::configuration::Configuration::new(
         args.config.clone(),
         args.normfs_persistence_mode,
         station.normfs.clone(),
+        identity.clone(),
         cloud_updates,
         &station.config,
     )?);
@@ -1451,9 +1453,8 @@ async fn start_services(
         }));
     }
 
-    let normfs_for_cloud = station.normfs.clone();
     let cloud = tokio::spawn(async move {
-        cloud::run_configured(normfs_for_cloud, cloud_clients).await;
+        cloud::run_configured(identity, cloud_clients).await;
     });
     let cloud_configuration = tokio::spawn(async move { configuration.watch().await });
     Ok(Services {

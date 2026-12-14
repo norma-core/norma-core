@@ -26,14 +26,14 @@ function CloudAccess({ cloud, base }: { cloud: CloudSetup; base?: string }) {
   if (status?.state !== "configured" && status?.state !== "saved") {
     return <Link className={linkStyle} to="/cloud/"><Cloud size={15} />{status?.state === "ready" ? "Connect Cloud" : "Cloud setup"}</Link>;
   }
-  const state = cloud.loadError ? undefined : status.relay;
+  const state = cloud.loadError ? undefined : status.registration;
   const labels = {
-    online: ["Online", "The outbound connection is open."],
-    connecting: ["Connecting", "Station is establishing its outbound connection."],
-    retrying: ["Reconnecting", "Station will retry automatically. Check its network connection if this persists."],
+    registered: ["Registered", "Cloud has verified this Station’s registration."],
+    registering: ["Registering", "Station is registering with Cloud."],
+    retrying: ["Retrying", "Station will retry automatically. Check its network connection if this persists."],
     stopped: ["Needs attention", "Check the Station logs and Cloud access settings."],
   };
-  const [label, detail] = state ? labels[state] : ["Status unavailable", cloud.loadError || "Open Cloud to check the connection."];
+  const [label, detail] = state ? labels[state] : ["Status unavailable", cloud.loadError || "Open Cloud to check registration."];
   return <details className="relative shrink-0" onBlur={event => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
   }} onKeyDown={event => {
@@ -42,8 +42,8 @@ function CloudAccess({ cloud, base }: { cloud: CloudSetup; base?: string }) {
       event.currentTarget.querySelector("summary")?.focus();
     }
   }}>
-    <summary className={linkStyle + " cursor-pointer list-none"} aria-label={`Cloud ${label.toLowerCase()}, connection details`}>
-      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${state === "online" ? "bg-green-500" : state === "stopped" || state === "retrying" ? "bg-amber-500" : "bg-current"}`} />
+    <summary className={linkStyle + " cursor-pointer list-none"} aria-label={`Cloud ${label.toLowerCase()}, registration details`}>
+      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${state === "registered" ? "bg-green-500" : state === "stopped" || state === "retrying" ? "bg-amber-500" : "bg-current"}`} />
       Cloud · {label}
     </summary>
     <div className="absolute left-0 top-full z-50 mt-2 w-56 space-y-3 rounded-lg border border-border-default bg-surface-primary p-3 text-sm shadow-lg">

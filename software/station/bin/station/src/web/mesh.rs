@@ -1,0 +1,123 @@
+//! HTTP/1.1 and NormFS WebSockets on the Station's existing encrypted Mesh session.
+use super::server::{embedded_response, empty};
+use bytes::Bytes;
+use fastwebsockets::upgrade::{UpgradeFut, is_upgrade_request, upgrade};
+use http_body_util::combinators::BoxBody;
+use hyper::{
+    Method, Request, Response, StatusCode, body::Incoming, server::conn::http1, service::service_fn,
+};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use ncmesh::stream::{MeshStream, MeshStreamListener};
+use normfs::{NormFS, server::mesh::MeshAccess};
+use std::io;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::task::JoinSet;
+
+const MAX_CONNECTIONS: usize = 16;
+type Error = Box<dyn std::error::Error + Send + Sync>;
+type Reply = Response<BoxBody<Bytes, hyper::Error>>;
+
+pub(crate) async fn serve(
+    mut listener: MeshStreamListener,
+    fs: Arc<NormFS>,
+    access: MeshAccess,
+) -> io::Result<()> {
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            Some(done) = connections.join_next(), if !connections.is_empty() => {
+                match done {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => log::debug!("Mesh web stream closed: {err}"),
+                    Err(err) => log::warn!("Mesh web task failed: {err}"),
+                }
+            }
+            accepted = listener.accept() => {
+                let Some((peer, stream)) = accepted else {
+                    return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Mesh web listener closed"));
+                };
+                // A saved session may belong to a peer removed from the current allow list.
+                if matches!(&access, MeshAccess::Only(ids) if !ids.contains(&peer))
+                    || connections.len() >= MAX_CONNECTIONS
+                {
+                    continue;
+                }
+                connections.spawn(connection(stream, fs.clone()));
+            }
+        }
+    }
+}
+
+async fn connection(stream: MeshStream, fs: Arc<NormFS>) -> Result<(), Error> {
+    let client = format!("mesh-web-{}-{}", stream.peer_id(), stream.stream_id());
+    // Keep an upgraded WebSocket in the same bounded task until it closes.
+    let pending = OnceLock::new();
+    let service = service_fn(|req| std::future::ready(handle(req, &pending)));
+    let http = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(10))
+        .max_buf_size(32 * 1024)
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades();
+    tokio::time::timeout(Duration::from_secs(120), http).await??;
+    if let Some(upgraded) = pending.into_inner() {
+        let mut ws = upgraded.await?;
+        ws.set_max_message_size(16 * 1024 * 1024);
+        normfs::server::websocket::handle_websocket(ws, fs, client).await?;
+    }
+    Ok(())
+}
+
+fn status(code: StatusCode) -> Reply {
+    let mut response = Response::new(empty());
+    *response.status_mut() = code;
+    response
+}
+
+fn handle(
+    mut req: Request<Incoming>,
+    pending: &OnceLock<UpgradeFut>,
+) -> Result<Reply, hyper::header::InvalidHeaderValue> {
+    let path = req.uri().path();
+    if path == "/api" && req.method() == Method::GET && is_upgrade_request(&req) {
+        let Ok((response, upgraded)) = upgrade(&mut req) else {
+            return Ok(status(StatusCode::BAD_REQUEST));
+        };
+        if pending.set(upgraded).is_err() {
+            return Ok(status(StatusCode::BAD_REQUEST));
+        }
+        return Ok(response.map(|_| empty()));
+    }
+    if is_upgrade_request(&req) || !matches!(*req.method(), Method::GET | Method::HEAD) {
+        return Ok(status(StatusCode::NOT_FOUND));
+    }
+
+    // Only the embedded viewer is proxyable. The local Cloud setup API and
+    // --static-path files never enter this request handler.
+    let asset = match path {
+        "/" | "/history" | "/history/" | "/st3215-bus-calibration" | "/st3215-bind-motors" => {
+            "index.html"
+        }
+        "/index.html" | "/favicon.svg" | "/favicon.ico" | "/logo.svg" | "/logo_with_text.svg" => {
+            &path[1..]
+        }
+        _ if ["/assets/", "/devices/", "/libav/"]
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
+            && !path.ends_with(".gz")
+            && !path.contains(['\\', '%'])
+            && path[1..]
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | "..")) =>
+        {
+            &path[1..]
+        }
+        _ => return Ok(status(StatusCode::NOT_FOUND)),
+    };
+    embedded_response(&req, asset)
+}
+
+#[cfg(test)]
+mod tests;

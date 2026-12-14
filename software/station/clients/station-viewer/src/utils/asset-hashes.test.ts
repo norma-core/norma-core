@@ -1,10 +1,20 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { appendHash } from './asset-hashes';
+import { cloudViewerSocket } from './platform';
 
-const prefix = `/stations/${'a'.repeat(64)}/viewer/${'b'.repeat(64)}/`;
+const meshId = 'aB_Z-2Qj'.repeat(8);
+const prefix = `/stations/${meshId}/viewer/${'b'.repeat(64)}/`;
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('preserves the case-sensitive Mesh ID in the Cloud WebSocket path', () => {
+  vi.stubGlobal('document', { baseURI: 'https://cloud.example.test' + prefix });
+  expect(cloudViewerSocket()).toEqual({
+    path: `/stations/${meshId}/viewer/ws`,
+    protocols: ['norm-station-viewer', 'b'.repeat(64)],
+  });
 });
 
 it('scopes a URDF and its absolute mesh URL to the viewer exactly once', () => {

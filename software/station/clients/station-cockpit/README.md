@@ -172,8 +172,9 @@ lookups preserve the previous answers.
 
 The native plugin opens temporary loopback ports for the tunnel. Other
 processes on the Cockpit host can use the local queue port with Cockpit's
-permissions while it is open. Use a trusted host. Mesh carries queue traffic,
-including camera streams. Robot files served over HTTP require a web connection.
+permissions while it is open. Use a trusted host. Cockpit uses Mesh for queue traffic,
+including camera streams. Its robot file loader still uses a web connection.
+Station also serves the embedded Viewer and its files on Mesh virtual port 2.
 
 To check a local build, run `npm run build` after building the plugin, then
 `COCKPIT_TEST_STATION=/absolute/path/to/station npx playwright test e2e/mesh.spec.ts`.

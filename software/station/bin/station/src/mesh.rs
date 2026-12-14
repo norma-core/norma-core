@@ -16,7 +16,7 @@ fn mesh_address(value: &str) -> Result<SocketAddr, AddrParseError> {
 
 #[derive(Debug, clap::Args)]
 pub(super) struct MeshArgs {
-    /// Serve NormFS queues over Mesh. Defaults to 0.0.0.0:0 and mesh.normacore.dev:443 over UDP and TCP.
+    /// Serve NormFS queues and the embedded Viewer over Mesh. Defaults to 0.0.0.0:0 and mesh.normacore.dev:443 over UDP and TCP.
     #[arg(long, value_name = "IP:PORT|PORT", num_args = 0..=1, value_parser = mesh_address, conflicts_with = "mesh_listen")]
     mesh: Option<Option<SocketAddr>>,
 
@@ -24,7 +24,7 @@ pub(super) struct MeshArgs {
     #[arg(long, value_name = "IP:PORT")]
     mesh_listen: Option<SocketAddr>,
 
-    /// Restrict queue access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues.
+    /// Restrict Mesh queue and Viewer access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues.
     #[arg(long, value_name = "MESH_ID|*", allow_hyphen_values = true)]
     mesh_allow_peer: Vec<String>,
 
@@ -130,9 +130,27 @@ pub(super) async fn run(
         return stop.await;
     };
     let mesh_id = fs.get_mesh_peer_id();
-    let endpoint = config.bind(fs).await?;
-    log::info!("Station Mesh address ncmesh://{}", mesh_id.to_b64url());
-    endpoint.run_until(stop).await
+    let access = config.access.clone();
+    let endpoint = config.bind(fs.clone()).await?;
+    let mux = endpoint.mux().clone();
+    endpoint
+        .run_until(async {
+            if mux.handle().local_node_id() != mesh_id {
+                return Err(io::Error::other(
+                    "Mesh endpoint identity differs from Station's Mesh ID",
+                ));
+            }
+            let listener = mux
+                .listen(ncmesh::stream::PORT_WEB)
+                .await
+                .map_err(io::Error::other)?;
+            log::info!("Station Mesh address ncmesh://{}", mesh_id.to_b64url());
+            tokio::select! {
+                result = stop => result,
+                result = crate::web::mesh::serve(listener, fs, access) => result,
+            }
+        })
+        .await
 }
 
 #[cfg(test)]

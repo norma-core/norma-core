@@ -10,22 +10,22 @@ use station_iface::config::{CloudConfig, Config};
 use tokio::sync::{Mutex, watch};
 
 use super::{
-    Client, RelayState,
+    Client,
     enrollment::{Enrollment, wire, write_yaml},
-    register::{Registration, station_id},
+    register::{Registration, StationIdentity},
 };
 use crate::{NormFsPersistenceMode, upload_settings};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use prost::Message;
 
 #[derive(PartialEq, Eq)]
-struct RelayIdentity {
+struct RegistrationIdentity {
     origin: String,
     token_digest: [u8; 32],
     name: String,
 }
 
-impl From<&CloudConfig> for RelayIdentity {
+impl From<&CloudConfig> for RegistrationIdentity {
     fn from(config: &CloudConfig) -> Self {
         Self {
             origin: config.origin.clone(),
@@ -45,14 +45,14 @@ struct Rejected {
 }
 
 struct Applied {
-    relay: Option<RelayIdentity>,
+    registration: Option<RegistrationIdentity>,
     uploads: Option<CloudSettings>,
     excluded: Vec<String>,
 }
 
 struct Candidate {
     applied: Applied,
-    relay: Option<Option<Arc<Client>>>,
+    registration: Option<Option<Arc<Client>>>,
     uploads: Option<PreparedOffload>,
 }
 
@@ -60,7 +60,8 @@ pub(crate) struct Configuration {
     path: PathBuf,
     mode: NormFsPersistenceMode,
     normfs: Arc<NormFS>,
-    connector: watch::Sender<Option<Arc<Client>>>,
+    station: StationIdentity,
+    clients: watch::Sender<Option<Arc<Client>>>,
     applied: Mutex<Applied>,
 }
 
@@ -69,16 +70,17 @@ impl Configuration {
         path: PathBuf,
         mode: NormFsPersistenceMode,
         normfs: Arc<NormFS>,
-        connector: watch::Sender<Option<Arc<Client>>>,
+        station: StationIdentity,
+        clients: watch::Sender<Option<Arc<Client>>>,
         initial: &Config,
     ) -> Result<Self> {
         let upload = upload_settings(mode, initial).map_err(|error| anyhow!(error.to_string()))?;
         Ok(Self {
             path,
             mode,
-            connector,
+            clients,
             applied: Mutex::new(Applied {
-                relay: initial.cloud.as_ref().map(RelayIdentity::from),
+                registration: initial.cloud.as_ref().map(RegistrationIdentity::from),
                 excluded: upload.exclude.to_vec(),
                 uploads: if normfs.offload_active() {
                     upload.settings
@@ -87,11 +89,12 @@ impl Configuration {
                 },
             }),
             normfs,
+            station,
         })
     }
 
-    pub(super) fn relay(&self) -> Option<Arc<Client>> {
-        self.connector.borrow().clone()
+    pub(super) fn registration(&self) -> Option<Arc<Client>> {
+        self.clients.borrow().clone()
     }
 
     pub(crate) async fn watch(&self) {
@@ -162,28 +165,21 @@ impl Configuration {
     }
 
     async fn check_release(&self) -> Result<()> {
-        let Some(client) = self.relay() else {
+        let Some(client) = self.registration() else {
             return Ok(());
         };
-        if !matches!(
-            *client.state.lock(),
-            RelayState::Retrying | RelayState::Stopped
-        ) {
-            return Ok(());
-        }
+        // A release no longer has a persistent transport to disconnect.
+        // Confirm it with the original HTTPS issuer even after a successful registration.
         let bytes = self.read().await?;
         let config: Config = parse(&bytes)?;
         let Some(cloud) = config.cloud else {
             return Ok(());
         };
-        let identity = RelayIdentity::from(&cloud);
-        if self.applied.lock().await.relay.as_ref() != Some(&identity) {
+        let identity = RegistrationIdentity::from(&cloud);
+        if self.applied.lock().await.registration.as_ref() != Some(&identity) {
             return Ok(());
         }
-        let id = station_id(
-            &self.normfs.get_instance_signing_key().bytes,
-            super::proto::StationKeyType::SktMlDsa65,
-        );
+        let id = bytes::Bytes::copy_from_slice(self.station.mesh_id.as_bytes());
         let trx = bytes::Bytes::copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         let request = wire::ClientRequest {
             trx: trx.clone(),
@@ -216,7 +212,7 @@ impl Configuration {
             return Ok(());
         }
         let mut applied = self.applied.lock().await;
-        if applied.relay.as_ref() != Some(&identity) || self.read().await? != bytes {
+        if applied.registration.as_ref() != Some(&identity) || self.read().await? != bytes {
             return Ok(());
         }
         let mut yaml: Value = parse(&bytes)?;
@@ -252,7 +248,8 @@ impl Configuration {
         let mut applied = self.applied.lock().await;
         let config = parse(bytes)?;
         let candidate = self.prepare(config, &applied).await?;
-        if (candidate.relay.is_some() || candidate.uploads.is_some()) && self.read().await? != bytes
+        if (candidate.registration.is_some() || candidate.uploads.is_some())
+            && self.read().await? != bytes
         {
             return Ok(());
         }
@@ -309,13 +306,13 @@ impl Configuration {
                     .await?,
             );
         }
-        let identity = config.cloud.as_ref().map(RelayIdentity::from);
-        let relay = if identity == current.relay {
+        let identity = config.cloud.as_ref().map(RegistrationIdentity::from);
+        let registration = if identity == current.registration {
             None
         } else {
             let client = config.cloud.as_ref().map(Client::new).transpose()?;
             if let Some(client) = &client {
-                let registration = Registration::new(client, &self.normfs)?;
+                let registration = Registration::new(client, &self.station)?;
                 client
                     .register(&registration)
                     .await
@@ -325,11 +322,11 @@ impl Configuration {
         };
         Ok(Candidate {
             applied: Applied {
-                relay: identity,
+                registration: identity,
                 uploads: selected.settings,
                 excluded: next_excluded,
             },
-            relay,
+            registration,
             uploads,
         })
     }
@@ -339,8 +336,8 @@ impl Configuration {
             uploads.apply();
             log::info!("Applied station upload settings");
         }
-        if let Some(client) = candidate.relay {
-            self.connector.send_replace(client);
+        if let Some(client) = candidate.registration {
+            self.clients.send_replace(client);
         }
         *current = candidate.applied;
     }
@@ -376,13 +373,15 @@ mod tests {
         )
         .await
         .unwrap();
-        let (connector, _) = watch::channel(None);
+        let (clients, _) = watch::channel(None);
         let mut config = Config::default();
+        let station = StationIdentity::new(&fs, &dir.path().join("data"));
         let configuration = Configuration::new(
             path.clone(),
             NormFsPersistenceMode::Durable,
             Arc::new(fs),
-            connector,
+            station,
+            clients,
             &config,
         )
         .unwrap();
