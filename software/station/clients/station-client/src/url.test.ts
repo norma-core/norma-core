@@ -2,14 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { InvalidStationAddress, parseStationAddress, toWebUrl } from './url.js';
 
 describe('station address', () => {
-  it('keeps Mesh peer IDs case-sensitive and pairing secrets out of saved addresses', () => {
-    const id = 'aB_Z'.repeat(16);
-    const uri = 'ncmesh://' + id + '?direct=127.0.0.1:1234&relay=127.0.0.1:1235';
-    expect(parseStationAddress(uri)).toMatchObject({ url: uri, host: id, secure: true });
-    const pool = 'ncmesh://' + id + '@pool.example:47610?direct=station.example:47620&tcp=pool.example:443';
-    expect(parseStationAddress(pool).url).toBe(pool);
-    expect(() => toWebUrl(parseStationAddress(uri))).toThrow(InvalidStationAddress);
-    expect(() => parseStationAddress(uri + '&invite=private')).toThrow(InvalidStationAddress);
+  it('keeps Mesh IDs case-sensitive and rejects everything after the ID', () => {
+    for (const id of ['aB_Z'.repeat(16), '4e'.repeat(48)]) {
+      const uri = 'ncmesh://' + id;
+      expect(parseStationAddress(uri)).toMatchObject({ url: uri, host: id, secure: true });
+      expect(() => toWebUrl(parseStationAddress(uri))).toThrow(InvalidStationAddress);
+      for (const suffix of ['@pool.example:443', '?relay=pool.example:443', '?tcp=pool.example:443', '?direct=127.0.0.1:1234', '?invite=private', '#name', '/']) {
+        expect(() => parseStationAddress(uri + suffix)).toThrow(InvalidStationAddress);
+      }
+    }
     expect(() => parseStationAddress('ncmesh://short')).toThrow(InvalidStationAddress);
   });
 

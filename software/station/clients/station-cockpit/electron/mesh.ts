@@ -12,7 +12,8 @@ interface NativeClient {
 
 interface Plugin {
   parseAddress(uri: string): { nodeId: string; hasInvite: boolean };
-  MeshClient: { start(config: { stateDir: string; listen: string }): Promise<NativeClient> };
+  deriveAddressFromSeedDir(config: { stateDir: string }): { nodeId: string };
+  MeshClient: { start(config: { stateDir: string; listen: string; relays: string[]; tcpRelays: string[] }): Promise<NativeClient> };
 }
 
 // Bound both incoming allocations and outstanding writes on the local connection.
@@ -68,14 +69,22 @@ export class MeshPlugin {
   }
 
   private client(): Promise<NativeClient> {
-    return this.running ??= this.plugin().MeshClient.start({ stateDir: this.stateDir, listen: '0.0.0.0:0' }).catch((error) => {
+    const relay = process.env.COCKPIT_MESH_RELAY?.trim() || 'mesh.normacore.dev:443';
+    return this.running ??= this.plugin().MeshClient.start({
+      stateDir: this.stateDir,
+      listen: '0.0.0.0:0',
+      relays: [relay],
+      tcpRelays: [relay],
+    }).catch((error) => {
       this.running = undefined;
       throw error;
     });
   }
 
   async nodeId(): Promise<string> {
-    return (await this.client()).nodeId;
+    // Showing the local Mesh ID should not register Cockpit with a relay.
+    if (this.running) return (await this.running).nodeId;
+    return this.plugin().deriveAddressFromSeedDir({ stateDir: this.stateDir }).nodeId;
   }
 
   // A station, its cameras and its thermal feeds can share a single peer tunnel.
@@ -104,7 +113,7 @@ export class MeshPlugin {
     });
     port.start();
     try {
-      if (this.streams.size > 64 || typeof uri !== 'string' || uri.length > 4096 || !uri.startsWith('ncmesh://')) return;
+      if (this.streams.size > 64 || typeof uri !== 'string' || !/^ncmesh:\/\/(?:[A-Za-z0-9_-]{64}|[0-9a-fA-F]{96})$/.test(uri)) return;
       const peer = this.plugin().parseAddress(uri);
       if (peer.hasInvite) return;
       const client = await this.client();

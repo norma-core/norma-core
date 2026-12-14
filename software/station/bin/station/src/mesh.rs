@@ -24,8 +24,8 @@ pub(super) struct MeshArgs {
     #[arg(long, value_name = "IP:PORT")]
     mesh_listen: Option<SocketAddr>,
 
-    /// Restrict queue access to these IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues.
-    #[arg(long, value_name = "NODE_ID|*", allow_hyphen_values = true)]
+    /// Restrict queue access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues.
+    #[arg(long, value_name = "MESH_ID|*", allow_hyphen_values = true)]
     mesh_allow_peer: Vec<String>,
 
     /// Add a UDP relay for discovery and fallback (repeatable).
@@ -129,7 +129,9 @@ pub(super) async fn run(
     let Some(config) = config else {
         return stop.await;
     };
+    let mesh_id = fs.get_mesh_peer_id();
     let endpoint = config.bind(fs).await?;
+    log::info!("Station Mesh address ncmesh://{}", mesh_id.to_b64url());
     endpoint.run_until(stop).await
 }
 

@@ -85,10 +85,10 @@
 {#if window.cockpit?.mesh && !compact}
   <div class="mesh-id">
     {#if meshId}
-      <span>Cockpit peer ID</span>
+      <span>Cockpit Mesh ID</span>
       <code>{meshId}</code>
     {:else}
-      <button type="button" onclick={showMeshId}>Show my Mesh peer ID</button>
+      <button type="button" onclick={showMeshId}>Show my Mesh ID</button>
     {/if}
   </div>
 {/if}

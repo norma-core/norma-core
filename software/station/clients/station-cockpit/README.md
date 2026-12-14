@@ -151,19 +151,23 @@ revision and builds the addon for the host platform. Set `NCMESH_SOURCE` to
 a local Git checkout containing that revision to build without fetching it
 from GitHub. `npm run package:dir` builds and includes the plugin.
 
-1. Choose **Show my Mesh peer ID** on the start screen. Cockpit keeps its
-   identity in the app profile across restarts.
-2. On the Station host, start [Station](../../bin/station/README.md#direct-queue-access-over-mesh)
-   with `--mesh-listen 0.0.0.0:0 --mesh-allow-peer "$COCKPIT_ID"`, using
-   that ID. **Omitting the allow list grants every authenticated Mesh peer
-   read and write access, including command queues.**
-3. Enter `ncmesh://<station-id>?direct=<host>:<port>` in Cockpit. Use the ID
-   and UDP port from Station's log and a hostname or IP reachable from Cockpit.
-   A public address can also give relay hints such as `?relay=pool.example:47610`
-   or `?tcp=pool.example:443`. Cockpit saves the names and rejects invites.
+1. Choose **Show my Mesh ID** on the start screen. Cockpit keeps its
+   identity in the app profile across restarts. Viewing the ID works offline.
+2. On the [Station](../../bin/station/README.md#direct-queue-access-over-mesh)
+   host, set `COCKPIT_MESH_ID` to that value and run
+   `station --mesh --mesh-allow-peer "$COCKPIT_MESH_ID"`.
+   **Omitting the allow list grants every authenticated Mesh peer read and
+   write access to all queues, including command queues.**
+3. Copy `ncmesh://<mesh-id>` from Station's log into **Station address**.
+   The address contains only Station's Mesh ID.
 
-The plugin refreshes DNS every 60 seconds. It keeps all answers in memory
-and retires removed addresses after a successful refresh. Failed or empty
+Cockpit and Station use `mesh.normacore.dev:443` for discovery over UDP
+and TCP. Once connected, peers exchange addresses over the encrypted
+session and test direct UDP. They switch when the direct path wins the
+latency checks. The Mesh address stays the same. To use a private relay, set
+`COCKPIT_MESH_RELAY` to its `host:port` before starting Cockpit and
+configure the same relay on Station. DNS refreshes every 60 seconds.
+Successful lookups replace the in-memory address set. Failed or empty
 lookups preserve the previous answers.
 
 The native plugin opens temporary loopback ports for the tunnel. Other
@@ -173,7 +177,7 @@ including camera streams. Robot files served over HTTP require a web connection.
 
 To check a local build, run `npm run build` after building the plugin, then
 `COCKPIT_TEST_STATION=/absolute/path/to/station npx playwright test e2e/mesh.spec.ts`.
-The test uses a separate profile and a temporary loopback Station.
+The test uses a separate profile, a temporary Station and a loopback relay.
 
 ## The screen is a tree
 

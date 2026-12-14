@@ -288,8 +288,8 @@ Options:
           Serve NormFS queues over Mesh. Defaults to 0.0.0.0:0 and mesh.normacore.dev:443 over UDP and TCP
       --mesh-listen <IP:PORT>
           Serve Mesh on this UDP socket without adding default relays
-      --mesh-allow-peer <NODE_ID|*>
-          Restrict queue access to these IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues
+      --mesh-allow-peer <MESH_ID|*>
+          Restrict queue access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues
       --mesh-relay <HOST:PORT>
           Add a UDP relay for discovery and fallback (repeatable)
       --mesh-tcp-relay <HOST:PORT>
@@ -331,42 +331,38 @@ station \
 ### Direct queue access over Mesh
 
 Mesh is off by default. Pass `--mesh` to serve NormFS queues over Mesh
-using `mesh.normacore.dev:443` for UDP discovery and TCP fallback. Direct
-UDP connections remain available. The `--web` and `--tcp` listeners are
-independent.
+using `mesh.normacore.dev:443` for UDP discovery and TCP fallback. Once
+connected, peers exchange addresses over the encrypted session and test
+direct UDP. They switch when the direct path wins the latency checks.
+The `--web` and `--tcp` listeners are independent.
 
 **Every authenticated Mesh peer can read and write all queues by default,
-including command queues.** Use a specific client ID to restrict access.
-For example, with `CLIENT_ID` set to the client's hex or base64url node ID,
-start Station on an OS-assigned UDP port.
+including command queues.** To restrict access to Cockpit, choose **Show my
+Mesh ID** in Cockpit, set `COCKPIT_MESH_ID` to that value and start Station.
 
 ```sh
-station --mesh --mesh-allow-peer "$CLIENT_ID"
+station --mesh --mesh-allow-peer "$COCKPIT_MESH_ID"
 ```
 
-Station logs its node ID and bound address. To connect through the default
-relays, replace `<station-id>` with that ID in Cockpit.
-
-```text
-ncmesh://<station-id>?relay=mesh.normacore.dev:443&tcp=mesh.normacore.dev:443
-```
-
-For a direct connection, use `ncmesh://<station-id>?direct=<ip>:<port>`
-with a reachable IP and the logged UDP port. The NormFS stream uses `PORT_NORMFS` (1).
-The ID stays stable across restarts with the same data directory. Existing
-clients can read the 48-byte `mesh_peer_id` in a NormFS setup response even
-when Mesh is off.
+Copy the `ncmesh://<mesh-id>` address from Station's log into Cockpit.
+It contains only Station's Mesh ID, the 48-byte `mesh_peer_id` from the
+NormFS setup response encoded as base64url. The Mesh ID stays stable
+across restarts with the same data directory and is available in setup
+even when Mesh is off. Queue clients use `PORT_NORMFS` (1).
 
 Use `--mesh 47621` or `--mesh 0.0.0.0:47621` to bind a fixed UDP port.
 Bare `--mesh` uses `mesh.listen` from `station.yaml` if present, otherwise
-`0.0.0.0:0`. To enable Mesh without the public defaults, use
+`0.0.0.0:0`. For discovery, Cockpit and Station need a reachable relay
+in common or relays that peer with each other. Set `COCKPIT_MESH_RELAY`
+to a private relay's `host:port` to override Cockpit's default. To enable
+Mesh on Station without the public defaults, use
 `--mesh-listen IP:PORT` or a YAML block like this one. Replace the example
-ID with the client's ID.
+value with the client's Mesh ID.
 
 ```yaml
 mesh:
   listen: "0.0.0.0:47621"
-  allow-peers: ["<client-id>"]
+  allow-peers: ["<client-mesh-id>"]
   # relays: ["relay.example.org:47610"]
   # tcp-relays: ["relay.example.org:443"]
   # self-relay: "127.0.0.1:47620"

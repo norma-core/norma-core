@@ -29,8 +29,8 @@ class SilentSocket implements SocketLike {
 const urls = (input: string): string[] => stationCandidates(input).map((candidate) => candidate.url);
 
 describe('station candidates', () => {
-  it('never sends a Mesh peer ID to a DNS or WebSocket probe', () => {
-    const uri = 'ncmesh://' + '45'.repeat(48) + '?direct=127.0.0.1:47621';
+  it('never sends a Mesh ID to a DNS or WebSocket probe', () => {
+    const uri = 'ncmesh://' + 'aB_Z'.repeat(16);
     expect(urls(uri)).toEqual([uri]);
   });
 

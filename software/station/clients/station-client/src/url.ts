@@ -35,7 +35,7 @@ function typedPortOf(text: string): number | null {
 /**
  * Accepts what people actually type for a station: `robot.local`,
  * `robot.local:9000`, `10.0.0.5`, the viewer's `http://robot.local:8889`, or a
- * full `ws://` / `wss://` URL. A public `ncmesh://` address keeps its peer ID and hints.
+ * full `ws://` / `wss://` URL. Mesh addresses contain only the Mesh ID.
  */
 export function parseStationAddress(input: string): StationEndpoint {
   const text = input.trim();
@@ -47,16 +47,10 @@ export function parseStationAddress(input: string): StationEndpoint {
   }
 
   if (text.startsWith('ncmesh://')) {
-    // A base64url node ID is case-sensitive. Never normalize it as a DNS name.
-    const match = /^ncmesh:\/\/([A-Za-z0-9_-]{64}|[0-9a-fA-F]{96})(?:@[^@/?#]+)?(?:\?([^#]*))?(?:#[^#]*)?$/.exec(text);
-    if (!match || text.length > 4096) {
-      throw new InvalidStationAddress('Expected ncmesh:// followed by a node ID in hex or base64url.');
-    }
-    // Sites are recorded in history. Pairing secrets must never enter it.
-    for (const [key, value] of new URLSearchParams(match[2])) {
-      if (!['direct', 'relay', 'tcp'].includes(key) || !value) {
-        throw new InvalidStationAddress('Use a public Mesh address with direct, relay or tcp hints.');
-      }
+    // Mesh IDs are case-sensitive. Keep routing data and secrets out of saved addresses.
+    const match = /^ncmesh:\/\/([A-Za-z0-9_-]{64}|[0-9a-fA-F]{96})$/.exec(text);
+    if (!match) {
+      throw new InvalidStationAddress('Enter ncmesh:// followed only by the Station Mesh ID.');
     }
     const host = match[1]!;
     return { url: text, host, port: 0, secure: true, label: 'mesh-' + host.slice(0, 12) };
