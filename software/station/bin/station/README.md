@@ -284,10 +284,12 @@ Options:
           Addr to listen for normfs TCP server. If provided without a value, it will listen on 0.0.0.0:8888
       --web [<WEB>]
           Addr to listen for websocket server. If provided without a value, it will listen on 0.0.0.0:8889
+      --mesh [<IP:PORT|PORT>]
+          Serve NormFS queues over Mesh. Defaults to 0.0.0.0:0 and mesh.normacore.dev:443 over UDP and TCP
       --mesh-listen <IP:PORT>
-          Serve NormFS queues over Mesh on this UDP socket. Use port 0 for an automatic port
+          Serve Mesh on this UDP socket without adding default relays
       --mesh-allow-peer <NODE_ID|*>
-          Restrict queue access to these IDs (repeatable). '*' allows every authenticated peer
+          Restrict queue access to these IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues
       --mesh-relay <HOST:PORT>
           Add a UDP relay for discovery and fallback (repeatable)
       --mesh-tcp-relay <HOST:PORT>
@@ -328,9 +330,10 @@ station \
 
 ### Direct queue access over Mesh
 
-Station starts Mesh when given `--mesh-listen` or a `mesh` section in
-`station.yaml`. The Mesh endpoint serves the same NormFS queues as TCP and
-WebSocket. The `--web` and `--tcp` listeners remain independent.
+Mesh is off by default. Pass `--mesh` to serve NormFS queues over Mesh
+using `mesh.normacore.dev:443` for UDP discovery and TCP fallback. Direct
+UDP connections remain available. The `--web` and `--tcp` listeners are
+independent.
 
 **Every authenticated Mesh peer can read and write all queues by default,
 including command queues.** Use a specific client ID to restrict access.
@@ -338,17 +341,27 @@ For example, with `CLIENT_ID` set to the client's hex or base64url node ID,
 start Station on an OS-assigned UDP port.
 
 ```sh
-station --mesh-listen 0.0.0.0:0 --mesh-allow-peer "$CLIENT_ID"
+station --mesh --mesh-allow-peer "$CLIENT_ID"
 ```
 
-Station logs its node ID and bound address. Use a reachable IP and that port
-in `ncmesh://<station-id>?direct=<ip>:<port>`, then open `PORT_NORMFS` (1).
+Station logs its node ID and bound address. To connect through the default
+relays, replace `<station-id>` with that ID in Cockpit.
+
+```text
+ncmesh://<station-id>?relay=mesh.normacore.dev:443&tcp=mesh.normacore.dev:443
+```
+
+For a direct connection, use `ncmesh://<station-id>?direct=<ip>:<port>`
+with a reachable IP and the logged UDP port. The NormFS stream uses `PORT_NORMFS` (1).
 The ID stays stable across restarts with the same data directory. Existing
 clients can read the 48-byte `mesh_peer_id` in a NormFS setup response even
 when Mesh is off.
 
-For a fixed port, add the following block to the existing YAML file. Replace
-the example ID with the client's ID before starting Station.
+Use `--mesh 47621` or `--mesh 0.0.0.0:47621` to bind a fixed UDP port.
+Bare `--mesh` uses `mesh.listen` from `station.yaml` if present, otherwise
+`0.0.0.0:0`. To enable Mesh without the public defaults, use
+`--mesh-listen IP:PORT` or a YAML block like this one. Replace the example
+ID with the client's ID.
 
 ```yaml
 mesh:
@@ -359,9 +372,10 @@ mesh:
   # self-relay: "127.0.0.1:47620"
 ```
 
-- Direct UDP needs no relay. CLI relay flags append to the two YAML relay
-  lists. The self-relay is an open UDP forwarding service on a separate
-  socket. Its clients are independent of queue permissions.
+- CLI relay flags append to the YAML lists. Specifying any UDP, TCP or
+  self-relay in either place replaces both public defaults for `--mesh`.
+  The self-relay is an open UDP forwarding service on a separate socket.
+  Its clients are independent of queue permissions.
 - A relay hostname can resolve to multiple IPs. Station keeps all answers in
   memory and checks DNS every 60 seconds. UDP uses the listener's IP family.
   TCP can use IPv4 and IPv6. Successful lookups retire removed IPs unless

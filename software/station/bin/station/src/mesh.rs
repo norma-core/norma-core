@@ -2,16 +2,29 @@ use normfs::NormFS;
 use normfs::server::mesh::{MeshAccess, MeshConfig, NodeId};
 use station_iface::config::MeshConfig as FileConfig;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{AddrParseError, SocketAddr};
 use std::sync::Arc;
+
+const DEFAULT_RELAY: &str = "mesh.normacore.dev:443";
+
+fn mesh_address(value: &str) -> Result<SocketAddr, AddrParseError> {
+    match value.parse::<u16>() {
+        Ok(port) => Ok(SocketAddr::from(([0; 4], port))),
+        Err(_) => value.parse(),
+    }
+}
 
 #[derive(Debug, clap::Args)]
 pub(super) struct MeshArgs {
-    /// Serve NormFS queues over Mesh on this UDP socket. Use port 0 for an automatic port.
+    /// Serve NormFS queues over Mesh. Defaults to 0.0.0.0:0 and mesh.normacore.dev:443 over UDP and TCP.
+    #[arg(long, value_name = "IP:PORT|PORT", num_args = 0..=1, value_parser = mesh_address, conflicts_with = "mesh_listen")]
+    mesh: Option<Option<SocketAddr>>,
+
+    /// Serve Mesh on this UDP socket without adding default relays.
     #[arg(long, value_name = "IP:PORT")]
     mesh_listen: Option<SocketAddr>,
 
-    /// Restrict queue access to these IDs (repeatable). '*' allows every authenticated peer.
+    /// Restrict queue access to these IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues.
     #[arg(long, value_name = "NODE_ID|*", allow_hyphen_values = true)]
     mesh_allow_peer: Vec<String>,
 
@@ -28,7 +41,7 @@ pub(super) struct MeshArgs {
     mesh_self_relay: Option<SocketAddr>,
 
     /// Disable Mesh for this run, even if configured in station.yaml.
-    #[arg(long, conflicts_with_all = ["mesh_listen", "mesh_allow_peer", "mesh_relay", "mesh_tcp_relay", "mesh_self_relay"])]
+    #[arg(long, conflicts_with_all = ["mesh", "mesh_listen", "mesh_allow_peer", "mesh_relay", "mesh_tcp_relay", "mesh_self_relay"])]
     no_mesh: bool,
 }
 
@@ -40,7 +53,13 @@ impl MeshArgs {
         if self.no_mesh {
             return Ok(None);
         }
-        let Some(listen) = self.mesh_listen.or_else(|| file.map(|cfg| cfg.listen)) else {
+        let listen = self
+            .mesh
+            .flatten()
+            .or(self.mesh_listen)
+            .or_else(|| file.map(|cfg| cfg.listen))
+            .or_else(|| self.mesh.map(|_| SocketAddr::from(([0; 4], 0))));
+        let Some(listen) = listen else {
             if self.mesh_allow_peer.is_empty()
                 && self.mesh_relay.is_empty()
                 && self.mesh_tcp_relay.is_empty()
@@ -48,7 +67,9 @@ impl MeshArgs {
             {
                 return Ok(None);
             }
-            return Err("Mesh settings require --mesh-listen or mesh.listen in station.yaml");
+            return Err(
+                "Mesh settings require --mesh, --mesh-listen or mesh.listen in station.yaml",
+            );
         };
 
         let mut config = MeshConfig::new(listen);
@@ -60,6 +81,14 @@ impl MeshArgs {
         config.relays.extend_from_slice(&self.mesh_relay);
         config.tcp_relays.extend_from_slice(&self.mesh_tcp_relay);
         config.self_relay = self.mesh_self_relay.or(config.self_relay);
+        if self.mesh.is_some()
+            && config.relays.is_empty()
+            && config.tcp_relays.is_empty()
+            && config.self_relay.is_none()
+        {
+            config.relays.push(DEFAULT_RELAY.into());
+            config.tcp_relays.push(DEFAULT_RELAY.into());
+        }
 
         let peers = if self.mesh_allow_peer.is_empty() {
             file.and_then(|file| file.allow_peers.as_deref())
