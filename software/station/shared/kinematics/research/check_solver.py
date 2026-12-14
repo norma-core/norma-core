@@ -89,6 +89,16 @@ CONVERGED = (
     "fk_pose_translation_initialized",
 )
 
+# The converged pose fact: built at the bound call, carried to the result.
+CONVERGED_TRACE = (
+    "acceptance_pose_numeric_symmetric",
+    "fk_endpoint_trace_retarget",
+    "solve_converged_trace_intro",
+    "solve_converged_trace_retarget",
+    "solve_frame_pose_equal",
+    "pose_real_value",
+    "solve_model_trace_inputs",
+)
 
 LEMMA = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=30)
 # nc_ik_solve's input frames, in proof order: each stage uses only earlier ones.
@@ -318,7 +328,228 @@ def solver_stages():
                 ),
             ),
         ),
+        # The converged pose fact: the FK trace and the acceptance certificate
+        # carried by value across the solver's frames.
+        "budget-chain-retarget": (
+            ("budget_trace_chain_retarget",),
+            fk.Recipe(("budget-trace-transport.c", "budget_transport"), depth=24),
+        ),
+        "budget-origin-frame": (
+            ("budget_trace_origin_frame",),
+            fk.Recipe(
+                ("budget-trace-transport.c", "budget_origin_witness"),
+                depth=24,
+                active=("acceptance_row_inner_frame",),
+            ),
+        ),
+        "budget-complete-retarget": (
+            ("budget_trace_complete_retarget",),
+            fk.Recipe(
+                ("budget-trace-complete.c", "complete_budget"),
+                depth=24,
+                active=(
+                    "acceptance_row_inner_frame",
+                    "budget_trace_chain_retarget",
+                    "budget_trace_origin_frame",
+                ),
+            ),
+        ),
+        "trace-values": (
+            ("fk_trace_inputs_parts", "trace_compose_right_equal"),
+            fk.Recipe(("fk-lemmas.c", "lemma_values")),
+        ),
+        "trace-step-origin": (
+            ("trace_step_origin_equal",),
+            fk.Recipe(("fk-lemmas.c", "lemma_step")),
+        ),
+        "trace-prefix-retarget": (
+            ("fk_links_prefix_retarget",),
+            fk.Recipe(
+                ("converged-trace.c", "trace_retarget"),
+                active=("trace_initial_congruence", "trace_step_origin_equal"),
+            ),
+        ),
+        "trace-full-retarget": (
+            ("fk_links_full_retarget",),
+            replace(LEMMA, active=("fk_links_prefix_retarget", "fk_trace_inputs_parts")),
+        ),
+        "trace-endpoint-retarget": (
+            ("fk_endpoint_trace_retarget",),
+            fk.Recipe(
+                ("converged-trace.c", "trace_retarget"),
+                active=(
+                    "fk_links_full_retarget",
+                    "fk_trace_inputs_parts",
+                    "trace_compose_right_equal",
+                ),
+            ),
+        ),
+        "accept-value-frames": (
+            (
+                "acceptance_position_value_frame",
+                "acceptance_rotation_value_frame",
+                "acceptance_target_value_bound",
+            ),
+            fk.Recipe(("converged-trace.c", "value_frame_definitions")),
+        ),
+        "accept-result-bridge": (("acceptance_result_bridge",), LEMMA),
+        "pose-values": (
+            ("solve_pose_value",),
+            fk.Recipe(("converged-trace.c", "inputs_equal")),
+        ),
+        "pose-reals": (("pose_real_value",), LEMMA),
+        "frame-values": (
+            ("solve_frame_origin_budget", "solve_frame_origin_value", "solve_frame_tip_value"),
+            fk.Recipe(
+                ("converged-trace.c", "frame_values"),
+                active=(
+                    "budget_trace_origin_frame",
+                    "solve_frame_origin_equal",
+                    "solve_frame_tip_equal",
+                    "solve_pose_value",
+                ),
+            ),
+        ),
+        "model-trace-inputs": (
+            ("solve_model_trace_inputs",),
+            fk.Recipe(
+                ("converged-trace.c", "inputs_direct"),
+                active=(
+                    "solve_frame_joint_fields_equal",
+                    "solve_frame_origin_budget",
+                    "solve_frame_origin_value",
+                    "solve_frame_tip_equal",
+                    "solve_frame_tip_value",
+                ),
+            ),
+        ),
+        "search-traced-kept": (
+            ("search_traced_kept", "search_trial_traced_kept"),
+            fk.Recipe(
+                ("converged-trace.c", "traced_open"),
+                active=("fk_endpoint_trace_retarget", "pose_real_value"),
+            ),
+        ),
+        "converged-retarget": (
+            ("solve_converged_trace_retarget",),
+            fk.Recipe(
+                ("converged-trace.c", "converged_retarget"),
+                active=(
+                    "acceptance_position_value_frame",
+                    "acceptance_rotation_value_frame",
+                    "acceptance_target_bound_frame",
+                    "acceptance_target_value_bound",
+                    "budget_trace_complete_retarget",
+                    "fk_links_full_retarget",
+                    "fk_trace_inputs_parts",
+                    "trace_compose_right_equal",
+                ),
+            ),
+        ),
+        # The same fact held by value in a result: the chain read from the
+        # result's joints, carried from the workspace and across labels.
+        "model-frame-reverse": (("solve_model_frame_reverse",), LEMMA),
+        "model-inputs": (
+            ("solve_frame_model_inputs",),
+            fk.Recipe(
+                ("converged-value.c", "model_inputs_direct"),
+                timeout=15,
+                active=(
+                    "solve_frame_joint_fields_equal",
+                    "solve_frame_origin_budget",
+                    "solve_frame_origin_value",
+                    "solve_frame_tip_equal",
+                    "solve_frame_tip_value",
+                ),
+            ),
+        ),
+        "result-chain-bridge": (
+            ("budget_result_bridge",),
+            fk.Recipe(("converged-value.c", "value_bridge"), timeout=15),
+        ),
+        "result-chain-retarget": (
+            ("budget_result_retarget",),
+            fk.Recipe(("converged-value.c", "value_kept"), timeout=15),
+        ),
+        "result-complete-bridge": (
+            ("budget_result_complete_bridge",),
+            fk.Recipe(
+                ("converged-value.c", "value_complete_bridge"),
+                timeout=15,
+                active=("budget_result_bridge",),
+            ),
+        ),
+        "result-complete-retarget": (
+            ("budget_result_complete_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "value_complete"),
+                timeout=15,
+                active=("budget_result_retarget", "budget_trace_origin_frame"),
+            ),
+        ),
+        "result-links-retarget": (
+            ("fk_links_result_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "value_links"),
+                timeout=15,
+                active=("trace_initial_congruence", "trace_step_origin_equal"),
+            ),
+        ),
+        "held-retarget": (
+            ("solve_converged_held_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "held_retarget"),
+                timeout=15,
+                active=(
+                    "acceptance_position_value_frame",
+                    "acceptance_rotation_value_frame",
+                    "acceptance_target_bound_frame",
+                    "acceptance_target_value_bound",
+                    "budget_result_complete_retarget",
+                    "fk_links_result_retarget",
+                    "trace_compose_right_equal",
+                ),
+            ),
+        ),
+        "held-bridge": (
+            ("solve_converged_held_bridge",),
+            fk.Recipe(
+                ("converged-value.c", "held_bridge"),
+                timeout=15,
+                active=("budget_result_complete_bridge",),
+            ),
+        ),
+        "converged-intro": (
+            ("solve_converged_trace_intro",),
+            fk.Recipe(
+                ("converged-trace.c", "converged_intro"),
+                active=("acceptance_result_bridge",),
+            ),
+        ),
     }
+
+
+# Each mutation must leave the named lemma of the named stage unproved.
+LEMMA_CONTROLS = {
+    # The checked certificate without the chain's position budget no longer
+    # gives the by-value position check.
+    # The by-value result must keep the errors in their places.
+    "held_errors_swapped": (
+        "held-bridge",
+        "solve_converged_held_bridge",
+        "nc_internal.h",
+        "chord,\n          r.position_error,r.angle_error);",
+        "chord,\n          r.angle_error,r.position_error);",
+    ),
+    "position_without_chain": (
+        "accept-result-bridge",
+        "acceptance_result_bridge",
+        "nc_acceptance.c",
+        "      acceptance_position_square(actual,target) <=\n"
+        "        (position-chain_position)*(position-chain_position) &&",
+        "      acceptance_position_square(actual,target) <= position*position &&",
+    ),
+}
 
 
 def solver_plan():
@@ -401,7 +632,27 @@ def solver_plan():
     # The bridge's row condition needs the equivalence lemma to name both inner
     # products as one term; the frame strategy's unfolding does not get there.
     plan["solve_pose_domain"] = replace(SMT, active=fk.GEOMETRY)
-    plan["solve_converged"] = replace(frame, active=CONVERGED)
+    plan["solve_converged"] = replace(frame, active=(*CONVERGED, *CONVERGED_TRACE))
+    # The kept model and end poses are bound to end_frame in solver.c.
+    plan["solve_take"] = replace(
+        SMT,
+        strategy=("solver.c", "solver_leaf"),
+        provers="alt-ergo,z3,cvc5,tip",
+        active=("fk_endpoint_trace_retarget", "pose_real_value"),
+    )
+    # The forward pass's trace, carried past the error and cost stores.
+    plan["evaluate"] = replace(
+        frame,
+        active=(
+            "fk_endpoint_trace_retarget",
+            "pose_real_value",
+            "solve_model_trace_inputs",
+        ),
+    )
+    # The workspace value witnesses the by-value trace; the strategy names it.
+    plan["fk_endpoint_capture"] = fk.Recipe(
+        ("converged-trace.c", "trace_capture"), provers="qed,alt-ergo,z3,cvc5,tip", timeout=15
+    )
     # nc_ik_solve's phases and the wrappers that give them block footprints.
     inputs = ("solve_frame_inputs",)
     phase_lemmas = (*inputs, "solve_kept_trans", "solve_limits_domain")
@@ -431,7 +682,12 @@ def solver_plan():
             ("solve_objective_hessian", "solve_objective_redamp", "solve_redamp"), phase
         )
     )
-    plan.update(dict.fromkeys(("solve_decide",), replace(phase, active=inputs)))
+    # The trace frames add hypotheses to unfold before the filtered leaf.
+    plan["solve_decide"] = replace(
+        phase,
+        depth=60,
+        active=(*inputs, "search_traced_kept", "solve_model_trace_inputs"),
+    )
     plan.update(
         dict.fromkeys(
             (
@@ -445,12 +701,34 @@ def solver_plan():
             replace(phase, depth=60, active=phase_lemmas),
         )
     )
-    plan["solve_step"] = cut
+    # The phases that write around w->q and w->end carry their trace by frame.
+    traced = (*phase_lemmas, "search_traced_kept", "solve_model_trace_inputs")
+    plan.update(
+        dict.fromkeys(
+            ("solve_finish", "solve_model", "solve_record"),
+            replace(phase, depth=60, active=traced),
+        )
+    )
+    plan["solve_step"] = replace(
+        cut, active=(*phase_lemmas, "search_traced_kept", "solve_model_trace_inputs")
+    )
     plan["nc_ik_solve"] = replace(
         cut,
         strategy=("solver.c", "solve_cut_long"),
         depth=60,
-        active=(*phase_lemmas, "solve_kept_limits", "solve_frame_option_fields_equal"),
+        active=(
+            *phase_lemmas,
+            "acceptance_pose_numeric_symmetric",
+            "solve_converged_held_bridge",
+            "solve_converged_held_retarget",
+            "solve_converged_trace_retarget",
+            "solve_frame_model_inputs",
+            "solve_frame_option_fields_equal",
+            "solve_frame_pose_equal",
+            "solve_kept_limits",
+            "solve_model_frame_reverse",
+            "solve_model_trace_inputs",
+        ),
     )
     plan.update(dict.fromkeys(("solve_iterate", "solve_try"), replace(cut, depth=60)))
     # nc_pose_error_bound and its helpers; acceptance-trace.c routes named
@@ -608,6 +886,22 @@ CONTROLS = {
         "nc_solver.c",
         "        linear1 = jacobian_velocity(axis2, axis0,",
         "        linear1 = jacobian_velocity(axis0, axis2,",
+    ),
+    # The converged pose needs the forward pass's trace of w->end.
+    "converged_untraced": (
+        "solve_converged",
+        "converged_bound_traced",
+        "nc_solver.c",
+        "    requires converged_traced: fk_endpoint_trace(m,w->q+0,&w->end);\n",
+        "",
+    ),
+    # The certificate is about the target, not the measured pose in its place.
+    "converged_target_swapped": (
+        "solve_converged",
+        "converged_current",
+        "nc_solver.c",
+        "    if (!(nc_pose_error_bound(m, w->q, target, &w->end,",
+        "    if (!(nc_pose_error_bound(m, w->q, &w->end, target,",
     ),
     "rhs_scale_swapped": (
         "chan_system",
@@ -782,6 +1076,18 @@ def main():
             continue
         recipe = replace(functions[function])
         result = fk.run(args, build / name, recipe, function, (prop,), mutation)
+        result["rejected"] = (
+            result["clean"]
+            and result["selected"]
+            and result["proved"] < result["goals"]
+        )
+        controls[name] = result
+        print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
+
+    for name, (stage, lemma, *mutation) in LEMMA_CONTROLS.items():
+        if args.only or args.lemmas or args.functions:
+            break
+        result = fk.run(args, build / name, stages[stage][1], properties=(lemma,), mutation=mutation)
         result["rejected"] = (
             result["clean"]
             and result["selected"]

@@ -253,6 +253,10 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       fk_trace_equal(a,x) && fk_trace_equal(b,y) && fk_trace_equal(c,z) &&
       fk_trace_compose(a,b,c) ==> fk_trace_compose(x,y,z);
 */
+/*@ check lemma trace_compose_right_equal: \forall nc_pose a,b,c,y,z;
+      fk_trace_equal(b,y) && fk_trace_equal(c,z) &&
+      fk_trace_compose(a,b,c) ==> fk_trace_compose(a,y,z);
+*/
 /*@ check lemma trace_equal_symmetric: \forall nc_pose a,b;
       fk_trace_equal(a,b) ==> fk_trace_equal(b,a);
 */
@@ -1404,6 +1408,136 @@ typedef struct pose_budget {
           fk_trace_step(w->links[j-1],m->joints[j].origin,m->joints[j].kind,
           (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
           (real)q[j],w->links[j]));
+*/
+
+/* The FK trace with its links as a value, so that a returned result keeps it
+ * after the workspace that held the links is reused. The value has the
+ * workspace's type only so that a stored workspace can witness it; only its
+ * links are read. */
+/*@ predicate fk_links_prefix{L}(nc_model *m,double *q,nc_ik_workspace l,integer n) =
+      \forall integer j; 0 <= j < n ==>
+        (j == 0 ? fk_trace_initial_step(m->joints[j].origin,m->joints[j].kind,
+          (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
+          (real)q[j],l.links[j]) :
+          fk_trace_step(l.links[j-1],m->joints[j].origin,m->joints[j].kind,
+          (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
+          (real)q[j],l.links[j]));
+    predicate fk_endpoint_trace{L}(nc_model *m,double *q,nc_pose *e) =
+      \exists nc_ik_workspace l;
+        fk_links_prefix(m,q,l,m->count) && fk_trace_compose(l.links[m->count-1],m->tip,*e);
+*/
+
+/* nc_acceptance.c's acceptance_result_trace with the endpoint as a pose
+ * value; each definition repeats its pointer form term by term. */
+/*@ logic real acceptance_position_value{L}(nc_pose a,nc_pose *t) =
+      ((real)a.p[0]-t->p[0])*((real)a.p[0]-t->p[0]) +
+      ((real)a.p[1]-t->p[1])*((real)a.p[1]-t->p[1]) +
+      ((real)a.p[2]-t->p[2])*((real)a.p[2]-t->p[2]);
+    logic real acceptance_rotation_value{L}(nc_pose a,nc_pose *t) =
+      ((real)a.r[0]-t->r[0])*((real)a.r[0]-t->r[0]) +
+      ((real)a.r[1]-t->r[1])*((real)a.r[1]-t->r[1]) +
+      ((real)a.r[2]-t->r[2])*((real)a.r[2]-t->r[2]) +
+      ((real)a.r[3]-t->r[3])*((real)a.r[3]-t->r[3]) +
+      ((real)a.r[4]-t->r[4])*((real)a.r[4]-t->r[4]) +
+      ((real)a.r[5]-t->r[5])*((real)a.r[5]-t->r[5]) +
+      ((real)a.r[6]-t->r[6])*((real)a.r[6]-t->r[6]) +
+      ((real)a.r[7]-t->r[7])*((real)a.r[7]-t->r[7]) +
+      ((real)a.r[8]-t->r[8])*((real)a.r[8]-t->r[8]);
+    predicate acceptance_target_value{L}(nc_pose *p, real bound) =
+      \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+        4*\abs(acceptance_row_inner(p,i,j)-(i==j ? 1 : 0)) <= bound;
+    predicate acceptance_result_value{L}(nc_model *model, double *q,
+      nc_pose *target, nc_pose actual, real chain_rotation, real chain_position,
+      real target_rotation, real chord, real position, real angle) =
+      budget_trace_complete{L}(model,q,model->count,&model->tip,chain_rotation,chain_position) &&
+      0 <= chain_rotation && 0 <= chain_position && 0 <= target_rotation &&
+      acceptance_target_value(target,target_rotation) &&
+      0 <= position-chain_position &&
+      acceptance_position_value(actual,target) <=
+        (position-chain_position)*(position-chain_position) &&
+      0 <= chord-chain_rotation-target_rotation &&
+      acceptance_rotation_value(actual,target) <=
+        (chord-chain_rotation-target_rotation)*(chord-chain_rotation-target_rotation) &&
+      (chord <= 2 ==> chord*(6369051672525773.0/9007199254740992.0)*
+        (1+chord*chord*(3002399751580331.0/72057594037927936.0)) <= angle) &&
+      (chord > 2 ==> angle == 3537118876014221.0/1125899906842624.0);
+*/
+
+/* ConvergedTrace of AcceptanceTrace.lean: a represented FK chain for q whose
+ * endpoint meets the acceptance bounds position and angle. The step from
+ * represented to ideal FK is acceptance_converged_bounds in Lean. */
+/*@ predicate solve_converged_trace{L}(nc_model *m, double *q, nc_pose *target,
+      real position, real angle) =
+      \exists nc_ik_workspace l; \exists nc_pose actual; \exists real cr,cp,tr,chord;
+        fk_links_prefix(m,q,l,m->count) && fk_trace_compose(l.links[m->count-1],m->tip,actual) &&
+        acceptance_result_value(m,q,target,actual,cr,cp,tr,chord,position,angle);
+*/
+
+/* The converged trace of a result held by value. A result copied out of the
+ * workspace, or stored in a caller's array, keeps this fact through later
+ * writes to memory: only the model and the target are read through memory,
+ * and callers state them at a fixed label. Each predicate is its pointer
+ * form above with q[j] read as r.q[j]. */
+/*@ inductive budget_result_chain{L}(nc_model *model, nc_ik_result r, integer n,
+        pose_budget last) {
+      case budget_result_empty{L}: \forall nc_model *model, nc_ik_result r, pose_budget last;
+        last.rotation == 0 && last.position == 0 && last.travel == 0 ==>
+        budget_result_chain(model,r,0,last);
+      case budget_result_append{L}:
+        \forall nc_model *model, nc_ik_result r, integer n, pose_budget before,middle,after;
+        0 <= n < model->count && n < 16 &&
+        budget_result_chain(model,r,n,before) &&
+        budget_trace_origin(&model->joints[n].origin,before,middle) &&
+        budget_trace_motion(model->joints[n].kind,(real)r.q[n],middle,after) ==>
+        budget_result_chain(model,r,n+1,after);
+    }
+*/
+/*@ predicate budget_result_complete{L}(nc_model *model, nc_ik_result r, integer n,
+                                       nc_pose *local, real rotation, real position) =
+      \exists pose_budget prefix,finished;
+        budget_result_chain(model,r,n,prefix) &&
+        budget_trace_origin(local,prefix,finished) &&
+        rotation == (real)finished.rotation && position == (real)finished.position;
+    predicate acceptance_result_held{L}(nc_model *model, nc_ik_result r,
+      nc_pose *target, nc_pose actual, real chain_rotation, real chain_position,
+      real target_rotation, real chord, real position, real angle) =
+      budget_result_complete{L}(model,r,model->count,&model->tip,chain_rotation,chain_position) &&
+      0 <= chain_rotation && 0 <= chain_position && 0 <= target_rotation &&
+      acceptance_target_value(target,target_rotation) &&
+      0 <= position-chain_position &&
+      acceptance_position_value(actual,target) <=
+        (position-chain_position)*(position-chain_position) &&
+      0 <= chord-chain_rotation-target_rotation &&
+      acceptance_rotation_value(actual,target) <=
+        (chord-chain_rotation-target_rotation)*(chord-chain_rotation-target_rotation) &&
+      (chord <= 2 ==> chord*(6369051672525773.0/9007199254740992.0)*
+        (1+chord*chord*(3002399751580331.0/72057594037927936.0)) <= angle) &&
+      (chord > 2 ==> angle == 3537118876014221.0/1125899906842624.0);
+    predicate fk_links_result{L}(nc_model *m,nc_ik_result r,nc_ik_workspace l,integer n) =
+      \forall integer j; 0 <= j < n ==>
+        (j == 0 ? fk_trace_initial_step(m->joints[j].origin,m->joints[j].kind,
+                    (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],
+                    (real)m->joints[j].axis[2],(real)r.q[j],l.links[j])
+                : fk_trace_step(l.links[j-1],m->joints[j].origin,m->joints[j].kind,
+                    (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],
+                    (real)m->joints[j].axis[2],(real)r.q[j],l.links[j]));
+    predicate solve_converged_held{L}(nc_model *m, nc_ik_result r, nc_pose *target) =
+      \exists nc_ik_workspace l; \exists nc_pose actual; \exists real cr,cp,tr,chord;
+        fk_links_result(m,r,l,m->count) && fk_trace_compose(l.links[m->count-1],m->tip,actual) &&
+        acceptance_result_held(m,r,target,actual,cr,cp,tr,chord,
+          r.position_error,r.angle_error);
+*/
+/* A converged result: its configuration within the limits, its reported
+ * errors within the tolerances, and its pose fact. */
+/*@ predicate solve_converged_result{L}(nc_model *m, nc_pose *target, nc_ik_options *o,
+        nc_ik_result r) =
+      r.status == NC_IK_CONVERGED &&
+      (\forall integer j; 0 <= j < m->count ==>
+        \is_finite(r.q[j]) && m->joints[j].lower <= r.q[j] <= m->joints[j].upper) &&
+      \is_finite(r.position_error) && 0 <= r.position_error <= o->position_tolerance &&
+      \is_finite(r.angle_error) && 0 <= r.angle_error &&
+      (o->position_only == 0 ==> r.angle_error <= o->angle_tolerance) &&
+      solve_converged_held(m,r,target);
 */
 
 /* The exact path point and the bound that sample_path keeps the joint value within. */

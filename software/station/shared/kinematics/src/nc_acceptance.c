@@ -613,6 +613,35 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
         acceptance_result_trace{B}(model,result,target,actual,cr,cp,tr,chord,pos,angle);
 */
 
+/* The certificate with the measured pose read as a value, which is how the
+ * converged trace states it. */
+/*@ check lemma acceptance_result_bridge{L}:
+      \forall nc_model *model, double *q, nc_pose *target, nc_pose *actual,
+              real cr, cp, tr, chord, pos, angle;
+        acceptance_result_trace(model,q,target,actual,cr,cp,tr,chord,pos,angle) ==>
+        acceptance_result_value(model,q,target,*actual,cr,cp,tr,chord,pos,angle);
+*/
+/* The converged pose fact from an FK endpoint trace and the acceptance
+ * certificate of nc_pose_error_bound. */
+/*@ check lemma solve_converged_trace_intro{L}: \forall nc_model *m,double *q,nc_pose *t,
+        nc_pose *e,real cr,cp,tr,ch,position,angle;
+      fk_endpoint_trace(m,q,e) && acceptance_result_trace(m,q,t,e,cr,cp,tr,ch,position,angle) ==>
+      solve_converged_trace(m,q,t,position,angle);
+*/
+
+/* The value forms read only the target through memory. */
+/*@ check lemma acceptance_position_value_frame{A,B}: \forall nc_pose a,nc_pose *t;
+      fk_pose_numeric_equal{A,B}(t) ==>
+      acceptance_position_value{A}(a,t) == acceptance_position_value{B}(a,t);
+*/
+/*@ check lemma acceptance_rotation_value_frame{A,B}: \forall nc_pose a,nc_pose *t;
+      fk_pose_numeric_equal{A,B}(t) ==>
+      acceptance_rotation_value{A}(a,t) == acceptance_rotation_value{B}(a,t);
+*/
+/*@ check lemma acceptance_target_value_bound{L}: \forall nc_pose *p,real bound;
+      acceptance_target_value(p,bound) <==> acceptance_target_bound(p,bound);
+*/
+
 /*@ lemma acceptance_rotation_row_square_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer i;
       0 <= i < 3 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
       acceptance_rotation_row_square{A}(a,t,i) == acceptance_rotation_row_square{B}(a,t,i);
