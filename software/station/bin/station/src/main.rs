@@ -37,6 +37,7 @@ pub mod station_proto {
 
 mod cloud;
 mod inference;
+mod mesh;
 mod queues;
 mod size;
 mod tags;
@@ -117,6 +118,9 @@ struct Args {
     /// Addr to listen for websocket server. If provided without a value, it will listen on 0.0.0.0:8889.
     #[arg(long, num_args = 0..=1, default_missing_value = "0.0.0.0:8889")]
     web: Option<String>,
+
+    #[command(flatten)]
+    mesh: mesh::MeshArgs,
 
     /// NormaCore Cloud origin for local sign-in and station setup.
     #[arg(long, default_value = cloud::enrollment::CLOUD_ORIGIN)]
@@ -1259,7 +1263,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut station = Station::new(&args).await?;
 
-    let services = match start_station(&mut station, &args).await {
+    let (services, mesh) = match start_station(&mut station, &args).await {
         Ok(services) => services,
         Err(e) => {
             return Err(match shutdown_station(&station, None).await {
@@ -1270,6 +1274,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let result = mesh::run(mesh, station.normfs.clone(), wait_for_shutdown(stop)).await;
+    shutdown_station(&station, Some(services)).await?;
+    result?;
+    log::info!("Data persisted at: {:?}", args.normfs_base_folder);
+
+    Ok(())
+}
+
+async fn wait_for_shutdown(stop: Arc<tokio::sync::Notify>) -> io::Result<()> {
     // On macOS, periodically tick the main run loop for AVFoundation notifications
     // This MUST run on the main thread, so we use select! instead of spawn
     #[cfg(target_os = "macos")]
@@ -1294,9 +1307,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stop.notified().await;
         log::info!("\nShutting down...");
     }
-
-    shutdown_station(&station, Some(services)).await?;
-    log::info!("Data persisted at: {:?}", args.normfs_base_folder);
 
     Ok(())
 }
@@ -1357,7 +1367,8 @@ struct Services {
 async fn start_station(
     station: &mut Station,
     args: &Args,
-) -> Result<Services, Box<dyn std::error::Error>> {
+) -> Result<(Services, Option<normfs::server::mesh::MeshConfig>), Box<dyn std::error::Error>> {
+    let mesh = args.mesh.resolve(station.config.mesh.as_ref())?;
     station.start_main_queue().await?;
     log::info!("Main queue started");
 
@@ -1375,7 +1386,7 @@ async fn start_station(
 
     station.start_cloud_flush();
 
-    start_services(station, args).await
+    Ok((start_services(station, args).await?, mesh))
 }
 
 async fn start_services(

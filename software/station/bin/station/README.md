@@ -284,6 +284,18 @@ Options:
           Addr to listen for normfs TCP server. If provided without a value, it will listen on 0.0.0.0:8888
       --web [<WEB>]
           Addr to listen for websocket server. If provided without a value, it will listen on 0.0.0.0:8889
+      --mesh-listen <IP:PORT>
+          Serve NormFS queues over Mesh on this UDP socket. Use port 0 for an automatic port
+      --mesh-allow-peer <NODE_ID|*>
+          Restrict queue access to these IDs (repeatable). '*' allows every authenticated peer
+      --mesh-relay <HOST:PORT>
+          Add a UDP relay for discovery and fallback (repeatable)
+      --mesh-tcp-relay <HOST:PORT>
+          Add a TCP fallback relay (repeatable)
+      --mesh-self-relay <IP:PORT>
+          Run an open UDP relay on a separate socket
+      --no-mesh
+          Disable Mesh for this run, even if configured in station.yaml
       --static-path <STATIC_PATH>
           Local filesystem directory whose contents are served in place of the matching path embedded into this binary at build time (e.g. an override at `<DIR>/devices/elrobot/elrobot_follower.urdf` replaces the baked-in ElRobot URDF). Useful for iterating on any robot's assets (URDFs, meshes, ...) without rebuilding station-viewer and station
   -h, --help
@@ -313,6 +325,48 @@ station \
   --tcp 0.0.0.0:8888 \
   --web 0.0.0.0:8889
 ```
+
+### Direct queue access over Mesh
+
+Station starts Mesh when given `--mesh-listen` or a `mesh` section in
+`station.yaml`. The Mesh endpoint serves the same NormFS queues as TCP and
+WebSocket. The `--web` and `--tcp` listeners remain independent.
+
+**Every authenticated Mesh peer can read and write all queues by default,
+including command queues.** Use a specific client ID to restrict access.
+For example, with `CLIENT_ID` set to the client's hex or base64url node ID,
+start Station on an OS-assigned UDP port.
+
+```sh
+station --mesh-listen 0.0.0.0:0 --mesh-allow-peer "$CLIENT_ID"
+```
+
+Station logs its node ID and bound address. Use a reachable IP and that port
+in `ncmesh://<station-id>?direct=<ip>:<port>`, then open `PORT_NORMFS` (1).
+The ID stays stable across restarts with the same data directory. Existing
+clients can read the 48-byte `mesh_peer_id` in a NormFS setup response even
+when Mesh is off.
+
+For a fixed port, add the following block to the existing YAML file. Replace
+the example ID with the client's ID before starting Station.
+
+```yaml
+mesh:
+  listen: "0.0.0.0:47621"
+  allow-peers: ["<client-id>"]
+  # relays: ["relay.example.org:47610"]
+  # tcp-relays: ["relay.example.org:443"]
+  # self-relay: "127.0.0.1:47620"
+```
+
+- Direct UDP needs no relay. CLI relay flags append to the two YAML relay
+  lists. The self-relay is an open UDP forwarding service on a separate
+  socket. Its clients are independent of queue permissions.
+- CLI listener addresses and the CLI peer list replace the corresponding
+  YAML values. Repeat `--mesh-allow-peer` for multiple clients. An empty YAML
+  list denies everyone. Use `["*"]` alone to allow all authenticated peers.
+- Restart Station to apply Mesh settings. `--no-mesh` disables the configured
+  endpoint for one run.
 
 ## 📝 Configuration
 

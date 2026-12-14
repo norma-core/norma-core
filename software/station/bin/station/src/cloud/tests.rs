@@ -233,13 +233,12 @@ async fn outbound_channel_serves_real_normfs_and_control_loss_closes_channels() 
     data.write_frame(fs_request(fs_proto::Request::Setup { version: 1 }))
         .await
         .unwrap();
+    let response = fs_response(&mut data).await;
+    let setup = response.setup().unwrap();
+    assert_eq!(setup.instance_id_bytes(), fs.get_instance_id_bytes());
     assert_eq!(
-        fs_response(&mut data)
-            .await
-            .setup()
-            .unwrap()
-            .instance_id_bytes(),
-        fs.get_instance_id_bytes()
+        setup.mesh_peer_id().as_ref(),
+        fs.get_mesh_peer_id().as_bytes()
     );
     data.write_frame(fs_request(fs_proto::Request::Write {
         write_id: 7,

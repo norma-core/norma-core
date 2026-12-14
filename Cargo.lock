@@ -1816,6 +1816,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
+name = "ncmesh"
+version = "0.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "abe0db7c1c7cf51b28d72f32a8ffd83fb9a32bd78f615a51e89bec0f0f6af84d"
+dependencies = [
+ "aws-lc-sys",
+ "cc",
+ "log",
+ "tokio",
+]
+
+[[package]]
 name = "nix"
 version = "0.26.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1888,9 +1900,9 @@ dependencies = [
 
 [[package]]
 name = "normfs"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "702e35f2f82963474cdaaa5e38973c9cea8bd12022e4088c0a292ea9ba07a83b"
+checksum = "fa8b03439ba6cfa4caa363b4c8950bc69f0d924dfe5caa45cd3dc261d01802e5"
 dependencies = [
  "bytes",
  "cc",
@@ -1901,6 +1913,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "log",
+ "ncmesh",
  "normfs-cloud",
  "normfs-crypto",
  "normfs-fs",
@@ -1915,9 +1928,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-cloud"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c658dd0ad8f60c5403c1b29dca83a732dd259c91629bd75412cd1faa4a55b149"
+checksum = "202687f7cf2bfa1ae699d72ab55f5966ea5baf5d6d848ac3b9dc4d846500aa12"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1937,9 +1950,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-crypto"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ca9791f5ab3a1e811a607a399d2417e1fd965c178dfe640140ecd62a68ec1f6"
+checksum = "1bdde7e55aa547b243b0b9efa9f5544882aae98d6995a3fbb5be54497b382ec0"
 dependencies = [
  "aes-gcm",
  "aws-lc-rs",
@@ -1957,9 +1970,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-fs"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b224c3a1eb4ba58e3ae301f75685bc2d15176c8958408e8ebc1e909704014e7d"
+checksum = "e7286fef8d51216b7812beece1ba263d9dfe5f7bc8699a6c5ab90a0ded448387"
 dependencies = [
  "bytes",
  "cc",
@@ -1972,9 +1985,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-store"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ae79bf388c068125441479066a6ef841c1b17d02e61c0bbfea89beebfe4d367"
+checksum = "382e9295469a9a404d87b1f5d939b73d3df7a648c548a48d499e7b8be6eb67c1"
 dependencies = [
  "bytes",
  "cc",
@@ -1993,9 +2006,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-time"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "266dc328ad96e279607b8d5461a9118fa3e4edbc530a3b7849576c3b568eff4a"
+checksum = "29aea6b5898ab9420f477721046f34e01132d9605f75088d54a10bbaf57ea75f"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
@@ -2003,9 +2016,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-types"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3604eec39bc395f0d0b6a191c40d7195ab79488627b235d2b4c06d551753ad51"
+checksum = "049e7f9e322c1614536f4d95212b8e0157cd8c56812bfebd8d66189e6e999f3d"
 dependencies = [
  "bytes",
  "cc",
@@ -2014,9 +2027,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-wal"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb1a887da7b81a199d635fcc65d055fd74c9cc96a53c5b7341e86d2bdd702d78"
+checksum = "d3610a70b3234eaf177764228380078908554f1e1401d927688a7c45ec6e960c"
 dependencies = [
  "bytes",
  "cc",
@@ -3509,9 +3522,9 @@ checksum = "1dccffe3ce07af9386bfd29e80c0ab1a8205a2fc34e4bcd40364df902cfa8f3f"
 
 [[package]]
 name = "uintn"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "953b65a0ce83ba553aace9f9ac8027fabe2fb9c351af8bf58119ad95d861ba12"
+checksum = "009fd8066f0766517995c8c6b7d832a1ee19feebf911bbbb25efddd5bf21b01c"
 dependencies = [
  "bytes",
  "cc",
