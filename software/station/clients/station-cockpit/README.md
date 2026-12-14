@@ -157,11 +157,14 @@ from GitHub. `npm run package:dir` builds and includes the plugin.
    with `--mesh-listen 0.0.0.0:0 --mesh-allow-peer "$COCKPIT_ID"`, using
    that ID. **Omitting the allow list grants every authenticated Mesh peer
    read and write access, including command queues.**
-3. Enter `ncmesh://<station-id>?direct=<ip>:<port>` in Cockpit. Use the ID
-   and UDP port from Station's log and an IP reachable from Cockpit.
-   A public address can also give relay hints such as `?relay=192.0.2.1:47610`
-   or `?tcp=192.0.2.1:443`. Saved sites keep these hints, so use public
-   addresses only. Cockpit rejects invites.
+3. Enter `ncmesh://<station-id>?direct=<host>:<port>` in Cockpit. Use the ID
+   and UDP port from Station's log and a hostname or IP reachable from Cockpit.
+   A public address can also give relay hints such as `?relay=pool.example:47610`
+   or `?tcp=pool.example:443`. Cockpit saves the names and rejects invites.
+
+The plugin refreshes DNS every 60 seconds. It keeps all answers in memory
+and retires removed addresses after a successful refresh. Failed or empty
+lookups preserve the previous answers.
 
 The native plugin opens temporary loopback ports for the tunnel. Other
 processes on the Cockpit host can use the local queue port with Cockpit's

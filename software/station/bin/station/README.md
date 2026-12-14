@@ -362,11 +362,16 @@ mesh:
 - Direct UDP needs no relay. CLI relay flags append to the two YAML relay
   lists. The self-relay is an open UDP forwarding service on a separate
   socket. Its clients are independent of queue permissions.
+- A relay hostname can resolve to multiple IPs. Station keeps all answers in
+  memory and checks DNS every 60 seconds. UDP uses the listener's IP family.
+  TCP can use IPv4 and IPv6. Successful lookups retire removed IPs unless
+  another name or a literal still supplies them. A failed or empty lookup
+  keeps the previous set. Direct connections work while DNS is unavailable.
 - CLI listener addresses and the CLI peer list replace the corresponding
   YAML values. Repeat `--mesh-allow-peer` for multiple clients. An empty YAML
   list denies everyone. Use `["*"]` alone to allow all authenticated peers.
-- Restart Station to apply Mesh settings. `--no-mesh` disables the configured
-  endpoint for one run.
+- Restart Station to change the configured names or access rules. DNS changes
+  take effect automatically. `--no-mesh` disables the endpoint for one run.
 
 ## 📝 Configuration
 

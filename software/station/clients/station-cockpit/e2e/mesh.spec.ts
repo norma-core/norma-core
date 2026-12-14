@@ -38,7 +38,7 @@ test('a Mesh-only Station admits the displayed Cockpit identity and survives a p
       const listening = /NormFS mesh node ([0-9a-f]{96}) listening on (127\.0\.0\.1:\d+)/;
       await expect.poll(() => log).toMatch(listening);
       const [, peer, address] = log.match(listening)!;
-      await page.getByLabel('Station address').fill('ncmesh://' + peer + '?direct=' + address);
+      await page.getByLabel('Station address').fill('ncmesh://' + peer + '?direct=' + address!.replace('127.0.0.1:', 'localhost:'));
       await page.getByLabel('Station address').press('Enter');
       await expect(page.locator('.state')).toHaveText(/waiting|live/, { timeout: 25_000 });
       await page.reload();

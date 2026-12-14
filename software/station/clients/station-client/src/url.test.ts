@@ -6,6 +6,8 @@ describe('station address', () => {
     const id = 'aB_Z'.repeat(16);
     const uri = 'ncmesh://' + id + '?direct=127.0.0.1:1234&relay=127.0.0.1:1235';
     expect(parseStationAddress(uri)).toMatchObject({ url: uri, host: id, secure: true });
+    const pool = 'ncmesh://' + id + '@pool.example:47610?direct=station.example:47620&tcp=pool.example:443';
+    expect(parseStationAddress(pool).url).toBe(pool);
     expect(() => toWebUrl(parseStationAddress(uri))).toThrow(InvalidStationAddress);
     expect(() => parseStationAddress(uri + '&invite=private')).toThrow(InvalidStationAddress);
     expect(() => parseStationAddress('ncmesh://short')).toThrow(InvalidStationAddress);
