@@ -1,16 +1,17 @@
 import type { MessagePortMain } from 'electron';
 import { existsSync } from 'node:fs';
-import { createConnection, type Socket } from 'node:net';
+import type { Socket } from 'node:net';
 import path from 'node:path';
 
 interface NativeClient {
   readonly nodeId: string;
-  openStationTunnel(uri: string, options: { openNormfs: true; waitConnected: true }): Promise<{ tunnelId: number; normfsListenAddr: string }>;
+  openStationTunnel(uri: string, options: { openNormfs: true; waitConnected: true }): Promise<{ tunnelId: number; normfsListenAddr: string | null }>;
   closeTunnel(id: number): Promise<unknown>;
   close(): Promise<unknown>;
 }
 
 interface Plugin {
+  connectTunnel(listenAddr: string | null): Socket;
   parseAddress(uri: string): { nodeId: string; hasInvite: boolean };
   deriveAddressFromSeedDir(config: { stateDir: string }): { nodeId: string };
   MeshClient: { start(config: { stateDir: string; listen: string; relays: string[]; tcpRelays: string[] }): Promise<NativeClient> };
@@ -125,7 +126,8 @@ export class MeshPlugin {
     port.start();
     try {
       if (this.streams.size > 64 || typeof uri !== 'string' || !/^ncmesh:\/\/(?:[A-Za-z0-9_-]{64}|[0-9a-fA-F]{96})$/.test(uri)) return;
-      const peer = this.plugin().parseAddress(uri);
+      const plugin = this.plugin();
+      const peer = plugin.parseAddress(uri);
       if (peer.hasInvite) return;
       const client = await this.client();
       if (closed) return;
@@ -138,9 +140,7 @@ export class MeshPlugin {
       try {
         const { normfsListenAddr } = await tunnel.opening;
         if (closed) return;
-        const match = /^127\.0\.0\.1:(\d+)$/.exec(normfsListenAddr);
-        if (!match) throw new Error('Expected local NormFS tunnel');
-        socket = createConnection({ host: '127.0.0.1', port: Number(match[1]), noDelay: true });
+        socket = plugin.connectTunnel(normfsListenAddr);
         socket.once('connect', () => { if (!closed) port.postMessage('open'); });
         for await (const frame of frames(socket)) {
           if (closed) break;

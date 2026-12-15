@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 // The Node addon and its JS loader must come from the same ncmesh revision.
-const revision = '51849132a955beeded48eb2eefbe7aada4238de0fc04454def8a5e838892ea8f';
+const revision = '4d3166935b31284470c3b558a2d2944c70737f12992ceca1aa05233ca1fe6f15';
 const source = process.env.NCMESH_SOURCE || 'https://github.com/norma-core/ncmesh.git';
 const directory = mkdtempSync(path.join(tmpdir(), 'cockpit-mesh-'));
 const out = path.resolve('mesh-plugin');

@@ -26,6 +26,8 @@ async def main():
     address = os.environ["STATION_ADDRESS"]
     async with await new_station_client(address, logging.getLogger("station")) as client:
         print(client.mesh_peer_id)
+        if route := await client.mesh_status():
+            print(route.transport)
         await client.enqueue("example/messages", b"hello")
 
 
@@ -38,6 +40,10 @@ a temporary client identity and discovers Station via `mesh.normacore.dev:443`
 over UDP or TCP. Both peers can upgrade to direct UDP. For direct-only
 access without relay discovery, pass `direct_addrs=["192.0.2.1:47621"]`
 to `new_station_client`.
+
+Call `await client.mesh_status()` again to observe a route change. A Mesh
+connection reports `direct`, `relay-udp` or `relay-tcp` in `transport` and
+the next hop in `endpoint`. TCP and disconnected clients return `None`.
 
 ## Keep an identity or choose relays
 

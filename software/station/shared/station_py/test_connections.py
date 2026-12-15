@@ -84,6 +84,7 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         await self.start()
         async with await new_station_client(self.tcp, LOG) as tcp:
             self.assertIsNone(tcp.local_mesh_id)
+            self.assertIsNone(await tcp.mesh_status())
             self.assertEqual("ncmesh://" + tcp.mesh_peer_id, self.address)
             await self.round_trip(tcp, tcp)
 
@@ -94,6 +95,9 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             async with await new_station_client(self.address, LOG, direct_addrs=[self.direct]) as direct:
                 self.assertEqual(direct.mesh_peer_id, tcp.mesh_peer_id)
                 self.assertIsNotNone(direct.local_mesh_id)
+                status = await direct.mesh_status()
+                self.assertEqual(status.transport, "direct")
+                self.assertEqual(status.mesh_id, direct.mesh_peer_id)
                 await self.round_trip(direct, tcp)
                 await self.round_trip(tcp, direct)
 
@@ -110,4 +114,7 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                 async with await new_station_client(self.address, LOG, mesh=mesh) as client:
                     self.assertEqual(client.local_mesh_id, allowed)
                     self.assertEqual(client.mesh_peer_id, self.address.removeprefix("ncmesh://"))
+                    status = await client.mesh_status()
+                    self.assertEqual(status.transport, "relay-udp")
+                    self.assertEqual(status.endpoint, self.relay)
                     await self.round_trip(client, client)

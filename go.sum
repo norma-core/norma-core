@@ -88,10 +88,10 @@ github.com/muesli/cancelreader v0.2.2 h1:3I4Kt4BQjOR54NavqnDogx/MIoWBFa0StPA8ELU
 github.com/muesli/cancelreader v0.2.2/go.mod h1:3XuTXfFS2VjM+HTLZY9Ak0l6eUKfijIfMUZ4EgX0QYo=
 github.com/muesli/termenv v0.16.0 h1:S5AlUN9dENB57rsbnkPyfdGuWIlkmzJjbFf0Tf5FWUc=
 github.com/muesli/termenv v0.16.0/go.mod h1:ZRfOIKPFDYQoDFF4Olj7/QJbW60Ol/kL1pU3VfY/Cnk=
-github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261215100828-51849132a955 h1:KwDvtTbIrfAziKRy1N2oELKtYhWGj6kVzz6PNGw3kJA=
-github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261215100828-51849132a955/go.mod h1:CwdFuAGSuMQZs2ucLa0Xe0ay2dgXeKrnVI9QY0Dds5U=
-github.com/norma-core/normfs/normfs_go v0.0.0-20261215102814-498319c6d118 h1:V4zU17Hf/rzAbXdeD+y7x903uKR3LovO/N9Da0uBkuk=
-github.com/norma-core/normfs/normfs_go v0.0.0-20261215102814-498319c6d118/go.mod h1:ghj3Gu7CTQwnGxqVRx9LlIcURdZoITCwtZzaqlf+pOA=
+github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261215155153-4d3166935b31 h1:ZHkVFeKYFXQM5fhZq50+c6TMoi6On/SC8BWllJiqrSY=
+github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261215155153-4d3166935b31/go.mod h1:CwdFuAGSuMQZs2ucLa0Xe0ay2dgXeKrnVI9QY0Dds5U=
+github.com/norma-core/normfs/normfs_go v0.0.0-20261215155809-e82a5ee7881f h1:4Vyb5sIG+H5YvP/KSYaFgCcRWNyMN5mqkE0nFwC7DzU=
+github.com/norma-core/normfs/normfs_go v0.0.0-20261215155809-e82a5ee7881f/go.mod h1:Ntf3aybVc7SjDr9uCpwFPnxoC82d36M7XMruh/ZPSKk=
 github.com/parquet-go/bitpack v1.0.0 h1:AUqzlKzPPXf2bCdjfj4sTeacrUwsT7NlcYDMUQxPcQA=
 github.com/parquet-go/bitpack v1.0.0/go.mod h1:XnVk9TH+O40eOOmvpAVZ7K2ocQFrQwysLMnc6M/8lgs=
 github.com/parquet-go/jsonlite v1.5.2 h1:8TZzYknFOHUpgjTLf80qbzc+8GdeT/3a3fdXSzhMylE=

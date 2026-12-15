@@ -194,14 +194,16 @@ jobs:
           STATION_PY_BINARY: target/debug/station
         run: |
           cargo build --locked -p station
-          python3 -m venv target/station-py
+          # A cached venv may contain a partially restored ncmesh package.
+          venv="$(mktemp -d "$RUNNER_TEMP/station-py.XXXXXXXX")"
+          python3 -m venv "$venv"
           # Cargo's target directory may be cleared or restored from a cache.
-          target/station-py/bin/python shared/gremlin_py/gremlin.py \
+          "$venv/bin/python" shared/gremlin_py/gremlin.py \
             --proto-root protobufs/normfs --target-root target/gen_python/protobuf/normfs \
             --project-root . --gremlin-import-path shared.gremlin_py.gremlin
-          target/station-py/bin/python -m unittest -v software.station.shared.station_py.test_connections
-          target/station-py/bin/python -m pip install -r software/station/shared/station_py/requirements-mesh.txt
-          target/station-py/bin/python -m unittest -v software.station.shared.station_py.test_connections
+          "$venv/bin/python" -m unittest -v software.station.shared.station_py.test_connections
+          "$venv/bin/python" -m pip install -r software/station/shared/station_py/requirements-mesh.txt
+          "$venv/bin/python" -m unittest -v software.station.shared.station_py.test_connections
 
       # Each feature alone, and none, so the cfg branches off the default set compile.
       - name: Check feature combinations

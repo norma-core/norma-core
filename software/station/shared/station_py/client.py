@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
 
 if TYPE_CHECKING:
-    from ncmesh import MeshClient
+    from ncmesh import MeshClient, PeerStatus
 
 from .errors import ErrNotConnected, ErrRequestTimeout, \
     ErrConnectionClosed, ErrInvalidResponse, ErrServerSide, ErrQueueNotFound, ErrReadStreamClosed, ErrEntryNotFound
@@ -86,6 +86,12 @@ class Client:
     @property
     def local_mesh_id(self) -> str | None:
         return self._mesh.mesh_id if self._mesh is not None else None
+
+    async def mesh_status(self) -> PeerStatus | None:
+        """Return the active Mesh route, or None for TCP or a disconnected client."""
+        if self._mesh is None or self.mesh_peer_id is None or not self.connected or not self.setup_done:
+            return None
+        return await self._mesh.peer_status(self.mesh_peer_id)
 
     async def wait_ready(self, timeout: Optional[float] = None):
         """Wait for a live transport and a verified NormFS setup response."""
@@ -238,8 +244,7 @@ class Client:
         if self._target is not None:
             await self.writer.write_all(header + payload)
         else:
-            self.writer.write(header)
-            self.writer.write(payload)
+            self.writer.writelines((header, payload))
             await self.writer.drain()
         self.last_msg_sent_time = time.time()
 
