@@ -20,6 +20,7 @@ import { loadWindow } from '../timeline/history.ts';
 import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { cameraCall } from './cameras.ts';
 import { dogzillaCall } from './dogzilla.ts';
+import { kinematicsCall } from './kinematics.ts';
 import { lampCall } from './lamps.ts';
 import { servoCall } from './servos.ts';
 import { signalsCall } from './signals.ts';
@@ -408,11 +409,13 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
             ? await cameraCall(method, params, world, site)
             : method.startsWith('dogzilla.')
               ? await dogzillaCall(method, params, world, site)
-            : method.startsWith('views.')
-              ? await viewsCall(method, params, world, site)
-              : method.startsWith('signals.')
-                ? await signalsCall(method, params, world, site)
-                : callAgent(method, params, world, site);
+              : method.startsWith('kinematics.')
+                ? await kinematicsCall(method, params, world, site)
+                : method.startsWith('views.')
+                  ? await viewsCall(method, params, world, site)
+                  : method.startsWith('signals.')
+                    ? await signalsCall(method, params, world, site)
+                    : callAgent(method, params, world, site);
     } catch (error) {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }

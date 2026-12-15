@@ -1,0 +1,42 @@
+{
+  "scope": "Full shape_valid body obligations under the listed caller and validator contracts.",
+  "wp": {
+    "model": "Typed+float",
+    "wp_rte": true,
+    "nonfinite_checks": true,
+    "unsigned_overflow_checks": true,
+    "initialization_checks": true,
+    "strategy": "shape_validation",
+    "strategy_file": "strategies/shape-validation.c",
+    "active_owned_lemmas": [],
+    "property_filter": null,
+    "version": "32.1"
+  },
+  "function_obligations_per_variant": 264,
+  "variants": [
+    "maintained",
+    "candidate"
+  ],
+  "direct_callees": {
+    "nc_pose_valid": {
+      "contract_and_body_sha256": "a3ec15691e068862a7af406b369fe898ff1675b41791caad063c86e1f49824fd",
+      "function_obligations": 137
+    },
+    "nc_vector_finite": {
+      "contract_and_body_sha256": "e001d8982cef9e0dba46c5617fe16232dff7fb16e52233c0b90b3d2231c55103",
+      "function_obligations": 43
+    }
+  },
+  "caller_obligations": [
+    "Initialize the shape object and supply readable, initialized arrays for convex vertices."
+  ],
+  "status_contract": "CLEAR from this internal validator establishes supported geometry parameters. Triangle mesh input never validates as a supported shape.",
+  "whole_scene_proof_complete": false,
+  "full_core_proof_complete": false,
+  "source_sha256": {
+    "src/nc_collision.c": "3c11d65a6da798aae8edbf184f4c5e6417307a682ef0efeb71e89e266582887f",
+    "tests/test_ik.c": "a2e94ecf7a6a04fbcd3d642b01b72ba9812ee635263f04bac81a1607ebddf695",
+    "research/candidate/src/nc_collision.c": "304d7b4a84f888c227092add85e93da17d65a3b961a9b3206d0864830e72c620",
+    "research/strategies/shape-validation.c": "9627b79b95a6d98925b055c4b07f6a326f4e9b967841b486b0d133909f7d19ca"
+  }
+}

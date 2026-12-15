@@ -11,10 +11,14 @@ on:
       - "software/drivers/**"
       - "software/station/bin/**"
       - "software/station/shared/**"
+      - "hardware/**/*.urdf"
+      - "hardware/**/*.urdf.xml"
+      - "hardware/**/*.collision.json"
+      - "software/station/clients/station-viewer/public/devices/**/*.urdf"
       - "protobufs/**"
-  # Pushes to the base branches seed the caches that fork PRs can read.
+  # Base branches seed caches for fork PRs. The research branch also runs its integration tests.
   push:
-    branches: [dev, main]
+    branches: [dev, main, research/station-urdf-ik-core]
     paths:
       - ".github/workflows/station-rust-pr-check.yml"
       - "Cargo.toml"
@@ -24,6 +28,10 @@ on:
       - "software/drivers/**"
       - "software/station/bin/**"
       - "software/station/shared/**"
+      - "hardware/**/*.urdf"
+      - "hardware/**/*.urdf.xml"
+      - "hardware/**/*.collision.json"
+      - "software/station/clients/station-viewer/public/devices/**/*.urdf"
       - "protobufs/**"
   workflow_dispatch:
 
@@ -189,18 +197,22 @@ jobs:
       - name: Test
         run: cargo test --workspace $CARGO_EXCLUDE_LIBCAMERA --locked --no-fail-fast
 
+      - name: Build Station and restore the tracked Python bindings
+        run: |
+          cargo build -p station --locked
+          # The cargo cache replaces target/, which also holds the tracked Python bindings.
+          git restore --source=HEAD --worktree -- target/gen_python
+
+      - name: Check Station IK against every tracked URDF
+        run: python3 software/station/bin/station/tests/check_ik_urdfs.py
+
       - name: Test station_py over TCP and Mesh
         env:
           STATION_PY_BINARY: target/debug/station
         run: |
-          cargo build --locked -p station
           # A cached venv may contain a partially restored ncmesh package.
           venv="$(mktemp -d "$RUNNER_TEMP/station-py.XXXXXXXX")"
           python3 -m venv "$venv"
-          # Cargo's target directory may be cleared or restored from a cache.
-          "$venv/bin/python" shared/gremlin_py/gremlin.py \
-            --proto-root protobufs/normfs --target-root target/gen_python/protobuf/normfs \
-            --project-root . --gremlin-import-path shared.gremlin_py.gremlin
           "$venv/bin/python" -m unittest -v software.station.shared.station_py.test_connections
           "$venv/bin/python" -m pip install -r software/station/shared/station_py/requirements-mesh.txt
           "$venv/bin/python" -m unittest -v software.station.shared.station_py.test_connections

@@ -1936,7 +1936,7 @@ dependencies = [
  "futures-core",
  "normfs-store",
  "normfs-types",
- "quick-xml",
+ "quick-xml 0.42.0",
  "reqwest 0.13.5",
  "rusty-s3",
  "serde",
@@ -2348,6 +2348,16 @@ dependencies = [
  "prost",
  "prost-build",
  "station_iface",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.37.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
+dependencies = [
+ "memchr",
+ "serde",
 ]
 
 [[package]]
@@ -3098,7 +3108,9 @@ dependencies = [
  "arduino-nicla-sense-env",
  "arduino-nicla-sense-me",
  "base64 0.22.1",
+ "bindgen",
  "bytes",
+ "cc",
  "clap",
  "dashmap",
  "dmesg",
@@ -3123,6 +3135,7 @@ dependencies = [
  "prost",
  "prost-build",
  "pwm-output",
+ "quick-xml 0.37.5",
  "reqwest 0.12.28",
  "rust-embed",
  "serde",

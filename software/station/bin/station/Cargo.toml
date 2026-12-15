@@ -47,6 +47,7 @@ rust-embed = "8.9.0"
 mime_guess = "2.0.5"
 parking_lot = { workspace = true }
 dashmap = "6.1"
+quick-xml = { version = "0.37", features = ["serialize", "overlapped-lists"] }
 base64 = "0.22"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -67,6 +68,8 @@ hikmicro-thermal = { path = "../../../drivers/hikmicro-thermal" }
 ina226 = { path = "../../../drivers/ina226", optional = true }
 
 [build-dependencies]
+bindgen = "0.72"
+cc = "1.2"
 prost-build = { workspace = true }
 
 [dev-dependencies]
