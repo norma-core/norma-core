@@ -7,29 +7,37 @@ import path from 'node:path';
 import { once } from 'node:events';
 import electronPath from 'electron';
 
-// A loopback relay can tie direct UDP. Give Cockpit a slower relay path so
-// the loss/RTT selector has a reason to migrate before the outage.
+// Both peers must advertise the delayed address. If either advertises the
+// underlying loopback relay, the other can learn it and bypass the delay.
+// Give the relay a separate source port for each peer, as a NAT would.
 async function delayedRelay(target: string) {
   const socket = createSocket('udp4');
   const port = Number(target.split(':')[1]);
-  let client: number | undefined;
+  const peers = new Map<number, ReturnType<typeof createSocket>>();
   let closed = false;
   socket.on('message', (message, from) => {
-    if (from.port !== port) client = from.port;
-    const destination = from.port === port ? client : port;
-    if (destination) {
-      setTimeout(() => {
-        if (!closed) socket.send(message, destination, '127.0.0.1');
-      }, 20);
+    let upstream = peers.get(from.port);
+    if (!upstream) {
+      upstream = createSocket('udp4');
+      upstream.on('message', (reply, source) => {
+        if (source.port !== port || source.address !== '127.0.0.1') return;
+        setTimeout(() => {
+          if (!closed) socket.send(reply, from.port, '127.0.0.1');
+        }, 20);
+      });
+      peers.set(from.port, upstream);
     }
+    upstream.send(message, port, '127.0.0.1');
   });
   socket.bind(0, '127.0.0.1');
   await once(socket, 'listening');
   return {
     listenAddr: '127.0.0.1:' + socket.address().port,
     stop() {
+      if (closed) return;
       closed = true;
       socket.close();
+      for (const upstream of peers.values()) upstream.close();
     },
   };
 }
@@ -63,7 +71,7 @@ test('the Station Mesh ID works through discovery and after the relay stops', as
     const id = await page.locator('.mesh-id code').innerText();
     const child = spawn(station!, [
       '--config', config, '--normfs-base-folder', path.join(root, 'data'), '--normfs-persistence-mode', 'memory-only',
-      '--web', '127.0.0.1:0', '--mesh', '127.0.0.1:0', '--mesh-relay', relay.listenAddr, '--mesh-allow-peer=' + id,
+      '--web', '127.0.0.1:0', '--mesh', '127.0.0.1:0', '--mesh-relay', delayed.listenAddr, '--mesh-allow-peer=' + id,
     ], { env: { ...process.env, RUST_LOG: 'info' } });
     try {
       let log = '';
@@ -85,6 +93,7 @@ test('the Station Mesh ID works through discovery and after the relay stops', as
       await expect(page.locator('.state')).toHaveText(/waiting|live/, { timeout: 25_000 });
       // A new NormFS stream must open over the direct path with the relay gone.
       await expect.poll(() => log, { timeout: 35_000 }).toMatch(/mesh peer .* (connected|migrated route) \(Direct\(/);
+      delayed.stop();
       await relay.stop();
       await page.reload();
       await expect(page.locator('.sites .site')).toHaveCount(1);
