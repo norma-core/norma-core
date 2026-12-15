@@ -19,6 +19,20 @@ interface Plugin {
 // Bound both incoming allocations and outstanding writes on the local connection.
 const MAX_FRAME = 64 * 1024 * 1024;
 
+// A separate 8-byte write can leave the payload waiting for a delayed ACK
+// on loopback. Batch both buffers without copying large queue entries.
+export function writeFrame(socket: Pick<Socket, 'cork' | 'write' | 'uncork'>, data: Uint8Array): void {
+  const header = Buffer.alloc(8);
+  header.writeBigUInt64LE(BigInt(data.byteLength));
+  socket.cork();
+  try {
+    socket.write(header);
+    socket.write(data);
+  } finally {
+    socket.uncork();
+  }
+}
+
 export async function* frames(source: AsyncIterable<Buffer>): AsyncGenerator<Uint8Array> {
   const header = Buffer.alloc(8);
   let frame: Uint8Array | null = null;
@@ -106,10 +120,7 @@ export class MeshPlugin {
         finish();
         return;
       }
-      const header = Buffer.alloc(8);
-      header.writeBigUInt64LE(BigInt(data.length));
-      socket.write(header);
-      socket.write(data);
+      writeFrame(socket, data);
     });
     port.start();
     try {
@@ -129,7 +140,7 @@ export class MeshPlugin {
         if (closed) return;
         const match = /^127\.0\.0\.1:(\d+)$/.exec(normfsListenAddr);
         if (!match) throw new Error('Expected local NormFS tunnel');
-        socket = createConnection({ host: '127.0.0.1', port: Number(match[1]) });
+        socket = createConnection({ host: '127.0.0.1', port: Number(match[1]), noDelay: true });
         socket.once('connect', () => { if (!closed) port.postMessage('open'); });
         for await (const frame of frames(socket)) {
           if (closed) break;
