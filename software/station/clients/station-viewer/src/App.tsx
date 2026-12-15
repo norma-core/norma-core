@@ -22,7 +22,7 @@ function App() {
             <Route path="/" element={<HomePage />} />
             {!cloudViewer && !isElectron() && (
               <>
-                <Route path="/cloud/" element={<CloudSetupPage />} />
+                <Route path="/cloud" element={<CloudSetupPage />} />
                 <Route path="/cloud-setup" element={<CloudSetupPage />} />
               </>
             )}

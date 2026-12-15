@@ -627,8 +627,10 @@ Mesh ID in the list. For example, to allow both Cloud and Cockpit, run
 station --mesh --mesh-allow-peer "$CLOUD_MESH_ID" --mesh-allow-peer "$COCKPIT_MESH_ID" --web 127.0.0.1:8889
 ```
 
-Open `/cloud/` on the local web listener, enter the Station name, choose
-whether to enable workspace storage and select **Get pairing code**.
+Open `/cloud` on the local web listener, for example
+[http://127.0.0.1:8889/cloud](http://127.0.0.1:8889/cloud) on the Station itself.
+Enter the Station name, choose whether to enable workspace storage and
+select **Get pairing code**.
 Choose **Review in Cloud** to open the approval page with the code filled in.
 On another device, open the displayed address and enter the ten-character
 code within ten minutes. Verify the Mesh ID, workspace and permissions before choosing

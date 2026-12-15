@@ -59,7 +59,10 @@ async fn check_assets(http: &mut SendRequest<Empty<Bytes>>) {
     );
     for path in [
         "/api/cloud-setup",
+        "/cloud",
         "/cloud/",
+        "/cloud-setup",
+        "/cloud-setup/",
         "/assets/../index.html",
         "/devices/%2e%2e/index.html",
         "/station.yaml",

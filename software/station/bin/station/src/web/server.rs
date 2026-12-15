@@ -366,17 +366,24 @@ mod tests {
 
     #[test]
     fn setup_deep_links_keep_the_viewer_assets_at_the_site_root() {
-        for path in ["/cloud", "/cloud-setup"] {
-            let request = Request::get(format!("{path}/?resume=1")).body(()).unwrap();
-            let response = embedded_response(&request, &format!("{}/", &path[1..])).unwrap();
+        for (requested, expected) in [
+            ("/cloud/", "/cloud"),
+            ("/cloud/?resume=1", "/cloud?resume=1"),
+            ("/cloud-setup/", "/cloud-setup"),
+            ("/cloud-setup/?resume=1", "/cloud-setup?resume=1"),
+        ] {
+            let request = Request::get(requested).body(()).unwrap();
+            let response = embedded_response(&request, &request.uri().path()[1..]).unwrap();
             assert_eq!(response.status(), hyper::StatusCode::TEMPORARY_REDIRECT);
-            assert_eq!(
-                response.headers()[hyper::header::LOCATION],
-                format!("{path}?resume=1")
-            );
-            let request = Request::get(path).body(()).unwrap();
-            let response = embedded_response(&request, &path[1..]).unwrap();
+            let location = response.headers()[hyper::header::LOCATION]
+                .to_str()
+                .unwrap();
+            assert_eq!(location, expected);
+
+            let request = Request::get(location).body(()).unwrap();
+            let response = embedded_response(&request, &request.uri().path()[1..]).unwrap();
             assert_eq!(response.status(), hyper::StatusCode::OK);
+            assert_eq!(response.headers()[hyper::header::CONTENT_TYPE], "text/html");
         }
         let request = Request::get("//external.example/").body(()).unwrap();
         let response = embedded_response(&request, "external.example/").unwrap();
