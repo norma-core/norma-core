@@ -617,9 +617,10 @@ been removed.
 
 ### Connect a Station
 
-Start Station with `--mesh` or configure Mesh in YAML for remote access.
-Cloud registration and storage settings leave Mesh disabled unless you
-enable it separately. If you restrict peers, include the Cloud proxy's
+Pairing, registration and optional uploads work over HTTPS with Mesh off.
+Station shows a warning in Cloud setup and the registration menu when remote
+access is disabled. Start Station with `--mesh` or set `mesh.listen` in YAML
+for remote Viewer and queue access. If you restrict peers, include the Cloud proxy's
 Mesh ID in the list. For example, to allow both Cloud and Cockpit, run
 
 ```sh
@@ -628,13 +629,14 @@ station --mesh --mesh-allow-peer "$CLOUD_MESH_ID" --mesh-allow-peer "$COCKPIT_ME
 
 Open `/cloud/` on the local web listener, enter the Station name, choose
 whether to enable workspace storage and select **Get pairing code**.
-Sign in to the linked Cloud page and enter the ten-character code within
-ten minutes. Verify the Mesh ID, workspace and permissions before choosing
+Choose **Review in Cloud** to open the approval page with the code filled in.
+On another device, open the displayed address and enter the ten-character
+code within ten minutes. Verify the Mesh ID, workspace and permissions before choosing
 **Approve station**. Station checks for approval every five seconds while
 the local web server runs. You can close the tab. Pending pairing survives
 a restart with the same configuration, Mesh ID and Cloud origin.
 
-Use **Cancel and get a new code** if pairing fails. For email code setup,
+Use **Cancel pairing** to return to setup and request a new code. For email code setup,
 **Resume setup** retries a lost token response using the original request,
 saved privately beside the configuration for up to 23 hours. If recovery
 expires, revoke any token issued for that setup before starting again.

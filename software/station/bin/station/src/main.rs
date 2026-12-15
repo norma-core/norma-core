@@ -1473,7 +1473,7 @@ async fn start_services(
     }
 
     let cloud = tokio::spawn(async move {
-        cloud::run_configured(identity, cloud_clients).await;
+        cloud::run_configured(identity, cloud_clients, mesh_enabled).await;
     });
     let cloud_configuration = tokio::spawn(async move { configuration.watch().await });
     Ok(Services {

@@ -430,8 +430,10 @@ mod tests {
             upload: true,
             exclude: Vec::new(),
         };
-        let mut config = Config::default();
-        config.cloud = Some(cloud.clone());
+        let config = Config {
+            cloud: Some(cloud.clone()),
+            ..Config::default()
+        };
         let path = dir.path().join("station.yaml");
         write_yaml(&path, &config, false).unwrap();
         let (clients, _) = watch::channel(Some(Arc::new(Client::new(&cloud).unwrap())));

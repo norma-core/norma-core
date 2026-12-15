@@ -1,4 +1,5 @@
 import type { CloudSetup } from "@/api/cloudSetup";
+import CloudMeshWarning from "./CloudMeshWarning";
 import { Link, useLocation } from "react-router-dom";
 import { useTheme } from "@/hooks/useTheme";
 import { cloudViewerBase, isElectron } from "@/utils/platform";
@@ -17,16 +18,24 @@ const THEME_ICONS = {
 } as const;
 
 function CloudAccess({ cloud, base }: { cloud: CloudSetup; base?: string }) {
-  const linkStyle = "inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-text-secondary hover:bg-surface-tertiary hover:text-text-primary";
+  const linkStyle = "inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 max-[376px]:px-1 text-xs font-medium text-text-secondary hover:bg-surface-tertiary hover:text-text-primary";
   if (base) {
     return <a className={linkStyle} href={base.split("/viewer/")[0]}><Cloud size={15} /> Back to Cloud</a>;
   }
   if (isElectron()) return null;
   const status = cloud.status;
   if (status?.state !== "configured" && status?.state !== "saved") {
-    return <Link className={linkStyle} to="/cloud/"><Cloud size={15} />{status?.state === "ready" ? "Connect Cloud" : "Cloud setup"}</Link>;
+    const label = status?.state === "ready" ? "Connect Cloud" : "Cloud setup";
+    return (
+      <Link className={linkStyle} to="/cloud" aria-label={label}>
+        <Cloud size={15} aria-hidden="true" />
+        <span className="hidden min-[376px]:inline">{label}</span>
+        <span className="min-[376px]:hidden">Cloud</span>
+      </Link>
+    );
   }
   const state = cloud.loadError ? undefined : status.registration;
+  const meshOff = status.mesh_enabled === false;
   const labels = {
     registered: ["Registered", "Cloud has verified this Station’s registration."],
     registering: ["Registering", "Station is registering with Cloud."],
@@ -34,7 +43,8 @@ function CloudAccess({ cloud, base }: { cloud: CloudSetup; base?: string }) {
     stopped: ["Needs attention", "Check the Station logs and Cloud access settings."],
   };
   const [label, detail] = state ? labels[state] : ["Status unavailable", cloud.loadError || "Open Cloud to check registration."];
-  return <details className="relative shrink-0" onBlur={event => {
+  const summary = meshOff && state === "registered" ? "Mesh off" : label;
+  return <details className="shrink-0 sm:relative" onBlur={event => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
   }} onKeyDown={event => {
     if (event.key === "Escape") {
@@ -42,12 +52,13 @@ function CloudAccess({ cloud, base }: { cloud: CloudSetup; base?: string }) {
       event.currentTarget.querySelector("summary")?.focus();
     }
   }}>
-    <summary className={linkStyle + " cursor-pointer list-none"} aria-label={`Cloud ${label.toLowerCase()}, registration details`}>
-      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${state === "registered" ? "bg-green-500" : state === "stopped" || state === "retrying" ? "bg-amber-500" : "bg-current"}`} />
-      Cloud · {label}
+    <summary className={linkStyle + " cursor-pointer list-none"} aria-label={`Cloud ${summary.toLowerCase()}, registration details`}>
+      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${meshOff || state === "stopped" || state === "retrying" ? "bg-amber-500" : state === "registered" ? "bg-green-500" : "bg-current"}`} />
+      <span><span className="hidden min-[376px]:inline">Cloud · </span>{summary}</span>
     </summary>
-    <div className="absolute left-0 top-full z-50 mt-2 w-56 space-y-3 rounded-lg border border-border-default bg-surface-primary p-3 text-sm shadow-lg">
+    <div className="absolute inset-x-2 top-full z-50 mt-1 max-h-[calc(100dvh-6rem)] space-y-3 overflow-y-auto sm:inset-x-auto sm:left-0 sm:mt-2 sm:w-72 rounded-lg border border-border-default bg-surface-primary p-3 text-sm shadow-lg">
       <p>{detail}</p>
+      {meshOff && <CloudMeshWarning />}
       {status.station_url && <a className="inline-flex items-center gap-1 underline" href={status.station_url}>Open station in Cloud <ExternalLink size={13} /></a>}
       {cloud.loadError && <button className="block underline" onClick={cloud.retry}>Refresh status</button>}
     </div>
@@ -82,14 +93,14 @@ function Navigation({ cloud }: { cloud: CloudSetup }) {
             src={logoSrc}
             alt="Station View"
             title="NormaCore"
-            className="h-8 logo-first-load logo-invert opacity-80 transition-opacity duration-200 group-hover:opacity-100"
+            className="h-5 sm:h-8 logo-first-load logo-invert opacity-80 transition-opacity duration-200 group-hover:opacity-100"
           />
         </Link>
         <CloudAccess cloud={cloud} base={cloudBase} />
-        <nav className="flex gap-1 sm:gap-4">
+        <nav className="flex sm:gap-4">
           <Link
             to="/"
-            className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
+            className={`px-1.5 sm:px-3 py-1 rounded text-sm font-medium transition-colors ${
               isActive("/")
                 ? "bg-accent-success-bg text-text-primary"
                 : "text-text-secondary hover:text-text-primary hover:bg-surface-tertiary"
@@ -99,7 +110,7 @@ function Navigation({ cloud }: { cloud: CloudSetup }) {
           </Link>
           <Link
             to="/history"
-            className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
+            className={`px-1.5 sm:px-3 py-1 rounded text-sm font-medium transition-colors ${
               isActive("/history")
                 ? "bg-accent-success-bg text-text-primary"
                 : "text-text-secondary hover:text-text-primary hover:bg-surface-tertiary"
@@ -112,7 +123,7 @@ function Navigation({ cloud }: { cloud: CloudSetup }) {
         <button
           type="button"
           onClick={handleCycleTheme}
-          className="group relative ml-auto inline-flex items-center gap-2 rounded-lg border border-border-default bg-surface-secondary px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:bg-surface-tertiary"
+          className="group relative ml-auto inline-flex items-center gap-2 rounded-lg border border-border-default bg-surface-secondary px-3 py-1.5 max-[376px]:px-2 text-xs font-medium text-text-primary transition-colors hover:bg-surface-tertiary"
           aria-label={`Theme: ${THEME_LABELS[themePreference]}. Switch to ${THEME_LABELS[nextThemePreference]}.`}
           title={`Theme: ${THEME_LABELS[themePreference]} -> ${THEME_LABELS[nextThemePreference]}`}
         >

@@ -60,10 +60,17 @@ impl Failure {
 pub(crate) async fn run_configured(
     identity: StationIdentity,
     mut clients: tokio::sync::watch::Receiver<Option<Arc<Client>>>,
+    mesh_enabled: bool,
 ) {
     loop {
         let client = clients.borrow_and_update().clone();
         if let Some(client) = client {
+            if !mesh_enabled {
+                log::warn!(
+                    "Mesh is off. Cloud registration and uploads use HTTPS. For remote Viewer \
+                     and queue access, start Station with --mesh or set mesh.listen in YAML."
+                );
+            }
             tokio::select! {
                 result = clients.changed() => {
                     if result.is_err() { return; }

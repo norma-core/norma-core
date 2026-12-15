@@ -99,7 +99,12 @@ impl WebServer {
             });
         }
         if req.uri().path() == "/api/cloud-setup" {
-            return Ok(super::enrollment::handle(&self.enrollment, req).await);
+            return Ok(super::enrollment::handle(
+                &self.enrollment,
+                self.mesh_address.is_some(),
+                req,
+            )
+            .await);
         }
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
@@ -168,8 +173,8 @@ impl WebServer {
     }
 }
 
-pub(super) fn embedded_response(
-    req: &Request<Incoming>,
+pub(super) fn embedded_response<B>(
+    req: &Request<B>,
     asset_path: &str,
 ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::header::InvalidHeaderValue> {
     let gz_path = format!("{}.gz", asset_path);
@@ -251,6 +256,22 @@ pub(super) fn embedded_response(
         && WebServer::is_spa_route(req.uri().path())
         && let Some(content) = Asset::get("index.html")
     {
+        // The Viewer also runs under Cloud grant paths and in Electron, so
+        // its bundle URLs are relative. A local /cloud/ reload would otherwise
+        // request /cloud/assets/ instead of /assets/.
+        let route = WebServer::normalize_route_path(req.uri().path());
+        if route != req.uri().path() {
+            let location = match req.uri().query() {
+                Some(query) => format!("{route}?{query}"),
+                None => route.to_owned(),
+            };
+            let mut response = Response::new(empty());
+            *response.status_mut() = hyper::StatusCode::TEMPORARY_REDIRECT;
+            response
+                .headers_mut()
+                .insert(hyper::header::LOCATION, location.parse()?);
+            return Ok(response);
+        }
         let mime = mime_guess::from_path("index.html").first_or_octet_stream();
         let mut response = Response::new(full(content.data.to_vec()));
         response.headers_mut().insert(
@@ -337,4 +358,28 @@ pub async fn start_server(
 
     pairing.abort();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_deep_links_keep_the_viewer_assets_at_the_site_root() {
+        for path in ["/cloud", "/cloud-setup"] {
+            let request = Request::get(format!("{path}/?resume=1")).body(()).unwrap();
+            let response = embedded_response(&request, &format!("{}/", &path[1..])).unwrap();
+            assert_eq!(response.status(), hyper::StatusCode::TEMPORARY_REDIRECT);
+            assert_eq!(
+                response.headers()[hyper::header::LOCATION],
+                format!("{path}?resume=1")
+            );
+            let request = Request::get(path).body(()).unwrap();
+            let response = embedded_response(&request, &path[1..]).unwrap();
+            assert_eq!(response.status(), hyper::StatusCode::OK);
+        }
+        let request = Request::get("//external.example/").body(()).unwrap();
+        let response = embedded_response(&request, "external.example/").unwrap();
+        assert_eq!(response.status(), hyper::StatusCode::NOT_FOUND);
+    }
 }
