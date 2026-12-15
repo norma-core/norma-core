@@ -33,6 +33,7 @@ struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
+    mesh_address: Option<String>,
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
@@ -82,6 +83,21 @@ impl WebServer {
         self: Arc<Self>,
         mut req: Request<Incoming>,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
+        if req.uri().path() == "/api/mesh-address" {
+            let response = Response::builder().header(hyper::header::CACHE_CONTROL, "no-store");
+            return Ok(match (req.method(), &self.mesh_address) {
+                (&hyper::Method::GET, Some(address)) => response
+                    .header(hyper::header::CONTENT_TYPE, "text/plain")
+                    .body(full(address.clone()))?,
+                (&hyper::Method::GET, None) => response
+                    .status(hyper::StatusCode::NO_CONTENT)
+                    .body(empty())?,
+                _ => response
+                    .status(hyper::StatusCode::METHOD_NOT_ALLOWED)
+                    .header(hyper::header::ALLOW, "GET")
+                    .body(empty())?,
+            });
+        }
         if req.uri().path() == "/api/cloud-setup" {
             return Ok(super::enrollment::handle(&self.enrollment, req).await);
         }
@@ -259,12 +275,14 @@ pub async fn start_server(
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
+    mesh_address: Option<String>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
         normfs,
         static_path_override,
         enrollment,
+        mesh_address,
     });
 
     let worker = server.clone();

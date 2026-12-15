@@ -344,7 +344,9 @@ Mesh ID** in Cockpit, set `COCKPIT_MESH_ID` to that value and start Station.
 station --mesh --mesh-allow-peer "$COCKPIT_MESH_ID"
 ```
 
-Copy the `ncmesh://<mesh-id>` address from Station's log into Cockpit.
+Copy the `ncmesh://<mesh-id>` address from **Mesh** in the Viewer’s connection
+stats or from Station's log into Cockpit. When Mesh is disabled, the Viewer
+shows the WebSocket endpoint instead.
 It contains only Station's Mesh ID, the 48-byte `mesh_peer_id` from the
 NormFS setup response encoded as base64url. The Mesh ID stays stable
 across restarts with the same data directory and is available in setup

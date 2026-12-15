@@ -1263,7 +1263,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut station = Station::new(&args).await?;
 
-    let (services, mesh) = match start_station(&mut station, &args).await {
+    let (mut services, mesh) = match start_station(&mut station, &args).await {
         Ok(services) => services,
         Err(e) => {
             return Err(match shutdown_station(&station, None).await {
@@ -1274,7 +1274,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let result = mesh::run(mesh, station.normfs.clone(), wait_for_shutdown(stop)).await;
+    let result = mesh::run(
+        mesh,
+        station.normfs.clone(),
+        services.mesh_ready.take(),
+        wait_for_shutdown(stop),
+    )
+    .await;
     shutdown_station(&station, Some(services)).await?;
     result?;
     log::info!("Data persisted at: {:?}", args.normfs_base_folder);
@@ -1356,6 +1362,7 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
 }
 
 struct Services {
+    mesh_ready: Option<tokio::sync::oneshot::Sender<String>>,
     cloud: Option<tokio::task::JoinHandle<()>>,
     cloud_configuration: tokio::task::JoinHandle<()>,
     server: Option<tokio::task::JoinHandle<()>>,
@@ -1386,12 +1393,13 @@ async fn start_station(
 
     station.start_cloud_flush();
 
-    Ok((start_services(station, args).await?, mesh))
+    Ok((start_services(station, args, mesh.is_some()).await?, mesh))
 }
 
 async fn start_services(
     station: &Station,
     args: &Args,
+    mesh_enabled: bool,
 ) -> Result<Services, Box<dyn std::error::Error>> {
     station.start_drivers().await?;
     log::info!("Drivers started");
@@ -1417,6 +1425,7 @@ async fn start_services(
         &station.config,
     )?);
     let web_shutdown = Arc::new(AtomicBool::new(false));
+    let mut mesh_ready = None;
     let mut web_server_handle: Option<tokio::task::JoinHandle<()>> = None;
     if let Some(web_addr_str) = args.web.as_deref() {
         let web_addr: SocketAddr = web_addr_str
@@ -1438,13 +1447,23 @@ async fn start_services(
             &station.normfs,
         )?
         .with_configuration(configuration.clone());
+        let address = mesh_enabled.then(|| {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            mesh_ready = Some(tx);
+            rx
+        });
         web_server_handle = Some(tokio::spawn(async move {
+            let mesh_address = match address {
+                Some(rx) => rx.await.ok(),
+                None => None,
+            };
             if let Err(e) = web::server::start_server(
                 listener,
                 normfs_clone,
                 web_shutdown_clone,
                 static_path,
                 enrollment,
+                mesh_address,
             )
             .await
             {
@@ -1458,6 +1477,7 @@ async fn start_services(
     });
     let cloud_configuration = tokio::spawn(async move { configuration.watch().await });
     Ok(Services {
+        mesh_ready,
         cloud: Some(cloud),
         cloud_configuration,
         server: server_handle,

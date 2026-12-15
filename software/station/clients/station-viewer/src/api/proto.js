@@ -62394,6 +62394,7 @@ export const normfs = $root.normfs = (() => {
          * @property {Long|null} [version] SetupResponse version
          * @property {Uint8Array|null} [instanceIdBytes] SetupResponse instanceIdBytes
          * @property {string|null} [instanceId] SetupResponse instanceId
+         * @property {Uint8Array|null} [meshPeerId] SetupResponse meshPeerId
          */
 
         /**
@@ -62436,6 +62437,14 @@ export const normfs = $root.normfs = (() => {
         SetupResponse.prototype.instanceId = "";
 
         /**
+         * SetupResponse meshPeerId.
+         * @member {Uint8Array} meshPeerId
+         * @memberof normfs.SetupResponse
+         * @instance
+         */
+        SetupResponse.prototype.meshPeerId = $util.newBuffer([]);
+
+        /**
          * Creates a new SetupResponse instance using the specified properties.
          * @function create
          * @memberof normfs.SetupResponse
@@ -62469,6 +62478,8 @@ export const normfs = $root.normfs = (() => {
                 writer.uint32(/* id 2, wireType 2 =*/18).bytes(message.instanceIdBytes);
             if (message.instanceId != null && Object.hasOwnProperty.call(message, "instanceId"))
                 writer.uint32(/* id 3, wireType 2 =*/26).string(message.instanceId);
+            if (message.meshPeerId != null && Object.hasOwnProperty.call(message, "meshPeerId"))
+                writer.uint32(/* id 4, wireType 2 =*/34).bytes(message.meshPeerId);
             return writer;
         };
 
@@ -62531,6 +62542,10 @@ export const normfs = $root.normfs = (() => {
                         message.instanceId = reader.string();
                         break;
                     }
+                case 4: {
+                        message.meshPeerId = reader.bytes();
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -62584,6 +62599,9 @@ export const normfs = $root.normfs = (() => {
             if (message.instanceId != null && Object.hasOwnProperty.call(message, "instanceId"))
                 if (!$util.isString(message.instanceId))
                     return "instanceId: string expected";
+            if (message.meshPeerId != null && Object.hasOwnProperty.call(message, "meshPeerId"))
+                if (!(message.meshPeerId && typeof message.meshPeerId.length === "number" || $util.isString(message.meshPeerId)))
+                    return "meshPeerId: buffer expected";
             return null;
         };
 
@@ -62621,6 +62639,11 @@ export const normfs = $root.normfs = (() => {
                     message.instanceIdBytes = object.instanceIdBytes;
             if (object.instanceId != null)
                 message.instanceId = String(object.instanceId);
+            if (object.meshPeerId != null)
+                if (typeof object.meshPeerId === "string")
+                    $util.base64.decode(object.meshPeerId, message.meshPeerId = $util.newBuffer($util.base64.length(object.meshPeerId)), 0);
+                else if (object.meshPeerId.length >= 0)
+                    message.meshPeerId = object.meshPeerId;
             return message;
         };
 
@@ -62655,6 +62678,13 @@ export const normfs = $root.normfs = (() => {
                         object.instanceIdBytes = $util.newBuffer(object.instanceIdBytes);
                 }
                 object.instanceId = "";
+                if (options.bytes === String)
+                    object.meshPeerId = "";
+                else {
+                    object.meshPeerId = [];
+                    if (options.bytes !== Array)
+                        object.meshPeerId = $util.newBuffer(object.meshPeerId);
+                }
             }
             if (message.version != null && Object.hasOwnProperty.call(message, "version"))
                 if (typeof BigInt !== "undefined" && options.longs === BigInt)
@@ -62667,6 +62697,8 @@ export const normfs = $root.normfs = (() => {
                 object.instanceIdBytes = options.bytes === String ? $util.base64.encode(message.instanceIdBytes, 0, message.instanceIdBytes.length) : options.bytes === Array ? Array.prototype.slice.call(message.instanceIdBytes) : message.instanceIdBytes;
             if (message.instanceId != null && Object.hasOwnProperty.call(message, "instanceId"))
                 object.instanceId = message.instanceId;
+            if (message.meshPeerId != null && Object.hasOwnProperty.call(message, "meshPeerId"))
+                object.meshPeerId = options.bytes === String ? $util.base64.encode(message.meshPeerId, 0, message.meshPeerId.length) : options.bytes === Array ? Array.prototype.slice.call(message.meshPeerId) : message.meshPeerId;
             return object;
         };
 

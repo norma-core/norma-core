@@ -184,7 +184,7 @@ async fn cloud_fetches_the_viewer_and_upgrades_to_normfs_on_the_same_mesh_stream
         config.relays.push(relay_addr.to_string());
         config.access = MeshAccess::Only(vec![handle.local_node_id()]);
         let (stop, done) = tokio::sync::oneshot::channel();
-        let station = tokio::spawn(crate::mesh::run(Some(config), fs.clone(), async {
+        let station = tokio::spawn(crate::mesh::run(Some(config), fs.clone(), None, async {
             done.await.map_err(io::Error::other)
         }));
         let peer = fs.get_mesh_peer_id();

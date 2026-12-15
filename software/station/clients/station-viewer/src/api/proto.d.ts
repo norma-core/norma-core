@@ -20015,6 +20015,9 @@ export namespace normfs {
 
         /** SetupResponse instanceId */
         instanceId?: (string|null);
+
+        /** SetupResponse meshPeerId */
+        meshPeerId?: (Uint8Array|null);
     }
 
     /** Represents a SetupResponse. */
@@ -20034,6 +20037,9 @@ export namespace normfs {
 
         /** SetupResponse instanceId. */
         public instanceId: string;
+
+        /** SetupResponse meshPeerId. */
+        public meshPeerId: Uint8Array;
 
         /**
          * Creates a new SetupResponse instance using the specified properties.

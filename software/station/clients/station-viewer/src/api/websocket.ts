@@ -10,12 +10,13 @@ import { createLiveCameraMetadataEnvelope, shouldLoadLiveCameraFrame } from "@/u
 import { resolveCaptureSession } from "@/usbvideo/capture-session.js";
 import { getLiveVideoEnvelope, isLiveVideoFollowing, syncLiveVideoStreams } from "@/usbvideo/live-video-stream.js";
 
-import { cloudViewerSocket, openStationSocket } from "@/utils/platform";
+import { cloudViewerSocket, openStationSocket, stationMeshAddress } from "@/utils/platform";
 
 export const ErrConnectionNotOpen = new Error("WebSocket: Connection not open.");
 
 export interface ConnectionStats {
   endpoint: string;
+  meshAddress?: string;
   status: 'connected' | 'connecting' | 'disconnected';
   packetsReceived: number;
   bytesReceived: number;
@@ -316,6 +317,15 @@ class WebSocketManager extends EventTarget {
         connectedAt: Date.now(),
       });
 
+      const socket = this.ws;
+      void stationMeshAddress().then(meshAddress => {
+        if (meshAddress && socket === this.ws && socket?.readyState === WebSocket.OPEN) {
+          this.emitStats({ meshAddress });
+        }
+      }).catch(() => {
+        // Address discovery is optional. The WebSocket endpoint stays visible.
+      });
+
       this.normFs.onOpen();
 
       if (this.isLiveMode()) {
@@ -367,7 +377,7 @@ class WebSocketManager extends EventTarget {
       this.stopPolling();
       syncLiveVideoStreams(this.url, []);
 
-      this.emitStats({ status: 'disconnected', connectedAt: null });
+      this.emitStats({ status: 'disconnected', connectedAt: null, meshAddress: undefined });
       this.reconnect();
     };
 

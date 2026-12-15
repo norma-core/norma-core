@@ -1,10 +1,38 @@
 import { expect, test, _electron as electron } from '@playwright/test';
 import { spawn } from 'node:child_process';
+import { createSocket } from 'node:dgram';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import electronPath from 'electron';
+
+// A loopback relay can tie direct UDP. Give Cockpit a slower relay path so
+// the loss/RTT selector has a reason to migrate before the outage.
+async function delayedRelay(target: string) {
+  const socket = createSocket('udp4');
+  const port = Number(target.split(':')[1]);
+  let client: number | undefined;
+  let closed = false;
+  socket.on('message', (message, from) => {
+    if (from.port !== port) client = from.port;
+    const destination = from.port === port ? client : port;
+    if (destination) {
+      setTimeout(() => {
+        if (!closed) socket.send(message, destination, '127.0.0.1');
+      }, 20);
+    }
+  });
+  socket.bind(0, '127.0.0.1');
+  await once(socket, 'listening');
+  return {
+    listenAddr: '127.0.0.1:' + socket.address().port,
+    stop() {
+      closed = true;
+      socket.close();
+    },
+  };
+}
 
 const station = process.env.COCKPIT_TEST_STATION;
 test('the Station Mesh ID works through discovery and after the relay stops', async () => {
@@ -17,10 +45,11 @@ test('the Station Mesh ID works through discovery and after the relay stops', as
     startLocalRelay(): Promise<{ listenAddr: string; stop(): Promise<void> }>;
   };
   const relay = await startLocalRelay();
+  const delayed = await delayedRelay(relay.listenAddr);
   const app = await electron.launch({
     executablePath: electronPath as unknown as string,
     args: [...flags, path.resolve(__dirname, '../dist-electron/electron/main.js')],
-    env: { ...process.env, COCKPIT_USER_DATA: root, COCKPIT_MESH_RELAY: relay.listenAddr, COCKPIT_AGENT: '0', COCKPIT_STATION: '' },
+    env: { ...process.env, COCKPIT_USER_DATA: root, COCKPIT_MESH_RELAY: delayed.listenAddr, COCKPIT_AGENT: '0', COCKPIT_STATION: '' },
   });
   try {
     const page = await app.firstWindow();
@@ -57,6 +86,7 @@ test('the Station Mesh ID works through discovery and after the relay stops', as
       }
     }
   } finally {
+    delayed.stop();
     await app.close();
     await relay.stop();
     fs.rmSync(root, { recursive: true, force: true });
