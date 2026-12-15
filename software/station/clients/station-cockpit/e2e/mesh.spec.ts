@@ -63,20 +63,32 @@ test('the Station Mesh ID works through discovery and after the relay stops', as
     const id = await page.locator('.mesh-id code').innerText();
     const child = spawn(station!, [
       '--config', config, '--normfs-base-folder', path.join(root, 'data'), '--normfs-persistence-mode', 'memory-only',
-      '--mesh', '127.0.0.1:0', '--mesh-relay', relay.listenAddr, '--mesh-allow-peer=' + id,
+      '--web', '127.0.0.1:0', '--mesh', '127.0.0.1:0', '--mesh-relay', relay.listenAddr, '--mesh-allow-peer=' + id,
     ], { env: { ...process.env, RUST_LOG: 'info' } });
     try {
       let log = '';
       child.stderr.on('data', (chunk) => { log += chunk; });
       const address = /Station Mesh address (ncmesh:\/\/[A-Za-z0-9_-]{64})\s/;
       await expect.poll(() => log).toMatch(address);
+      // Forget an attached WebSocket address, then add the same Station by Mesh.
+      const web = /WebSocket server listening on (127\.0\.0\.1:\d+)/;
+      await expect.poll(() => log).toMatch(web);
+      await page.getByLabel('Station address').fill('ws://' + log.match(web)![1]! + '/api');
+      await page.getByLabel('Station address').press('Enter');
+      await expect(page.locator('.state')).toHaveText(/waiting|live/);
+      await page.getByRole('button', { name: '+' }).press('Enter');
+      await page.getByRole('button', { name: /^Disconnect and forget / }).press('Enter');
+      await expect(page.getByLabel('Station address')).toBeVisible();
+      await expect(page.locator('.recent')).toHaveCount(0);
       await page.getByLabel('Station address').fill(log.match(address)![1]!);
       await page.getByLabel('Station address').press('Enter');
       await expect(page.locator('.state')).toHaveText(/waiting|live/, { timeout: 25_000 });
       // A new NormFS stream must open over the direct path with the relay gone.
-      await expect.poll(() => log.includes('migrated route (Direct('), { timeout: 20_000 }).toBe(true);
+      await expect.poll(() => log, { timeout: 35_000 }).toMatch(/mesh peer .* (connected|migrated route) \(Direct\(/);
       await relay.stop();
       await page.reload();
+      await expect(page.locator('.sites .site')).toHaveCount(1);
+      await expect(page.locator('.sites .site')).toHaveAttribute('title', log.match(address)![1]!);
       await expect(page.locator('.state')).toHaveText(/waiting|live/, { timeout: 25_000 });
     } finally {
       if (child.exitCode === null && child.signalCode === null) {

@@ -2932,11 +2932,13 @@ test('two stations are two sites of one console: each with its own bench and its
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await expect(page.locator('.add-site')).toHaveCount(0);
 
-    // The bar names both sites, each saying how its station is doing, and the first is the one current.
+    // The newly attached site is selected and visible even in a crowded bar.
     const sites = page.locator('.sites .site:not(.add)');
     const label = (url: string): string => new URL(url).host;
     await expect(sites).toHaveText([`${label(benchA.url)}live`, `${label(lab.url)}live`], { timeout: 20_000 });
-    await expect(sites.nth(0)).toHaveAttribute('aria-current', 'true');
+    await expect(sites.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expect(sites.nth(1)).toBeInViewport();
+    await sites.nth(0).click();
     // Each site's timeline is its own band, named for its site.
     await expect(page.getByRole('slider', { name: /^Timeline of 127\.0\.0\.1:\d+\. / })).toHaveCount(2);
 

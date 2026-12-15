@@ -81,13 +81,14 @@ export default function CloudSetupPage() {
         {!status && !loadError && <p role="status">Loading station setup…</p>}
         {status?.state === "pairing" && (
           <div className="space-y-3">
-            <p>Enter this code on NormaCore Cloud and approve access to your workspace.</p>
+            <p>Open Cloud to review this Station and choose a workspace.</p>
             <div className="flex flex-wrap items-center gap-3">
               <p className="font-mono text-2xl tracking-wider">{pairingCode}</p>
               <button type="button" className={button} onClick={() => void copyPairingCode()}>Copy code</button>
               {copiedCode === pairingCode && <span role="status">Code copied</span>}
             </div>
-            <a className="underline" href={status.verification_url} target="_blank" rel="noopener noreferrer">Open NormaCore Cloud</a>
+            <a className={`${button} inline-block`} href={`${status.verification_url}#code=${encodeURIComponent(status.code)}`} target="_blank" rel="noopener noreferrer">Review in Cloud</a>
+            <p className="text-sm text-text-secondary">On another device, open {status.verification_url} and enter the code above.</p>
             <p role="status">Waiting for approval. Code expires at {new Date(status.expires_at_ms).toLocaleTimeString()}. You can close this tab.</p>
             <button type="button" className="block text-sm underline" disabled={busy} onClick={() => void act({ action: "cancel_pairing" })}>Cancel and get a new code</button>
           </div>
@@ -128,7 +129,7 @@ export default function CloudSetupPage() {
         {status?.state === "ready" && (
           <form onSubmit={submit} className="space-y-4">
             <p className="text-sm text-text-primary">
-              {emailSetup ? "Sign in with an emailed code." : "Get a pairing code, then sign in to NormaCore Cloud to choose your workspace."}
+              {emailSetup ? "Sign in with an emailed code." : "Name this Station, then choose a workspace in Cloud."}
             </p>
             <label className="block space-y-1">
               <span>Station name</span>

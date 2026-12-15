@@ -11,6 +11,8 @@
   let {
     initialAddress = '',
     onConnect,
+    attached = [],
+    onDisconnect,
     recents = false,
     compact = false,
     label = 'Station address',
@@ -19,6 +21,8 @@
     initialAddress?: string;
     /** Attaches the console to the address; returns what was wrong with it, or null once it is connecting. */
     onConnect: (address: string) => string | null;
+    attached?: string[];
+    onDisconnect?: (address: string) => void;
     /** Whether to offer the stations connected to before, under the form. */
     recents?: boolean;
     /** Set smaller, for a place that is not a page of its own. */
@@ -69,6 +73,7 @@
   function forget(event: MouseEvent, recent: RecentStation): void {
     event.stopPropagation();
     shown = forgetStation(recent.address);
+    onDisconnect?.(recent.address);
   }
 </script>
 
@@ -76,7 +81,7 @@
   <input
     bind:value={address}
     aria-label={label}
-    placeholder={window.cockpit?.mesh ? 'robot.local, web address or ncmesh://…' : 'robot.local, 10.0.0.5, or the web interface address'}
+    placeholder={window.cockpit?.mesh ? (compact ? 'Host or ncmesh://…' : 'robot.local, web address or ncmesh://…') : 'robot.local, 10.0.0.5, or the web interface address'}
     spellcheck="false"
     autocomplete="off"
   />
@@ -103,9 +108,10 @@
     {/if}
     <ul>
       {#each shown as recent (recent.address)}
+        {@const action = attached.includes(recent.address) ? 'Disconnect and forget' : 'Forget'}
         <li>
           <button class="recent" onclick={() => connect(recent.address)}>{recent.label}</button>
-          <button class="forget" onclick={(event) => forget(event, recent)} aria-label="Forget {recent.label}">✕</button>
+          <button class="forget" onclick={(event) => forget(event, recent)} title="{action} {recent.label}" aria-label="{action} {recent.label}">✕</button>
         </li>
       {/each}
     </ul>

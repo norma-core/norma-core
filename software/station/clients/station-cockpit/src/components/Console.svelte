@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick as afterRender } from 'svelte';
   import type { ConsoleModel, SiteModel } from '../console/model.svelte.ts';
   import { Hud, SCENE_INTERVAL_MS } from '../hud/client.ts';
   import { pace, UNSEEN_MS } from '../console/pace.ts';
@@ -767,11 +768,22 @@
 
   /** Attaches the console to another station from the bar; the form stays open while the address is refused. */
   function addSite(address: string): string | null {
-    const refused = model.addSite(address);
-    if (refused === null) {
-      adding = false;
+    const existing = model.sites.find((site) => site.address === address);
+    const result = existing ? { site: existing } : model.connectSite(address);
+    if ('problem' in result) return result.problem;
+    model.currentId = result.site.id;
+    adding = false;
+    void afterRender().then(() => {
+      tabs?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+    return null;
+  }
+
+  let tabs: HTMLElement;
+  function disconnect(address: string): void {
+    for (const site of model.sites.filter((item) => item.address === address)) {
+      model.removeSite(site.id);
     }
-    return refused;
   }
 </script>
 
@@ -846,7 +858,7 @@
 
   <header class="bar">
     <p class="brand">NormaCore</p>
-    <nav class="sites" aria-label="Sites">
+    <nav class="sites" bind:this={tabs} aria-label="Sites">
       {#each model.sites as site (site.id)}
         {@const state = states.get(site.id)}
         <button
@@ -906,7 +918,8 @@
 
   {#if adding}
     <div id="add-site" class="add-site">
-      <AddressForm compact recents label="Address of another station" onConnect={addSite} />
+      <AddressForm compact recents label="Address of another station" onConnect={addSite}
+        attached={model.sites.map((site) => site.address)} onDisconnect={disconnect} />
     </div>
   {/if}
 
