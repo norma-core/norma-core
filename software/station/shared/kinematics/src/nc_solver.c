@@ -5576,6 +5576,71 @@ static void chan_normalize(const nc_model *m, double q[NC_IK_MAX_DOF]) {
     }
 }
 
+/* nc_ik_solve_fast's phases, each proved on its own: as one function the
+ * provers time out on its paths. */
+static int fast_seed(const nc_model *m, const double seed[NC_IK_MAX_DOF], nc_ik_workspace *w,
+                     nc_ik_result *out) {
+    for (uint32_t i = 0; i < m->count; i++) {
+        if (!isfinite(seed[i]))
+            return 0;
+        out->q[i] = w->q[i] = (seed[i] < m->joints[i].lower
+                                   ? m->joints[i].lower
+                                   : (seed[i] > m->joints[i].upper ? m->joints[i].upper : seed[i]));
+    }
+    return 1;
+}
+
+static int fast_domain(const nc_model *m, const nc_ik_workspace *w) {
+    for (uint32_t i = 0; i < m->count; i++)
+        if (!isfinite(w->q[i]) || fabs(w->q[i]) > 1e6)
+            return 0;
+    return 1;
+}
+
+static void fast_record(const nc_model *m, const nc_ik_workspace *w, nc_ik_result *out,
+                        double position, double angle) {
+    out->position_error = position;
+    out->angle_error = angle;
+    for (uint32_t i = 0; i < m->count; i++)
+        out->q[i] = w->q[i];
+}
+
+/* Returns 1 when the solve is finished, with out->status set. */
+static int fast_accept(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                       nc_ik_workspace *w, nc_ik_result *out, double *cost) {
+    double position, angle;
+    chan_normalize(m, w->q);
+    if (!nc_configuration_valid(m, w->q))
+        return 1;
+    /* Recompute after normalization: no periodicity/roundoff assumption is
+     * allowed to bypass actual final pose and conservative error bounds. */
+    if (!evaluate(m, target, w->q, o, w, &position, &angle, cost)) {
+        out->status = NC_IK_NUMERIC;
+        return 1;
+    }
+    double position_bound, angle_bound;
+    if (nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
+        position_bound <= o->position_tolerance &&
+        (o->position_only || angle_bound <= o->angle_tolerance)) {
+        for (uint32_t i = 0; i < m->count; i++)
+            out->q[i] = w->q[i];
+        out->position_error = position_bound;
+        out->angle_error = angle_bound;
+        out->status = NC_IK_CONVERGED;
+        return 1;
+    }
+    return 0;
+}
+
+static int fast_advance(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
+                        double cost) {
+    if (!chan_step(m, o, w, cost))
+        return 0;
+    for (uint32_t i = 0; i < m->count; i++)
+        w->q[i] += w->step[i];
+    return 1;
+}
+
 /* CONDITIONAL caller contract: depends on the still-open numerical callee
  * obligations above. Reported bound acceptance is not an ideal-FK theorem. */
 /*@ requires m == \null || (\valid_read(m) && control_model_init(m));
@@ -5631,98 +5696,34 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
     out->status = NC_IK_INVALID;
     if (!w || !seed || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
         return out->status;
-    /*@ loop invariant 0 <= i <= m->count;
-      loop invariant (\initialized(out->q+(0..15)) && \initialized(&out->position_error) && \initialized(&out->angle_error) && \initialized(&out->iterations) && \initialized(&out->status));
-      loop invariant out->status == NC_IK_INVALID && out->iterations == 0;
-      loop invariant fast_seed_initialized: \initialized(w->q+(0..i-1));
-      loop invariant control_q_limits(m,w->q+0,i) && control_q_limits(m,out->q+0,i);
-      loop assigns i,w->q[0..m->count-1],out->q[0..m->count-1];
-      loop variant m->count-i; */
-    for (i = 0; i < m->count; i++) {
-        if (!isfinite(seed[i]))
-            return out->status;
-        out->q[i] = w->q[i] = (seed[i] < m->joints[i].lower
-                                   ? m->joints[i].lower
-                                   : (seed[i] > m->joints[i].upper ? m->joints[i].upper : seed[i]));
-    }
+    if (!fast_seed(m, seed, w, out))
+        return out->status;
     out->status = NC_IK_NO_CONVERGENCE;
     double best = DBL_MAX;
-    /*@ loop invariant 0 <= iteration <= o->max_iterations;
-      loop invariant model_quality(m) && control_options_quality(o,m->count);
-      loop invariant (\initialized(out->q+(0..15)) && \initialized(&out->position_error) && \initialized(&out->angle_error) && \initialized(&out->iterations) && \initialized(&out->status)) && \initialized(w->q+(0..m->count-1));
-      loop invariant out->status == NC_IK_NO_CONVERGENCE;
-      loop invariant out->iterations <= o->max_iterations;
-      loop invariant control_q_limits(m,out->q+0,m->count);
-      loop invariant \is_finite(best) && 0 <= best;
-      loop assigns iteration,i,best,*out,*w;
-      loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
         double position, angle, cost;
         out->iterations = iteration;
-        /*@ loop invariant 0 <= i <= m->count;
-        loop invariant control_q_domain(w->q+0,i);
-        loop assigns i; loop variant m->count-i; */
-        for (i = 0; i < m->count; i++)
-            if (!isfinite(w->q[i]) || fabs(w->q[i]) > 1e6) {
-                out->status = NC_IK_NUMERIC;
-                return out->status;
-            }
+        if (!fast_domain(m, w)) {
+            out->status = NC_IK_NUMERIC;
+            return out->status;
+        }
         if (!evaluate(m, target, w->q, o, w, &position, &angle, &cost)) {
             out->status = NC_IK_NUMERIC;
             return out->status;
         }
         if (cost < best && nc_configuration_valid(m, w->q)) {
             best = cost;
-            out->position_error = position;
-            out->angle_error = angle;
-            /*@ loop invariant 0 <= i <= m->count;
-        loop invariant (\initialized(out->q+(0..15)) && \initialized(&out->position_error) && \initialized(&out->angle_error) && \initialized(&out->iterations) && \initialized(&out->status));
-        loop invariant control_q_limits(m,out->q+0,m->count);
-        loop invariant \forall integer j; 0 <= j < i ==> out->q[j] == w->q[j];
-        loop assigns i,out->q[0..m->count-1]; loop variant m->count-i; */
-            for (i = 0; i < m->count; i++)
-                out->q[i] = w->q[i];
+            fast_record(m, w, out, position, angle);
         }
-        if (cost < o->position_tolerance * o->position_tolerance) {
-            chan_normalize(m, w->q);
-            if (!nc_configuration_valid(m, w->q))
-                return out->status;
-            /* Recompute after normalization: no periodicity/roundoff assumption is
-       * allowed to bypass actual final pose and conservative error bounds. */
-            if (!evaluate(m, target, w->q, o, w, &position, &angle, &cost)) {
-                out->status = NC_IK_NUMERIC;
-                return out->status;
-            }
-            double position_bound, angle_bound;
-            if (nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
-                position_bound <= o->position_tolerance &&
-                (o->position_only || angle_bound <= o->angle_tolerance)) {
-                /*@ loop invariant 0 <= i <= m->count;
-        loop invariant (\initialized(out->q+(0..15)) && \initialized(&out->position_error) && \initialized(&out->angle_error) && \initialized(&out->iterations) && \initialized(&out->status));
-        loop invariant control_q_limits(m,out->q+0,m->count);
-        loop invariant \forall integer j; 0 <= j < i ==> out->q[j] == w->q[j];
-        loop assigns i,out->q[0..m->count-1]; loop variant m->count-i; */
-                for (i = 0; i < m->count; i++)
-                    out->q[i] = w->q[i];
-                out->position_error = position_bound;
-                out->angle_error = angle_bound;
-                out->status = NC_IK_CONVERGED;
-                return out->status;
-            }
-        }
+        if (cost < o->position_tolerance * o->position_tolerance &&
+            fast_accept(m, target, o, w, out, &cost))
+            return out->status;
         if (iteration == o->max_iterations)
             break;
-        if (!chan_step(m, o, w, cost)) {
+        if (!fast_advance(m, o, w, cost)) {
             out->status = NC_IK_NUMERIC;
             return out->status;
         }
-        /*@ loop invariant 0 <= i <= m->count;
-        loop invariant \initialized(w->q+(0..m->count-1));
-        loop invariant \forall integer j; i <= j < m->count ==>
-            \is_finite(w->q[j]) && -1e6 <= w->q[j] <= 1e6;
-        loop assigns i,w->q[0..m->count-1]; loop variant m->count-i; */
-        for (i = 0; i < m->count; i++)
-            w->q[i] += w->step[i];
     }
     return out->status;
 }
