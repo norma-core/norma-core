@@ -195,6 +195,10 @@ jobs:
         run: |
           cargo build --locked -p station
           python3 -m venv target/station-py
+          # Cargo's target directory may be cleared or restored from a cache.
+          target/station-py/bin/python shared/gremlin_py/gremlin.py \
+            --proto-root protobufs/normfs --target-root target/gen_python/protobuf/normfs \
+            --project-root . --gremlin-import-path shared.gremlin_py.gremlin
           target/station-py/bin/python -m unittest -v software.station.shared.station_py.test_connections
           target/station-py/bin/python -m pip install -r software/station/shared/station_py/requirements-mesh.txt
           target/station-py/bin/python -m unittest -v software.station.shared.station_py.test_connections
