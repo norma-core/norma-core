@@ -404,8 +404,10 @@ The budget trace has a separate read-only definition check:
 python3 software/station/shared/kinematics/research/check_budget_trace.py
 ```
 
-It uses Frama-C 32.1 to inspect both inductive constructors and reject missing
-updates, skipped indices, or negative recursion in the parsed definition. Check
+It uses Frama-C 32.1 to inspect both inductive constructors of the budget trace
+and of its two by-value copies (over a solver result and over a motion sample), and
+rejects missing updates, skipped indices, or negative recursion in the parsed
+definitions. Check
 the C/Lean predicate correspondence, including arithmetic and state indices, with:
 
 ```sh

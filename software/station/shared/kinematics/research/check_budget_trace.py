@@ -1,8 +1,8 @@
 """Inspect the core's parsed inductive definitions without modifying them.
 
-This checks the budget trace's two constructor shapes and positive recursion, the
-shape of the motion check's travel trace, and that the core has no other inductive
-definition, plus rejection controls. It is not a WP proof of the C loop or a theorem about ideal FK.
+This checks the two constructor shapes and positive recursion of the budget trace and of
+its two by-value copies, the shape of the motion check's travel trace, and that the core
+has no other inductive definition, plus rejection controls. It is not a WP proof of the C loop or a theorem about ideal FK.
 """
 
 import argparse
@@ -48,40 +48,55 @@ def check_travel(definition):
     assert not any("travel_trace" in link for link in chain[1:-1])
 
 
-def check_inductive(data, core):
-    # Every inductive definition in the core is listed here, so a new one cannot arrive unseen.
-    found = {definition["name"]: definition for definition in data["declarations"]}
-    assert len(found) == len(data["declarations"])
-    assert sorted(found) == ["budget_trace_chain", "travel_trace"]
-    for definition in found.values():
-        assert Path(definition["file"]) == core / "src/nc_internal.h"
-    check_travel(found["travel_trace"])
-    definition = found["budget_trace_chain"]
+# The budget chain is stated three times: over a joint array, and by value over a solver
+# result and over a motion sample. Each entry is the definition's file, the prefix of its
+# case names, the term the chain runs over and the joint value read at index n.
+CHAINS = {
+    "budget_trace_chain": ("src/nc_internal.h", "budget_trace", "q", "*(q + n)"),
+    "budget_result_chain": ("src/nc_internal.h", "budget_result", "r", "r.q[n]"),
+    "budget_value_chain": ("src/nc_motion.c", "budget_value", "v", "v.q[n]"),
+}
+
+
+def check_chain(definition, name, core):
+    file, prefix, subject, joint = CHAINS[name]
+    assert Path(definition["file"]) == core / file
     assert len(definition["cases"]) == 2
     empty, append = definition["cases"]
     for case in (empty, append):
         assert case["labels"] == 1 and case["type_parameters"] == 0
         assert case["conclusion_is_self_application"]
         assert case["self_premises"] == case["direct_self_premises"]
-    assert empty["name"] == "budget_trace_empty" and empty["bound_variables"] == 3
+    assert empty["name"] == prefix + "_empty" and empty["bound_variables"] == 3
     assert empty["self_premises"] == 0
     assert empty["premise_conjuncts"] == [
         "last.rotation ≡ 0",
         "last.position ≡ 0",
         "last.travel ≡ 0",
     ]
-    assert empty["conclusion"] == "budget_trace_chain{L}(model, q, 0, last)"
-    assert append["name"] == "budget_trace_append" and append["bound_variables"] == 6
+    assert empty["conclusion"] == f"{name}{{L}}(model, {subject}, 0, last)"
+    assert append["name"] == prefix + "_append" and append["bound_variables"] == 6
     assert append["self_premises"] == 1
     assert append["premise_conjuncts"] == [
         "0 ≤ n",
         "n < model->count",
         "n < 16",
-        "budget_trace_chain{L}(model, q, n, before)",
+        f"{name}{{L}}(model, {subject}, n, before)",
         "budget_trace_origin{L}(&model->joints[n].origin, before, middle)",
-        "budget_trace_motion(model->joints[n].kind, *(q + n), middle, after)",
+        f"budget_trace_motion(model->joints[n].kind, {joint}, middle, after)",
     ]
-    assert append["conclusion"] == "budget_trace_chain{L}(model, q, n + 1, after)"
+    assert append["conclusion"] == f"{name}{{L}}(model, {subject}, n + 1, after)"
+
+
+def check_inductive(data, core):
+    # Every inductive definition in the core is listed here, so a new one cannot arrive unseen.
+    found = {definition["name"]: definition for definition in data["declarations"]}
+    assert len(found) == len(data["declarations"])
+    assert sorted(found) == sorted([*CHAINS, "travel_trace"])
+    assert Path(found["travel_trace"]["file"]) == core / "src/nc_internal.h"
+    check_travel(found["travel_trace"])
+    for name in CHAINS:
+        check_chain(found[name], name, core)
 
 
 def main():
@@ -156,6 +171,8 @@ def main():
         "unlisted_inductive",
         "travel_skips_a_joint",
         "travel_recursion_in_a_bound",
+        "result_reads_another_joint",
+        "value_missing_motion",
     ):
         changed = copy.deepcopy(data)
         case = by_name(changed, "budget_trace_chain")["cases"][1]
@@ -172,6 +189,15 @@ def main():
             )
         elif name == "travel_skips_a_joint":
             travel["conclusion"] = travel["conclusion"].replace("j + 1", "j + 2")
+        elif name == "result_reads_another_joint":
+            result = by_name(changed, "budget_result_chain")["cases"][1]
+            result["premise_conjuncts"][5] = result["premise_conjuncts"][5].replace(
+                "r.q[n]", "r.q[0]"
+            )
+        elif name == "value_missing_motion":
+            by_name(changed, "budget_value_chain")["cases"][1]["premise_conjuncts"].pop(
+                5
+            )
         else:
             travel["conclusion"] = travel["conclusion"].replace(
                 "≤ reach",
@@ -201,7 +227,7 @@ def main():
     }
     (build / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(
-        "Inductive definitions: budget trace, travel trace, and six rejection controls passed"
+        "Inductive definitions: three budget chains, travel trace, and eight rejection controls passed"
     )
 
 
