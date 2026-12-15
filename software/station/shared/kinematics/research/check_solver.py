@@ -1,0 +1,1225 @@
+"""Replay the proofs of nc_ik_solve and of every function it reaches.
+
+The function list comes from the Frama-C call graph rooted at nc_ik_solve and
+at the helpers in HELPERS, ghost calls included, and must equal the plan below
+exactly. HELPERS are the Jacobian, normal-equation and normalization parts of
+the fast batch path and small public wrappers. nc_ik_solve_fast and the batch
+entries are NOT proved here. The forward kinematics part reuses the stages and recipes of
+check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
+only after its own proof passed, and a saved proof script that cites any
+other lemma fails the run.
+
+Trusted: Frama-C and WP, the provers, the binary64 model, and the contracts of
+the external functions in EXTERNAL. tan, called nc_libm_tan in the proof, is
+trusted only to terminate and change no memory for a finite argument within 1e6;
+linearize checks its value.
+
+With --lemmas only the lemma stages run, and the build directory is evidence
+for proof/check_lemmas.py: report.json says passed and hashes the sources, and
+each lemmas-<stage>/goals.json holds only that stage's lemma goals. The report
+also lists, as unstaged_lemmas, every lemma in src/ and include/ that no stage
+proves; check_lemmas.py must find those elsewhere.
+
+With --functions NAME... every lemma stage runs but only the named functions,
+and no negative control: report.json passes when all of those pass, and each
+<NAME>/goals.json is evidence for proof/check.py. The full gate is the run
+without either option.
+
+--open NAME... leaves out functions that are NOT proved yet, and the controls
+aimed at them. The report names them under "not_proved" and passes on the
+rest; the callers of an open function are then proved under a contract nobody
+has proved, so a run with --open is not a proof of nc_ik_solve.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_fk_budget as fk
+
+HERE, CORE = fk.HERE, fk.CORE
+# Functions outside nc_ik_solve's reach that are proved here as well. The
+# parts of the fast batch path are listed one by one because its upper
+# functions (nc_ik_solve_fast and the batch entries) are not proved.
+HELPERS = (
+    "chan_jacobian",
+    "chan_jacobian_column",
+    "chan_normalize",
+    "chan_step",
+    "chan_system",
+    "jacobian_axis_product",
+    "jacobian_difference_of_products",
+    "jacobian_error_join",
+    "jacobian_store_column",
+    "jacobian_velocity",
+    "jacobian_write_column",
+    "ldl_divide",
+    "ldl_multiply",
+    "ldl_subtract",
+    "nc_box_step",
+    "nc_ik_options_default",
+    "nc_pose_rotation_bound",
+)
+ROOTS = ("nc_ik_solve", *HELPERS)
+EXTERNAL = {
+    *fk.EXTERNAL,
+    "atan2",
+    "ceil",
+    "fmax",
+    "fmin",
+    "fmod",
+    "nc_libm_tan",
+    "round",
+}
+SOLVER = ("solver.c", "solver_frame")
+# The slowest goal took 13.6 s on a loaded machine; 45 s keeps 3x headroom.
+SMT = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=45)
+CONVERGED = (
+    "fk_model_kind_initialized",
+    "fk_model_origin_initialized",
+    "fk_model_tip_initialized",
+    "fk_origin_p_initialized_member",
+    "fk_origin_r_initialized_member",
+    "fk_pose_rotation_initialized",
+    "fk_pose_translation_initialized",
+)
+
+# The converged pose fact: built at the bound call, carried to the result.
+CONVERGED_TRACE = (
+    "acceptance_pose_numeric_symmetric",
+    "fk_endpoint_trace_retarget",
+    "solve_converged_trace_intro",
+    "solve_converged_trace_retarget",
+    "solve_frame_pose_equal",
+    "pose_real_value",
+    "solve_model_trace_inputs",
+)
+
+LEMMA = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=30)
+# nc_ik_solve's input frames, in proof order: each stage uses only earlier ones.
+FRAME_BASE = (
+    "solve_frame_axis_init",
+    "solve_frame_count_init",
+    "solve_frame_joint_fields_equal",
+    "solve_frame_joint_init",
+    "solve_kept_trans",
+    "solve_limits_domain",
+    "solve_frame_option_fields_equal",
+    "solve_frame_option_fields_init",
+    "solve_frame_origin_equal",
+    "solve_frame_pose_equal",
+    "solve_frame_pose_init",
+    "solve_frame_step_equal",
+    "solve_frame_step_init",
+    "solve_frame_tip_equal",
+    "solve_frame_tip_init",
+)
+
+
+# The frame lemmas nc_pose_error_bound and its phase helpers may use; the
+# domain and rotation L1 frames are added in its recipe, after their stages.
+ACCEPT_BASE = (
+    "acceptance_actual_domain_frame",
+    "acceptance_pose_frame_transitive",
+    "acceptance_position_l1_frame",
+    "acceptance_position_l1_successor",
+    "acceptance_position_prefix_frame",
+    "acceptance_rotation_l1_successor",
+    "acceptance_rotation_prefix_frame",
+    "acceptance_rotation_rounded_frame",
+    "acceptance_rotation_row_square_frame",
+)
+ACCEPT_DEFINED = (
+    "acceptance_position_square_frame",
+    "acceptance_rotation_square_frame",
+    "acceptance_row_inner_frame",
+)
+ACCEPT = (
+    *ACCEPT_BASE,
+    *ACCEPT_DEFINED,
+    "acceptance_target_bound_frame",
+    "geometry_row_inner_equivalence",
+)
+CLOSURE = (
+    "acceptance_error_square",
+    "acceptance_norm_component",
+    "acceptance_residual_join",
+    "acceptance_residual_product",
+    "acceptance_rotation_accumulator_advance",
+    "acceptance_rotation_accumulator_range",
+    "acceptance_rotation_allowance_range",
+    "acceptance_rotation_certificate",
+    "acceptance_rotation_difference",
+    "acceptance_rotation_join",
+    "acceptance_rotation_norm_range",
+    "acceptance_rotation_subtraction",
+    "acceptance_squared_margin",
+    "acceptance_subtraction_error",
+    "acceptance_subtraction_step",
+    "acceptance_two_margins",
+    "nc_chord_angle_bound",
+    "nc_pose_error_bound",
+    "nc_upper_norm",
+    "upper_norm_margin",
+)
+
+
+def solver_stages():
+    """Return the frame lemma stages; they run after check_fk_budget's."""
+    return {
+        "accept-base": (ACCEPT_BASE, LEMMA),
+        "accept-defined": (
+            ACCEPT_DEFINED,
+            fk.Recipe(("acceptance-base-frames.c", "acceptance_frame_definitions")),
+        ),
+        "accept-target": (
+            ("acceptance_target_bound_frame",),
+            fk.Recipe(
+                ("acceptance-target-frame.c", "acceptance_frame_definitions"),
+                active=("acceptance_row_inner_frame",),
+            ),
+        ),
+        "accept-row": (
+            ("geometry_row_inner_equivalence",),
+            fk.Recipe(("acceptance-domain.c", "accept_domain_row_definition")),
+        ),
+        # The nine-term rotation L1 frame, through its three blocks.
+        "rotation-l1-sum": (("acceptance_rotation_l1_block_sum",), LEMMA),
+        "rotation-l1-block": (
+            ("acceptance_rotation_l1_block_frame",),
+            replace(LEMMA, active=("acceptance_rotation_rounded_frame",)),
+        ),
+        "rotation-l1-blocked": (
+            ("acceptance_rotation_l1_blocks",),
+            replace(LEMMA, active=("acceptance_rotation_l1_block_sum",)),
+        ),
+        "rotation-l1-blocked-frame": (
+            ("acceptance_rotation_l1_blocked_frame",),
+            replace(LEMMA, active=("acceptance_rotation_l1_block_frame",)),
+        ),
+        "rotation-l1-frame": (
+            ("acceptance_rotation_l1_frame",),
+            replace(
+                LEMMA,
+                active=(
+                    "acceptance_rotation_l1_blocked_frame",
+                    "acceptance_rotation_l1_blocks",
+                ),
+            ),
+        ),
+        # The rest of the lemmas nc_ik_solve's sources state and no other stage
+        # proves, so that every lemma has a proof in one place.
+        "accept-symmetric": (("acceptance_pose_numeric_symmetric",), LEMMA),
+        "accept-domain-transport": (
+            ("acceptance_pose_domain_transport",),
+            fk.Recipe(
+                ("acceptance-target-frame.c", "acceptance_domain_frame"),
+                active=("acceptance_row_inner_frame",),
+            ),
+        ),
+        "accept-domain": (
+            ("acceptance_pose_domain_frame",),
+            replace(
+                LEMMA,
+                active=(
+                    "acceptance_pose_domain_transport",
+                    "acceptance_pose_numeric_symmetric",
+                ),
+            ),
+        ),
+        "jacobian-frames": (("jacobian_budget_frame", "jacobian_cross_frame"), LEMMA),
+        "geometric-column": (
+            (
+                "geometric_column_transport",
+                "geometric_values_frame",
+                "geometric_values_to_column",
+            ),
+            replace(LEMMA, active=("jacobian_budget_frame", "jacobian_cross_frame")),
+        ),
+        "geometric-prefix": (("geometric_prefix_transport",), LEMMA),
+        "geometric-columns": (
+            ("geometric_columns_transport",),
+            replace(LEMMA, active=("geometric_column_transport",)),
+        ),
+        "trace-model-quality": (
+            ("trace_model_quality_transport",),
+            replace(LEMMA, active=("fk_joint_equal_quality", "fk_pose_equal_quality")),
+        ),
+        "exact-product": (("exact_product_monotonic",), LEMMA),
+        "frame-base": (FRAME_BASE, LEMMA),
+        "frame-kept-limits": (
+            ("solve_kept_limits",),
+            replace(LEMMA, active=("solve_frame_joint_fields_equal",)),
+        ),
+        "frame-pose-quality": (
+            ("solve_frame_pose_quality", "solve_frame_tip_quality"),
+            replace(
+                LEMMA,
+                active=(
+                    "fk_pose_equal_quality",
+                    "solve_frame_pose_equal",
+                    "solve_frame_tip_equal",
+                ),
+            ),
+        ),
+        "frame-origin-quality": (
+            ("solve_frame_origin_quality",),
+            fk.Recipe(
+                ("solver.c", "solve_pose_quality_use"),
+                depth=20,
+                active=("fk_pose_equal_quality", "solve_frame_origin_equal"),
+            ),
+        ),
+        "frame-model-init": (
+            ("solve_frame_model_init",),
+            replace(
+                LEMMA,
+                active=(
+                    "solve_frame_axis_init",
+                    "solve_frame_count_init",
+                    "solve_frame_joint_init",
+                    "solve_frame_tip_init",
+                ),
+            ),
+        ),
+        "frame-options-init": (
+            ("solve_frame_options_init",),
+            replace(
+                LEMMA,
+                active=("solve_frame_option_fields_init", "solve_frame_step_init"),
+            ),
+        ),
+        "frame-options-quality": (
+            ("solve_frame_options_quality",),
+            replace(
+                LEMMA,
+                active=("solve_frame_option_fields_equal", "solve_frame_step_equal"),
+            ),
+        ),
+        "frame-joint-quality": (
+            ("solve_frame_joint_quality",),
+            replace(
+                LEMMA,
+                active=("solve_frame_joint_fields_equal", "solve_frame_origin_quality"),
+            ),
+        ),
+        "frame-model-quality": (
+            ("solve_frame_model_quality",),
+            replace(
+                LEMMA, active=("solve_frame_joint_quality", "solve_frame_tip_quality")
+            ),
+        ),
+        "frame-inputs": (
+            ("solve_frame_inputs",),
+            replace(
+                LEMMA,
+                active=(
+                    "solve_frame_model_init",
+                    "solve_frame_model_quality",
+                    "solve_frame_options_init",
+                    "solve_frame_options_quality",
+                    "solve_frame_pose_init",
+                    "solve_frame_pose_quality",
+                ),
+            ),
+        ),
+        # The converged pose fact: the FK trace and the acceptance certificate
+        # carried by value across the solver's frames.
+        "budget-chain-retarget": (
+            ("budget_trace_chain_retarget",),
+            fk.Recipe(("budget-trace-transport.c", "budget_transport"), depth=24),
+        ),
+        "budget-origin-frame": (
+            ("budget_trace_origin_frame",),
+            fk.Recipe(
+                ("budget-trace-transport.c", "budget_origin_witness"),
+                depth=24,
+                active=("acceptance_row_inner_frame",),
+            ),
+        ),
+        "budget-complete-retarget": (
+            ("budget_trace_complete_retarget",),
+            fk.Recipe(
+                ("budget-trace-complete.c", "complete_budget"),
+                depth=24,
+                active=(
+                    "acceptance_row_inner_frame",
+                    "budget_trace_chain_retarget",
+                    "budget_trace_origin_frame",
+                ),
+            ),
+        ),
+        "trace-values": (
+            ("fk_trace_inputs_parts", "trace_compose_right_equal"),
+            fk.Recipe(("fk-lemmas.c", "lemma_values")),
+        ),
+        "trace-step-origin": (
+            ("trace_step_origin_equal",),
+            fk.Recipe(("fk-lemmas.c", "lemma_step")),
+        ),
+        "trace-prefix-retarget": (
+            ("fk_links_prefix_retarget",),
+            fk.Recipe(
+                ("converged-trace.c", "trace_retarget"),
+                active=("trace_initial_congruence", "trace_step_origin_equal"),
+            ),
+        ),
+        "trace-full-retarget": (
+            ("fk_links_full_retarget",),
+            replace(
+                LEMMA, active=("fk_links_prefix_retarget", "fk_trace_inputs_parts")
+            ),
+        ),
+        "trace-endpoint-retarget": (
+            ("fk_endpoint_trace_retarget",),
+            fk.Recipe(
+                ("converged-trace.c", "trace_retarget"),
+                active=(
+                    "fk_links_full_retarget",
+                    "fk_trace_inputs_parts",
+                    "trace_compose_right_equal",
+                ),
+            ),
+        ),
+        "accept-value-frames": (
+            (
+                "acceptance_position_value_frame",
+                "acceptance_rotation_value_frame",
+                "acceptance_target_value_bound",
+            ),
+            fk.Recipe(("converged-trace.c", "value_frame_definitions")),
+        ),
+        "accept-result-bridge": (("acceptance_result_bridge",), LEMMA),
+        "pose-values": (
+            ("solve_pose_value",),
+            fk.Recipe(("converged-trace.c", "inputs_equal")),
+        ),
+        "pose-reals": (("pose_real_value",), LEMMA),
+        "frame-values": (
+            (
+                "solve_frame_origin_budget",
+                "solve_frame_origin_value",
+                "solve_frame_tip_value",
+            ),
+            fk.Recipe(
+                ("converged-trace.c", "frame_values"),
+                active=(
+                    "budget_trace_origin_frame",
+                    "solve_frame_origin_equal",
+                    "solve_frame_tip_equal",
+                    "solve_pose_value",
+                ),
+            ),
+        ),
+        "model-trace-inputs": (
+            ("solve_model_trace_inputs",),
+            fk.Recipe(
+                ("converged-trace.c", "inputs_direct"),
+                active=(
+                    "solve_frame_joint_fields_equal",
+                    "solve_frame_origin_budget",
+                    "solve_frame_origin_value",
+                    "solve_frame_tip_equal",
+                    "solve_frame_tip_value",
+                ),
+            ),
+        ),
+        "search-traced-kept": (
+            ("search_traced_kept", "search_trial_traced_kept"),
+            fk.Recipe(
+                ("converged-trace.c", "traced_open"),
+                active=("fk_endpoint_trace_retarget", "pose_real_value"),
+            ),
+        ),
+        "converged-retarget": (
+            ("solve_converged_trace_retarget",),
+            fk.Recipe(
+                ("converged-trace.c", "converged_retarget"),
+                active=(
+                    "acceptance_position_value_frame",
+                    "acceptance_rotation_value_frame",
+                    "acceptance_target_bound_frame",
+                    "acceptance_target_value_bound",
+                    "budget_trace_complete_retarget",
+                    "fk_links_full_retarget",
+                    "fk_trace_inputs_parts",
+                    "trace_compose_right_equal",
+                ),
+            ),
+        ),
+        # The same fact held by value in a result: the chain read from the
+        # result's joints, carried from the workspace and across labels.
+        "model-frame-reverse": (("solve_model_frame_reverse",), LEMMA),
+        "model-inputs": (
+            ("solve_frame_model_inputs",),
+            fk.Recipe(
+                ("converged-value.c", "model_inputs_direct"),
+                timeout=15,
+                active=(
+                    "solve_frame_joint_fields_equal",
+                    "solve_frame_origin_budget",
+                    "solve_frame_origin_value",
+                    "solve_frame_tip_equal",
+                    "solve_frame_tip_value",
+                ),
+            ),
+        ),
+        "result-chain-bridge": (
+            ("budget_result_bridge",),
+            fk.Recipe(("converged-value.c", "value_bridge"), timeout=15),
+        ),
+        "result-chain-retarget": (
+            ("budget_result_retarget",),
+            fk.Recipe(("converged-value.c", "value_kept"), timeout=15),
+        ),
+        "result-complete-bridge": (
+            ("budget_result_complete_bridge",),
+            fk.Recipe(
+                ("converged-value.c", "value_complete_bridge"),
+                timeout=15,
+                active=("budget_result_bridge",),
+            ),
+        ),
+        "result-complete-retarget": (
+            ("budget_result_complete_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "value_complete"),
+                timeout=15,
+                active=("budget_result_retarget", "budget_trace_origin_frame"),
+            ),
+        ),
+        "result-links-retarget": (
+            ("fk_links_result_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "value_links"),
+                timeout=15,
+                active=("trace_initial_congruence", "trace_step_origin_equal"),
+            ),
+        ),
+        "held-retarget": (
+            ("solve_converged_held_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "held_retarget"),
+                timeout=15,
+                active=(
+                    "acceptance_position_value_frame",
+                    "acceptance_rotation_value_frame",
+                    "acceptance_target_bound_frame",
+                    "acceptance_target_value_bound",
+                    "budget_result_complete_retarget",
+                    "fk_links_result_retarget",
+                    "trace_compose_right_equal",
+                ),
+            ),
+        ),
+        "held-bridge": (
+            ("solve_converged_held_bridge",),
+            fk.Recipe(
+                ("converged-value.c", "held_bridge"),
+                timeout=15,
+                active=("budget_result_complete_bridge",),
+            ),
+        ),
+        "converged-intro": (
+            ("solve_converged_trace_intro",),
+            fk.Recipe(
+                ("converged-trace.c", "converged_intro"),
+                active=("acceptance_result_bridge",),
+            ),
+        ),
+        # A converged result moved by its fields and across states, as
+        # check_clear.py imports it.
+        "result-chain-same": (
+            ("budget_result_same",),
+            fk.Recipe(("converged-value.c", "value_move"), timeout=15),
+        ),
+        "result-complete-same": (
+            ("budget_result_complete_same",),
+            fk.Recipe(
+                ("converged-value.c", "value_complete_same"),
+                timeout=15,
+                active=("budget_result_same",),
+            ),
+        ),
+        "result-links-same": (
+            ("fk_links_result_same",),
+            fk.Recipe(("converged-value.c", "value_links"), timeout=15),
+        ),
+        "held-same": (
+            ("solve_converged_held_same",),
+            fk.Recipe(
+                ("converged-value.c", "held_same"),
+                timeout=15,
+                active=("budget_result_complete_same", "fk_links_result_same"),
+            ),
+        ),
+        "result-same": (
+            ("solve_converged_result_same",),
+            fk.Recipe(
+                ("converged-value.c", "result_same"),
+                timeout=15,
+                active=("solve_converged_held_same",),
+            ),
+        ),
+        "result-moved": (
+            ("solve_converged_result_moved",),
+            fk.Recipe(
+                ("converged-value.c", "result_moved"),
+                timeout=15,
+                active=("solve_converged_held_retarget",),
+            ),
+        ),
+        "result-framed": (
+            ("solve_converged_result_framed",),
+            fk.Recipe(
+                ("converged-value.c", "result_framed"),
+                timeout=15,
+                active=("solve_converged_result_moved", "solve_frame_model_inputs"),
+            ),
+        ),
+    }
+
+
+# Each mutation must leave the named lemma of the named stage unproved.
+LEMMA_CONTROLS = {
+    # Without the flag kept, the angle bound may stop applying.
+    "framed_without_flag": (
+        "result-framed",
+        "solve_converged_result_framed",
+        "nc_solver.c",
+        (
+            "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
+            "      \\at(o->position_only,A) == \\at(o->position_only,B) &&\n"
+            "      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n"
+            "*/\n/*@ ghost"
+        ),
+        (
+            "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
+            "      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n"
+            "*/\n/*@ ghost"
+        ),
+    ),
+    # Two results with different statuses do not share the fact.
+    "same_without_status": (
+        "result-same",
+        "solve_converged_result_same",
+        "nc_solver.c",
+        "      1 <= m->count <= 16 && r1.status == r2.status &&\n",
+        "      1 <= m->count <= 16 &&\n",
+    ),
+    # The checked certificate without the chain's position budget no longer
+    # gives the by-value position check.
+    # The by-value result must keep the errors in their places.
+    "held_errors_swapped": (
+        "held-bridge",
+        "solve_converged_held_bridge",
+        "nc_internal.h",
+        "chord,\n          r.position_error,r.angle_error);",
+        "chord,\n          r.angle_error,r.position_error);",
+    ),
+    "position_without_chain": (
+        "accept-result-bridge",
+        "acceptance_result_bridge",
+        "nc_acceptance.c",
+        (
+            "      acceptance_position_square(actual,target) <=\n"
+            "        (position-chain_position)*(position-chain_position) &&"
+        ),
+        "      acceptance_position_square(actual,target) <= position*position &&",
+    ),
+}
+
+
+def solver_plan():
+    frame = fk.Recipe(SOLVER, depth=40)
+    plan = dict.fromkeys(
+        (
+            "back_start",
+            "back_term",
+            "box_accumulate",
+            "box_entry_valid",
+            "box_initial",
+            "box_initial_step",
+            "box_release",
+            "box_row_checked",
+            "box_side",
+            "damped_square_add",
+            "evaluate_forward",
+            "evaluate_members",
+            "evaluate_members_cache",
+            "evaluate_members_end",
+            "evaluate_vectors",
+            "form_term",
+            "free_gather",
+            "linearize_row",
+            "nc_clamp",
+            "objective_diagonal",
+            "objective_entry",
+            "objective_store",
+            "objective_term",
+            "options_valid",
+            "redamp",
+            "scale_entry",
+            "search_cross",
+            "solve_guess",
+            "solve_reset",
+            "solve_start",
+            "solve_take",
+            "update_cell",
+            "update_diagonal",
+            "update_weight",
+        ),
+        SMT,
+    )
+    plan.update(
+        dict.fromkeys(
+            (
+                "box_blocking",
+                "box_move",
+                "box_move_entry",
+                "box_residual",
+                "box_start",
+                "box_start_entry",
+                "free_back",
+                "free_column",
+                "free_scale",
+                "free_update_row",
+                "nc_box_step_seeded",
+                "objective_hessian",
+                "objective_redamp",
+                "evaluate",
+                "evaluate_cost",
+                "evaluate_errors",
+                "linearize",
+                "linearize_coefficient",
+                "linearize_column",
+                "linearize_rotation_entry",
+                "linearize_store",
+                "search_cross_component",
+                "solve_trial_entry",
+                "solve_copy",
+                "solve_converged",
+                "solve_free",
+                "solve_trial",
+                "nc_ik_solve",
+            ),
+            frame,
+        )
+    )
+    plan["solve_model_domain"] = replace(frame, active=fk.GEOMETRY)
+    # The bridge's row condition needs the equivalence lemma to name both inner
+    # products as one term; the frame strategy's unfolding does not get there.
+    plan["solve_pose_domain"] = replace(SMT, active=fk.GEOMETRY)
+    plan["solve_converged"] = replace(frame, active=(*CONVERGED, *CONVERGED_TRACE))
+    # The kept model and end poses are bound to end_frame in solver.c.
+    plan["solve_take"] = replace(
+        SMT,
+        strategy=("solver.c", "solver_leaf"),
+        provers="alt-ergo,z3,cvc5,tip",
+        active=("fk_endpoint_trace_retarget", "pose_real_value"),
+    )
+    # The forward pass's trace, carried past the error and cost stores.
+    plan["evaluate"] = replace(
+        frame,
+        active=(
+            "fk_endpoint_trace_retarget",
+            "pose_real_value",
+            "solve_model_trace_inputs",
+        ),
+    )
+    # The workspace value witnesses the by-value trace; the strategy names it.
+    plan["fk_endpoint_capture"] = fk.Recipe(
+        ("converged-trace.c", "trace_capture"),
+        provers="qed,alt-ergo,z3,cvc5,tip",
+        timeout=15,
+    )
+    # nc_ik_solve's phases and the wrappers that give them block footprints.
+    inputs = ("solve_frame_inputs",)
+    phase_lemmas = (*inputs, "solve_kept_trans", "solve_limits_domain")
+    wrap = fk.Recipe(("solver.c", "solve_wrap"), depth=40)
+    phase = fk.Recipe(("solver.c", "solve_phase"), depth=30)
+    cut = fk.Recipe(("solver.c", "solve_cut"), depth=30, active=phase_lemmas)
+    plan.update(
+        dict.fromkeys(
+            (
+                "solve_accepts",
+                "solve_begin",
+                "solve_evaluate",
+                "solve_linearize",
+                "solve_switches",
+                "solve_conclude",
+                "solve_copy_kept",
+                "solve_fail",
+                "solve_mark",
+                "solve_keep",
+                "solve_reset_q",
+            ),
+            wrap,
+        )
+    )
+    plan.update(
+        dict.fromkeys(
+            ("solve_objective_hessian", "solve_objective_redamp", "solve_redamp"), phase
+        )
+    )
+    # The trace frames add hypotheses to unfold before the filtered leaf.
+    plan["solve_decide"] = replace(
+        phase,
+        depth=60,
+        active=(*inputs, "search_traced_kept", "solve_model_trace_inputs"),
+    )
+    plan.update(
+        dict.fromkeys(
+            (
+                "solve_attempt",
+                "solve_check",
+                "solve_finish",
+                "solve_measure",
+                "solve_model",
+                "solve_record",
+            ),
+            replace(phase, depth=60, active=phase_lemmas),
+        )
+    )
+    # The phases that write around w->q and w->end carry their trace by frame.
+    traced = (*phase_lemmas, "search_traced_kept", "solve_model_trace_inputs")
+    plan.update(
+        dict.fromkeys(
+            ("solve_finish", "solve_model", "solve_record"),
+            replace(phase, depth=60, active=traced),
+        )
+    )
+    plan["solve_step"] = replace(
+        cut, active=(*phase_lemmas, "search_traced_kept", "solve_model_trace_inputs")
+    )
+    plan["nc_ik_solve"] = replace(
+        cut,
+        strategy=("solver.c", "solve_cut_long"),
+        depth=60,
+        active=(
+            *phase_lemmas,
+            "acceptance_pose_numeric_symmetric",
+            "solve_converged_held_bridge",
+            "solve_converged_held_retarget",
+            "solve_converged_trace_retarget",
+            "solve_frame_model_inputs",
+            "solve_frame_option_fields_equal",
+            "solve_frame_pose_equal",
+            "solve_kept_limits",
+            "solve_model_frame_reverse",
+            "solve_model_trace_inputs",
+        ),
+    )
+    plan.update(dict.fromkeys(("solve_iterate", "solve_try"), replace(cut, depth=60)))
+    # nc_pose_error_bound and its helpers; acceptance-trace.c routes named
+    # properties to their own strategies with proof bindings. Gappa exceeds
+    # the memory cap once any acceptance lemma is a hypothesis, so only the
+    # helpers, which need none, get it. Slowest helper goal: 5.7 s.
+    helper = fk.Recipe(
+        ("acceptance-trace.c", "acceptance_caller"), provers=fk.SMT, timeout=20
+    )
+    plan.update(dict.fromkeys(CLOSURE, helper))
+    plan["nc_upper_norm"] = replace(helper, timeout=30)
+    # The strategy's own prover calls need "tip"; they never use Gappa.
+    caller = replace(
+        helper,
+        provers="qed,tip",
+        active=(
+            *ACCEPT,
+            "acceptance_pose_domain_frame",
+            "acceptance_rotation_l1_frame",
+        ),
+    )
+    plan.update(
+        dict.fromkeys(
+            ("acceptance_position", "acceptance_rotation", "nc_pose_error_bound"),
+            caller,
+        )
+    )
+    plan["acceptance_budget"] = fk.Recipe(
+        ("budget-trace.c", "budget_geometry_numeric"), depth=128, active=fk.GEOMETRY
+    )
+    # Slowest goal: 12.5 s on a loaded machine.
+    plan["rotation_error"] = fk.Recipe(
+        ("rotation-search.c", "search_complete"), provers=fk.SMT, timeout=45
+    )
+    # Every one of these closes without a strategy or a lemma; the slowest
+    # goal took 11 s, so 60 s leaves room for a loaded machine.
+    plan.update(dict.fromkeys(HELPERS, fk.Recipe(provers=fk.SMT, timeout=60)))
+    # Its cross-product frames follow from the staged jacobian-frames lemmas;
+    # the slowest goal took 16.2 s on a loaded machine under the strategy's
+    # 60 s prover.
+    plan["jacobian_store_column"] = fk.Recipe(
+        ("jacobian-column.c", "jacobian_column_default"),
+        provers="qed,tip",
+        timeout=20,
+        active=("jacobian_budget_frame", "jacobian_cross_frame"),
+    )
+    # Slowest goal: frame_column_1_values, 11.6 s under writer_finish's 60 s.
+    plan["jacobian_write_column"] = replace(
+        plan["jacobian_store_column"],
+        active=(
+            "geometric_column_transport",
+            "geometric_columns_transport",
+            "geometric_prefix_transport",
+            "geometric_values_frame",
+            "geometric_values_to_column",
+            "jacobian_budget_frame",
+            "jacobian_cross_frame",
+        ),
+    )
+    plan.update(
+        dict.fromkeys(
+            ("chan_jacobian", "chan_jacobian_column"), plan["jacobian_write_column"]
+        )
+    )
+    # Slowest goal: rhs_equation preserved, 9.2 s under the 30 s prover.
+    plan["chan_system"] = fk.Recipe(
+        ("jacobian-column.c", "chan_default"), provers="qed,tip", timeout=30
+    )
+    # The provers try every goal first (slowest: 19.7 s, the row loop's result
+    # frame); the strategy then unfolds the result frames that follow a store
+    # to an already initialized cell, which no prover closes folded.
+    factor = fk.Recipe(
+        ("jacobian-column.c", "chan_default"),
+        provers="qed,alt-ergo,z3,cvc5,tip",
+        timeout=60,
+    )
+    plan.update(
+        dict.fromkeys(
+            ("chan_factorization", "chan_step", "jacobian_numeric_rows"), factor
+        )
+    )
+    return plan
+
+
+# Each mutation must leave the named property unproved. The property is the
+# first assertion the mutation falsifies: WP assumes earlier assertions when it
+# proves later ones, so a later one would still prove.
+CONTROLS = {
+    "tangent_unchecked": (
+        "linearize_coefficient",
+        "coefficient_real",
+        "nc_solver.c",
+        "if (isfinite(tangent) && fabs(tangent) >= 0.25 * theta)",
+        "if (isfinite(tangent))",
+    ),
+    "trial_unclamped": (
+        "solve_trial_entry",
+        "trial_entry",
+        "nc_solver.c",
+        "    clamped = nc_clamp(q + step, lower, upper);\n",
+        "    clamped = q + step;\n",
+    ),
+    "loose_entry_guard": (
+        "scale_entry",
+        "entry_guard",
+        "nc_box.c",
+        "if (!(fabs(value) <= BOX_L * pivot))",
+        "if (!(fabs(value) <= 4.0 * BOX_L * pivot))",
+    ),
+    "unchecked_back_solution": (
+        "back_start",
+        "start_guard",
+        "nc_box.c",
+        "if (!(fabs(numerator) <= BOX_V * diagonal))",
+        "if (!(fabs(numerator) <= 4.0 * BOX_V * diagonal))",
+    ),
+    "converged_without_bound": (
+        "solve_converged",
+        "converged_result",
+        "nc_solver.c",
+        "&position_bound, &angle_bound) &&\n          position_bound <= o->position_tolerance &&\n",
+        "&position_bound, &angle_bound) &&\n",
+    ),
+    "divide_unguarded": (
+        "ldl_divide",
+        "strict_guard",
+        "nc_solver.c",
+        "        if (magnitude >= bound)\n            return 0;\n",
+        "",
+    ),
+    "velocity_operands_swapped": (
+        "jacobian_velocity",
+        "u_error",
+        "nc_solver.c",
+        "    u = p - q;",
+        "    u = q - p;",
+    ),
+    "column_store_shifted": (
+        "jacobian_store_column",
+        "value_5",
+        "nc_solver.c",
+        "    w->jacobian[5][i] = angular2;",
+        "    w->jacobian[5][i] = angular1;",
+    ),
+    "column_rows_swapped": (
+        "jacobian_write_column",
+        "stored_column_1",
+        "nc_solver.c",
+        "    jacobian_store_column(w, i, linear0, angular0, linear1, angular1, linear2, angular2);",
+        "    jacobian_store_column(w, i, linear0, angular0, linear2, angular1, linear1, angular2);",
+    ),
+    "velocity_axes_swapped": (
+        "chan_jacobian_column",
+        "computed_component_1",
+        "nc_solver.c",
+        "        linear1 = jacobian_velocity(axis2, axis0,",
+        "        linear1 = jacobian_velocity(axis0, axis2,",
+    ),
+    # The converged pose needs the forward pass's trace of w->end.
+    "converged_untraced": (
+        "solve_converged",
+        "converged_bound_traced",
+        "nc_solver.c",
+        "    requires converged_traced: fk_endpoint_trace(m,w->q+0,&w->end);\n",
+        "",
+    ),
+    # The certificate is about the target, not the measured pose in its place.
+    "converged_target_swapped": (
+        "solve_converged",
+        "converged_current",
+        "nc_solver.c",
+        "    if (!(nc_pose_error_bound(m, w->q, target, &w->end,",
+        "    if (!(nc_pose_error_bound(m, w->q, &w->end, target,",
+    ),
+    "rhs_scale_swapped": (
+        "chan_system",
+        "rhs_equation",
+        "nc_solver.c",
+        "w->rhs[i] += w->jacobian[k][i] * w->error[k] * (k < 3 ? 1.0 : scale);",
+        "w->rhs[i] += w->jacobian[k][i] * w->error[k] * (k < 3 ? scale : 1.0);",
+    ),
+    "step_box_unchecked": (
+        "solve_step",
+        "step_boxed_entries",
+        "nc_solver.c",
+        "if (nc_box_step_seeded(m->count, w, s->active_guess)) {",
+        "if (nc_box_step_seeded(m->count, w, s->active_guess) || damping < 1e-6) {",
+    ),
+    "pivot_unchecked": (
+        "chan_factorization",
+        "column_pivot",
+        "nc_solver.c",
+        "if (!(pivot > 0.0) || !isfinite(pivot) || !isfinite(w->rhs[k]))",
+        "if (!isfinite(pivot) || !isfinite(w->rhs[k]))",
+    ),
+    "factorization_skipped": (
+        "chan_step",
+        "chan_step_initialized",
+        "nc_solver.c",
+        "    return chan_factorization(w, n);",
+        "    (void)chan_factorization(w, n);\n    return 1;",
+    ),
+    "rows_beyond_linear": (
+        "jacobian_numeric_rows",
+        "linear_column",
+        "nc_solver.c",
+        "      if (k < 3) {",
+        "      if (k < 4) {",
+    ),
+    "motion_witness_halved": (
+        "acceptance_budget",
+        "acceptance_motion_witness",
+        "nc_acceptance.c",
+        "moved = nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i]));",
+        "moved = nc_upper_mul(7.105427357601001858711242675781250e-15, fabs(q[i]));",
+    ),
+}
+
+
+def call_closure(args, build):
+    graph = build / "calls.dot"
+    sources = sorted((CORE / "src").glob("*.c"))
+    with (build / "calls.log").open("w") as stream:
+        subprocess.run(
+            [
+                args.frama_c,
+                f"-cpp-extra-args=-I{CORE / 'include'} -I{CORE / 'src'}",
+                *map(str, sources),
+                "-generated-spec-mode",
+                "safe",
+                "-cg",
+                str(graph),
+                "-cg-roots",
+                ",".join(ROOTS),
+            ],
+            check=True,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            timeout=300,
+        )
+    calls = {}
+    for caller, callee in re.findall(
+        r'"UV (\w+) \(\d+\)" -> "UV (\w+) \(\d+\)"', graph.read_text()
+    ):
+        calls.setdefault(caller, set()).add(callee)
+    reached, pending = set(), list(ROOTS)
+    while pending:
+        name = pending.pop()
+        if name not in reached:
+            reached.add(name)
+            pending.extend(calls.get(name, ()))
+    return reached
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--frama-c", default="frama-c")
+    parser.add_argument("--why3-config", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--limit", type=int, default=3600, help="seconds per WP run")
+    parser.add_argument("--build", type=Path, default=Path("target/ik-c/solver"))
+    parser.add_argument(
+        "--only", nargs="*", help="development: run only these functions"
+    )
+    parser.add_argument(
+        "--functions",
+        nargs="+",
+        help="run all lemma stages and only these functions, as evidence for proof/check.py",
+    )
+    parser.add_argument(
+        "--lemmas",
+        action="store_true",
+        help="run only the lemma stages, as evidence for proof/check_lemmas.py",
+    )
+    parser.add_argument(
+        "--open",
+        nargs="+",
+        default=[],
+        help="functions NOT proved yet: left out of the run and named in the report, which then passes on the rest",
+    )
+    args = parser.parse_args()
+    args.why3_config = args.why3_config.resolve(strict=True)
+    build = args.build.resolve()
+    build.mkdir(parents=True)
+    inputs = [
+        Path(__file__).resolve(),
+        HERE / "check_fk_budget.py",
+        args.why3_config,
+        HERE / "fk-proof-scope.json",
+        *sorted((CORE / "src").glob("*.[ch]")),
+        *sorted((CORE / "include").glob("*.h")),
+        *sorted((HERE / "strategies").glob("*.c")),
+        CORE / "proof/gappa.py",
+        CORE / "proof/gappa_ieee.drv",
+    ]
+    before = {str(path): fk.sha256(path) for path in inputs}
+
+    stages, forward_lemmas = fk.lemma_plan()
+    stages = {**stages, **solver_stages()}
+    functions = {**fk.function_plan(forward_lemmas), **solver_plan()}
+    reached = call_closure(args, build)
+    functions = {name: recipe for name, recipe in functions.items() if name in reached}
+    missing = reached - {*functions, *EXTERNAL}
+    if missing:
+        raise ValueError(f"No recipe for {sorted(missing)}")
+    if args.only:
+        functions = {name: functions[name] for name in args.only}
+    if args.functions:
+        functions = {name: functions[name] for name in args.functions}
+    if args.lemmas:
+        functions = {}
+    unknown = set(args.open) - set(functions)
+    if unknown and not (args.only or args.functions or args.lemmas):
+        raise ValueError(f"--open names no function of the run: {sorted(unknown)}")
+    plan = functions
+    functions = {name: recipe for name, recipe in plan.items() if name not in args.open}
+
+    results, proved_lemmas = {}, set()
+    needed = set().union(*(recipe.active for recipe in functions.values()))
+    for name, (lemmas, recipe) in stages.items():
+        if not needed and args.only:
+            break
+        key = f"lemmas-{name}"
+        result = fk.run(args, build / key, recipe, properties=lemmas)
+        if set(recipe.active) - proved_lemmas:
+            result["passed"] = False
+            result["unproved_hypotheses"] = sorted(set(recipe.active) - proved_lemmas)
+        if result["passed"]:
+            proved_lemmas.update(lemmas)
+        results[key] = result
+        print(key, result["proved"], "of", result["goals"], flush=True)
+    for name, recipe in functions.items():
+        result = fk.run(args, build / name, recipe, name)
+        if set(recipe.active) - proved_lemmas:
+            result["passed"] = False
+            result["unproved_hypotheses"] = sorted(set(recipe.active) - proved_lemmas)
+        results[name] = result
+        print(name, result["proved"], "of", result["goals"], flush=True)
+
+    controls = {}
+    for name, (function, prop, *mutation) in CONTROLS.items():
+        if args.only or args.lemmas or args.functions:
+            break
+        if function in args.open:
+            continue
+        recipe = replace(functions[function])
+        result = fk.run(args, build / name, recipe, function, (prop,), mutation)
+        result["rejected"] = (
+            result["clean"]
+            and result["selected"]
+            and result["proved"] < result["goals"]
+        )
+        controls[name] = result
+        print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
+
+    for name, (stage, lemma, *mutation) in LEMMA_CONTROLS.items():
+        if args.only or args.lemmas or args.functions:
+            break
+        result = fk.run(
+            args, build / name, stages[stage][1], properties=(lemma,), mutation=mutation
+        )
+        result["rejected"] = (
+            result["clean"]
+            and result["selected"]
+            and result["proved"] < result["goals"]
+        )
+        controls[name] = result
+        print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
+
+    stated = {
+        name
+        for path in [*(CORE / "src").glob("*.[ch]"), *(CORE / "include").glob("*.h")]
+        for _, name in fk.LEMMA.findall(path.read_text())
+    }
+    staged = set().union(*(lemmas for lemmas, _ in stages.values()))
+    unchanged = before == {str(path): fk.sha256(path) for path in inputs}
+    passed = (
+        not args.only
+        and unchanged
+        and bool(results)
+        and all(result["passed"] for result in results.values())
+        and all(result["rejected"] for result in controls.values())
+    )
+    report = {
+        "passed": passed,
+        "lemmas_only": args.lemmas,
+        "functions_only": sorted(args.functions or ()),
+        "not_proved": sorted(args.open),
+        "scope": __doc__,
+        "source_unchanged": unchanged,
+        "external_functions": sorted(EXTERNAL),
+        "unstaged_lemmas": sorted(stated - staged),
+        "results": results,
+        "negative_controls": controls,
+        "input_sha256": before,
+    }
+    (build / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    goals = sum(result["goals"] for result in results.values())
+    proved = sum(result["proved"] for result in results.values())
+    print(f"nc_ik_solve proofs: {proved} of {goals} goals; passed={passed}")
+    if args.open:
+        print(
+            f"NOT proved and left out, so nc_ik_solve is NOT proved end to end: {sorted(args.open)}"
+        )
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

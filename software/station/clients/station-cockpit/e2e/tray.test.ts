@@ -72,3 +72,22 @@ describe("the tray's menu as Electron builds it", () => {
     expect(isPicture(null)).toBe(false);
   });
 });
+
+describe('whether a Linux panel shows tray icons', () => {
+  it('takes only a plain true from the watcher for a host, and no answer for none', async () => {
+    const { hostSaid, trayHosted } = await import('../electron/tray-host.ts');
+    expect(hostSaid('(<true>,)\n')).toBe(true);
+    expect(hostSaid('(<false>,)\n')).toBe(false);
+    expect(hostSaid('')).toBe(false);
+    type Done = (error: Error | null, stdout: string) => void;
+    const answering = (error: Error | null, stdout: string) => ((_file: string, _args: string[], _options: unknown, done: Done) => done(error, stdout)) as never;
+    expect(await trayHosted(answering(null, '(<true>,)\n'))).toBe(true);
+    // No watcher on the bus, as on a GNOME without the extension: gdbus fails, and prints nothing to read.
+    expect(await trayHosted(answering(new Error('GDBus.Error: The name is not activatable'), ''))).toBe(false);
+    expect(
+      await trayHosted((() => {
+        throw new Error('spawn gdbus ENOENT');
+      }) as never),
+    ).toBe(false);
+  });
+});
