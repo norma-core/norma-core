@@ -688,6 +688,50 @@ static nc_clear_status choose_clear_motion(const nc_model *m, const double first
     lemma clear_frame_options{A,B}: \forall nc_ik_options *o, nc_clear_workspace *w, integer n;
       clear_outside_kept{A,B}(w) && \separated(o,w) && 0 <= n <= 16 &&
       control_options_init{A}(o,n) ==> control_options_init{B}(o,n);
+    // nc_ik_solve's inputs kept between two states: what moves its converged
+    // result from one to the other.
+    predicate clear_solve_inputs_kept{A,B}(nc_model *m, nc_pose *t, nc_ik_options *o) =
+      1 <= \at(m->count,A) <= 16 && solve_model_frame{A,B}(m) &&
+      \at(m->count,A) == \at(m->count,B) &&
+      (\forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B)) &&
+      (\forall integer j; 0 <= j < 16 ==>
+        \at((real)m->joints[j].lower,A) == \at((real)m->joints[j].lower,B) &&
+        \at((real)m->joints[j].upper,A) == \at((real)m->joints[j].upper,B)) &&
+      fk_pose_numeric_equal{A,B}(t) && fk_pose_numeric_equal{B,A}(t) &&
+      \at((real)o->position_tolerance,A) == \at((real)o->position_tolerance,B) &&
+      \at((real)o->angle_tolerance,A) == \at((real)o->angle_tolerance,B) &&
+      \at(o->position_only,A) == \at(o->position_only,B);
+    // Memory outside the workspace kept from B to A keeps the inputs.
+    lemma clear_inputs_back{A,B}: \forall nc_model *m, nc_pose *t, nc_ik_options *o,
+        nc_clear_workspace *w;
+      clear_outside_kept{B,A}(w) && \separated(m,w) && \separated(t,w) && \separated(o,w) &&
+      clear_model_layout{B,A}(m) && 1 <= \at(m->count,A) <= 16 &&
+      \at(o->position_only,A) == \at(o->position_only,B) ==>
+      clear_solve_inputs_kept{A,B}(m,t,o);
+    lemma clear_converged_back{A,B}: \forall nc_model *m, nc_pose *t, nc_ik_options *o,
+        nc_ik_result r;
+      clear_solve_inputs_kept{A,B}(m,t,o) && solve_converged_result{A}(m,t,o,r) ==>
+      solve_converged_result{B}(m,t,o,r);
+    // The converged results of the first n solves, each as nc_ik_solve states
+    // it, read at M and held at L.
+    predicate clear_found_at{L,M}(nc_model *m, nc_pose *t, nc_ik_options *o, nc_ik_result *r) =
+      \at(r->status,M) == NC_IK_CONVERGED ==> solve_converged_result{L}(m,t,o,\at(*r,M));
+    predicate clear_found{L,M}(nc_model *m, nc_pose *t, nc_ik_options *o,
+        nc_clear_workspace *w, integer n) =
+      \forall integer s; 0 <= s < n ==> clear_found_at{L,M}(m,t,o,\at(&w->results[s],M));
+    lemma clear_found_kept{L,A,B}: \forall nc_model *m, nc_pose *t, nc_ik_options *o,
+        nc_clear_workspace *w, integer n;
+      1 <= \at(m->count,L) <= 16 && clear_prefix_kept{A,B}(w,n) && clear_found{L,A}(m,t,o,w,n) ==>
+      clear_found{L,B}(m,t,o,w,n);
+    lemma clear_found_back{A,B,M}: \forall nc_model *m, nc_pose *t, nc_ik_options *o,
+        nc_clear_workspace *w, integer n;
+      clear_solve_inputs_kept{A,B}(m,t,o) && clear_found{A,M}(m,t,o,w,n) ==>
+      clear_found{B,M}(m,t,o,w,n);
+    lemma clear_found_extend{L,M}: \forall nc_model *m, nc_pose *t, nc_ik_options *o,
+        nc_clear_workspace *w, integer n;
+      0 <= n && clear_found{L,M}(m,t,o,w,n) &&
+      clear_found_at{L,M}(m,t,o,\at(&w->results[n],M)) ==>
+      clear_found{L,M}(m,t,o,w,n+1);
     lemma clear_first_apart{L}: \forall double (*seeds)[16], nc_clear_workspace *w,
         nc_clear_result *out, integer count;
       1 <= count && \separated(seeds+(0..count-1),w) && \separated(seeds+(0..count-1),out) ==>
@@ -858,6 +902,8 @@ static void clear_count_store(nc_clear_result *out, uint32_t converged) {
     ensures all_solved: \result == 1 ==> \forall integer s; 0 <= s < count ==>
         w->results[s].status == NC_IK_CONVERGED ==>
         clear_solved((nc_model*)m,(nc_ik_options*)o,&w->results[s]);
+    ensures all_found: \result == 1 ==>
+        clear_found{Pre,Post}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,count);
     ensures all_converged: \result == 1 ==> out->converged == clear_converged(&w->results[0],count);
     ensures all_outside: clear_outside_kept{Pre,Post}(w);
     ensures all_layout: m != \null ==> clear_model_layout{Pre,Post}((nc_model*)m);
@@ -889,6 +935,8 @@ static int clear_solve_all(const nc_model *m, const nc_pose *target,
         loop invariant seeds_solved: \forall integer t; 0 <= t < s ==>
             w->results[t].status == NC_IK_CONVERGED ==>
             clear_solved((nc_model*)m,(nc_ik_options*)o,&w->results[t]);
+        loop invariant seeds_found:
+            clear_found{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,s);
         loop assigns s,converged,w->kinematics,w->results[0..10];
         loop variant count - s;
     */
@@ -902,6 +950,10 @@ static int clear_solve_all(const nc_model *m, const nc_pose *target,
         /*@ assert seeds_shapes_apart: scene_sizes((nc_scene*)scene) ==>
               \forall integer j; 0 <= j < scene->shape_count ==> \separated(&scene->shapes[j],w); */
         /*@ assert seeds_before_out: clear_out_ready(out); */
+        /*@ assert seeds_before_outside: clear_outside_kept{Pre,Here}(w); */
+        /*@ assert seeds_before_layout: m != \null ==> clear_model_layout{Pre,Here}((nc_model*)m); */
+        /*@ assert seeds_before_found:
+              clear_found{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,s); */
         /*@ ghost SeedBefore: ; */
         const nc_ik_status status =
             nc_ik_solve(m, target, seeds[s], o, &w->kinematics, &w->results[s]);
@@ -950,6 +1002,21 @@ static int clear_solve_all(const nc_model *m, const nc_pose *target,
               w->results[t].status == NC_IK_NO_CONVERGENCE || w->results[t].status == NC_IK_NUMERIC; */
         /*@ assert seeds_prefix_count: clear_converged(&w->results[0],s) == converged; */
         /*@ assert seeds_now_status: w->results[s].status == status; */
+        /*@ assert seeds_found_call: status == NC_IK_CONVERGED ==>
+              solve_converged_result{SeedBefore}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,
+                w->results[s]); */
+        /*@ assert seeds_back_count: 1 <= \at(m->count,SeedBefore) <= 16; */
+        /*@ assert seeds_back_flag: \at(o->position_only,SeedBefore) == \at(o->position_only,Pre); */
+        /*@ assert seeds_back_inputs:
+              clear_solve_inputs_kept{SeedBefore,Pre}((nc_model*)m,(nc_pose*)target,
+                (nc_ik_options*)o); */
+        /*@ assert seeds_found_current: status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,
+                w->results[s]); */
+        /*@ assert seeds_found_prior:
+              clear_found{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,s); */
+        /*@ assert seeds_found_now:
+              clear_found{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,s+1); */
         /*@ assert seeds_step_count: clear_converged(&w->results[0],s+1) ==
               clear_converged(&w->results[0],s) +
               (w->results[s].status == NC_IK_CONVERGED ? 1 : 0); */
@@ -957,8 +1024,13 @@ static int clear_solve_all(const nc_model *m, const nc_pose *target,
               converged + (status == NC_IK_CONVERGED ? 1 : 0); */
         converged += status == NC_IK_CONVERGED;
     }
+    /*@ assert seeds_done_found:
+          clear_found{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,count); */
     /*@ ghost Counted: ; */
     clear_count_store(out, converged);
+    /*@ assert count_prefix: clear_prefix_kept{Counted,Here}(w,count); */
+    /*@ assert count_found:
+          clear_found{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,count); */
     /*@ assert count_outside: clear_outside_kept{Counted,Here}(w); */
     /*@ assert count_kept: clear_results_kept{Counted,Here}(w); */
     /*@ assert count_layout: m != \null ==> clear_model_layout{Counted,Here}((nc_model*)m); */
@@ -1056,6 +1128,9 @@ static int clear_solve_all(const nc_model *m, const nc_pose *target,
             w->results[out->seed].angle_error <= \old(o->angle_tolerance));
       ensures goal_found_clear: \result == NC_CLEAR_FOUND ==> clear_certified((nc_model*)m,
           &w->results[out->seed].q[0],&w->kinematics,(nc_scene*)scene);
+      ensures goal_found_result: \result == NC_CLEAR_FOUND ==>
+          solve_converged_result{Pre}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,
+            w->results[out->seed]);
     behavior mismatched:
       assumes (start == \null) != (motion_model == \null);
       ensures mismatched_invalid: \result == NC_CLEAR_INVALID &&
@@ -1096,6 +1171,10 @@ nc_clear_status nc_ik_solve_clear(const nc_model *m, const nc_pose *target,
           (real)o->position_tolerance == \at((real)o->position_tolerance,Pre) &&
           (real)o->angle_tolerance == \at((real)o->angle_tolerance,Pre) &&
           o->position_only == \at(o->position_only,Pre); */
+    /*@ assert entry_model_frame: m != \null ==> solve_model_frame{Here,Pre}((nc_model*)m); */
+    /*@ assert entry_target_frame: target != \null ==>
+          fk_pose_numeric_equal{Here,Pre}((nc_pose*)target) &&
+          fk_pose_numeric_equal{Pre,Here}((nc_pose*)target); */
     /*@ assert entry_model_given: m != \null ==> \at(control_model_init(m),Pre); */
     /*@ assert entry_model_layout: m != \null ==> clear_model_layout{Pre,Here}((nc_model*)m); */
     /*@ assert entry_model: m != \null ==> \valid_read(m) && control_model_init(m); */
@@ -1110,6 +1189,10 @@ nc_clear_status nc_ik_solve_clear(const nc_model *m, const nc_pose *target,
     /*@ assert entry_scene: clear_scene((nc_scene*)scene,w,out); */
     /*@ assert entry_first: \separated(&seeds[0][0]+(0..15),w) &&
           \separated(&seeds[0][0]+(0..15),out); */
+    /*@ assert entry_inputs_kept: m != \null && target != \null && o != \null &&
+          1 <= m->count <= 16 ==>
+          clear_solve_inputs_kept{Here,Pre}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o); */
+    /*@ ghost Solving: ; */
     if (!clear_solve_all(m, target, seeds, count, o, w, out) /*@ ghost (scene) */) {
         /*@ assert rejected_out: \initialized(&out->status) && out->status == NC_CLEAR_INVALID &&
               out->seed == UINT32_MAX; */
@@ -1118,6 +1201,12 @@ nc_clear_status nc_ik_solve_clear(const nc_model *m, const nc_pose *target,
     /*@ assert solved_out: \initialized(out) && out->status == NC_CLEAR_INVALID &&
           out->seed == UINT32_MAX && out->checked == 0; */
     /*@ assert solved_scene: clear_scene((nc_scene*)scene,w,out); */
+    /*@ assert solved_found_call:
+          clear_found{Solving,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,count); */
+    /*@ assert solved_inputs:
+          clear_solve_inputs_kept{Solving,Pre}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o); */
+    /*@ assert solved_found:
+          clear_found{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,count); */
     if (start)
         return choose_clear_motion(m, seeds[0], count, scene, motion_model, start, w, out);
     /*@ assert solved_count: m->count == \at(m->count,Pre); */
@@ -1134,6 +1223,17 @@ nc_clear_status nc_ik_solve_clear(const nc_model *m, const nc_pose *target,
           \at(clear_converged(&w->results[0],count),Ranking); */
     /*@ assert chosen_solved: status == NC_CLEAR_FOUND ==>
           \at(clear_solved((nc_model*)m,(nc_ik_options*)o,&w->results[\at(out->seed,Here)]),Ranking); */
+    /*@ assert chosen_results: clear_prefix_kept{Ranking,Here}(w,count); */
+    /*@ assert chosen_found_all:
+          clear_found{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,w,count); */
+    /*@ assert chosen_converged: status == NC_CLEAR_FOUND ==>
+          out->seed < count && w->results[out->seed].status == NC_IK_CONVERGED; */
+    /*@ assert chosen_found_at: status == NC_CLEAR_FOUND ==>
+          clear_found_at{Pre,Here}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,
+            &w->results[out->seed]); */
+    /*@ assert chosen_found: status == NC_CLEAR_FOUND ==>
+          solve_converged_result{Pre}((nc_model*)m,(nc_pose*)target,(nc_ik_options*)o,
+            w->results[out->seed]); */
     /*@ assert chosen_valid: \forall integer s; 0 <= s < count ==>
           w->results[s].status == NC_IK_CONVERGED || w->results[s].status == NC_IK_NO_CONVERGENCE ||
           w->results[s].status == NC_IK_NUMERIC; */

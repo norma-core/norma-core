@@ -613,5 +613,19 @@
     },
     "retained_scope": "The 70-obligation store/copy proof establishes initialized finite numeric-value preservation, termination and frames; it makes no full bit-pattern or signed-zero qualification claim. Existing native bitwise equivalence remains sampled runtime evidence.",
     "required_followup": "Audit sign-sensitive operations and literal/arithmetic translation. Obtain adequate sign-preserving semantics or prove the required algorithmic properties independent of zero sign. Do not repair this with unproved implementation axioms or assert full IEEE coverage from passing abstract contracts."
-  }
+  },
+  "checked_links": [
+    {
+      "link": "nc_solver.c lemmas used as hypotheses by research/check_clear.py",
+      "lemmas": [
+        "solve_converged_result_framed",
+        "solve_converged_result_same"
+      ],
+      "mechanism": "check_clear.py copies nc_solver.c and rewrites only 'check lemma NAME' to 'lemma NAME' for the names in its IMPORTS list; each name must occur exactly once.",
+      "evidence": "check_clear.py --solver-report takes a check_solver.py report.json (full or --lemmas). The run fails unless the report's recorded hashes of research/check_solver.py, research/check_fk_budget.py, src/nc_solver.c, src/nc_acceptance.c and every src and include header match the current files, the report's sources were unchanged during its run, and the stage of every imported lemma and of every lemma their recipes use passed. The hashes and the lemma list are recorded in check_clear's report.",
+      "circularity": "check_clear.py follows the active lemmas of the imported lemmas' stages transitively and fails if any is a lemma of nc_clear.c; in check_solver.py's stages every lemma outside a recipe's active list is a check lemma.",
+      "controls": "check_clear.py: an import strengthened in nc_solver.c (status equality dropped from solve_converged_result_same) must fail the evidence check; a mutation of clear_solve_inputs_kept (position_only dropped) must leave clear_converged_back unproved. check_solver.py: framed_without_flag and same_without_status must leave the two lemmas unproved.",
+      "status": "checked link, not an assumption"
+    }
+  ]
 }

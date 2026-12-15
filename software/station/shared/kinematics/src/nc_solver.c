@@ -715,11 +715,7 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
       solve_converged_trace{A}(m,src,t,position,angle) ==>
       solve_converged_trace{B}(m,dst,t,position,angle);
 */
-/*@ predicate solve_model_frame{A,B}(nc_model *m) =
-      \forall double *p; !\separated(p,m) ==>
-        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
-        \at((real)*p,B) == \at((real)*p,A);
-    predicate solve_pose_frame{A,B}(nc_pose *t) =
+/*@ predicate solve_pose_frame{A,B}(nc_pose *t) =
       \forall double *p; !\separated(p,t) ==>
         (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
         \at((real)*p,B) == \at((real)*p,A);
@@ -899,27 +895,7 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
 
 /* A result held by value: the trace's model inputs kept across labels, and
  * the chain read from the result's own joints. */
-/*@ predicate fk_model_match{A,B}(nc_model *m) =
-      1 <= \at(m->count,A) <= 16 && \at(m->count,A) == \at(m->count,B) &&
-      fk_trace_equal(\at(m->tip,A),\at(m->tip,B)) &&
-      (\forall integer j; 0 <= j < \at(m->count,A) ==>
-        fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B)) &&
-        \at((real)m->joints[j].axis[0],A) == \at((real)m->joints[j].axis[0],B) &&
-        \at((real)m->joints[j].axis[1],A) == \at((real)m->joints[j].axis[1],B) &&
-        \at((real)m->joints[j].axis[2],A) == \at((real)m->joints[j].axis[2],B) &&
-        \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B));
-    predicate budget_model_match{A,B}(nc_model *model) =
-      \at(model->count,A) == \at(model->count,B) &&
-      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
-         \at(model->joints[k].kind,A) == \at(model->joints[k].kind,B)) &&
-      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
-         \forall pose_budget before,after;
-           budget_trace_origin{A}(\at(&model->joints[k].origin,A),before,after) ==>
-           budget_trace_origin{B}(\at(&model->joints[k].origin,B),before,after));
-    predicate solve_model_inputs{A,B}(nc_model *m) =
-      fk_model_match{A,B}(m) && budget_model_match{A,B}(m) &&
-      fk_pose_numeric_equal{A,B}(\at(&m->tip,A));
-    predicate budget_result_kept{A,B}(nc_model *model, nc_ik_result r, integer n) =
+/*@ predicate budget_result_kept{A,B}(nc_model *model, nc_ik_result r, integer n) =
       \forall pose_budget last;
         budget_result_chain{A}(model,r,n,last) ==> budget_result_chain{B}(model,r,n,last);
     predicate budget_result_bridged{L}(nc_model *model, double *q, nc_ik_result r, integer n) =
@@ -973,6 +949,78 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
       1 <= m->count <= 16 &&
       solve_converged_trace(m,&r->q[0],t,r->position_error,r->angle_error) ==>
       solve_converged_held(m,*r,t);
+*/
+/* A result's fact depends on its fields only: two results with the same
+ * status and the same finite values carry the same fact. nc_clear.c keeps
+ * its results fieldwise. */
+/*@ predicate budget_result_moved{L}(nc_model *model, nc_ik_result r1, nc_ik_result r2,
+        integer n) =
+      \forall pose_budget last;
+        budget_result_chain(model,r1,n,last) ==> budget_result_chain(model,r2,n,last);
+*/
+/*@ check lemma budget_result_same{L}: \forall nc_model *model, nc_ik_result r1, r2, integer n;
+      0 <= n <= 16 && (\forall integer j; 0 <= j < 16 ==> (real)r1.q[j] == (real)r2.q[j]) ==>
+      budget_result_moved(model,r1,r2,n);
+*/
+/*@ check lemma budget_result_complete_same{L}:
+      \forall nc_model *model, nc_ik_result r1, r2, integer n, nc_pose *local,
+        real rotation,position;
+        0 <= n <= 16 && (\forall integer j; 0 <= j < 16 ==> (real)r1.q[j] == (real)r2.q[j]) &&
+        budget_result_complete(model,r1,n,local,rotation,position) ==>
+        budget_result_complete(model,r2,n,local,rotation,position);
+*/
+/*@ check lemma fk_links_result_same{L}: \forall nc_model *m, nc_ik_result r1, r2,
+        nc_ik_workspace l, integer n;
+      n <= 16 && (\forall integer j; 0 <= j < 16 ==> (real)r1.q[j] == (real)r2.q[j]) &&
+      fk_links_result(m,r1,l,n) ==> fk_links_result(m,r2,l,n);
+*/
+/*@ check lemma solve_converged_held_same{L}: \forall nc_model *m, nc_ik_result r1, r2,
+        nc_pose *t;
+      1 <= m->count <= 16 &&
+      (\forall integer j; 0 <= j < 16 ==> (real)r1.q[j] == (real)r2.q[j]) &&
+      (real)r1.position_error == (real)r2.position_error &&
+      (real)r1.angle_error == (real)r2.angle_error &&
+      solve_converged_held(m,r1,t) ==> solve_converged_held(m,r2,t);
+*/
+/*@ check lemma solve_converged_result_same{L}: \forall nc_model *m, nc_pose *t,
+        nc_ik_options *o, nc_ik_result r1, r2;
+      1 <= m->count <= 16 && r1.status == r2.status &&
+      (\forall integer j; 0 <= j < 16 ==> (\is_finite(r1.q[j]) <==> \is_finite(r2.q[j])) &&
+        (real)r1.q[j] == (real)r2.q[j]) &&
+      (\is_finite(r1.position_error) <==> \is_finite(r2.position_error)) &&
+      (real)r1.position_error == (real)r2.position_error &&
+      (\is_finite(r1.angle_error) <==> \is_finite(r2.angle_error)) &&
+      (real)r1.angle_error == (real)r2.angle_error &&
+      solve_converged_result(m,t,o,r1) ==> solve_converged_result(m,t,o,r2);
+*/
+/* A converged result across two states with the same model, target and
+ * options, as callers that keep the result see it. */
+/*@ check lemma solve_converged_result_moved{A,B}: \forall nc_model *m, nc_pose *t,
+        nc_ik_options *o, nc_ik_result r;
+      1 <= \at(m->count,A) <= 16 && solve_model_inputs{A,B}(m) &&
+      (\forall integer j; 0 <= j < 16 ==>
+        \at((real)m->joints[j].lower,A) == \at((real)m->joints[j].lower,B) &&
+        \at((real)m->joints[j].upper,A) == \at((real)m->joints[j].upper,B)) &&
+      fk_pose_numeric_equal{A,B}(t) && fk_pose_numeric_equal{B,A}(t) &&
+      \at((real)o->position_tolerance,A) == \at((real)o->position_tolerance,B) &&
+      \at((real)o->angle_tolerance,A) == \at((real)o->angle_tolerance,B) &&
+      \at(o->position_only,A) == \at(o->position_only,B) &&
+      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);
+*/
+/* The same with the model kept as memory, the form a caller's frame gives. */
+/*@ check lemma solve_converged_result_framed{A,B}: \forall nc_model *m, nc_pose *t,
+        nc_ik_options *o, nc_ik_result r;
+      1 <= \at(m->count,A) <= 16 && solve_model_frame{A,B}(m) &&
+      \at(m->count,A) == \at(m->count,B) &&
+      (\forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B)) &&
+      (\forall integer j; 0 <= j < 16 ==>
+        \at((real)m->joints[j].lower,A) == \at((real)m->joints[j].lower,B) &&
+        \at((real)m->joints[j].upper,A) == \at((real)m->joints[j].upper,B)) &&
+      fk_pose_numeric_equal{A,B}(t) && fk_pose_numeric_equal{B,A}(t) &&
+      \at((real)o->position_tolerance,A) == \at((real)o->position_tolerance,B) &&
+      \at((real)o->angle_tolerance,A) == \at((real)o->angle_tolerance,B) &&
+      \at(o->position_only,A) == \at(o->position_only,B) &&
+      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);
 */
 /*@ ghost
 /@ requires fk_trace_identity(before);

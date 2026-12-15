@@ -15,6 +15,10 @@
         \children(value_chain_unfold)),
       \tactic("Wp.unfold", \pattern(P_budget_result_kept((..))),
         \children(value_chain_unfold)),
+      \tactic("Wp.unfold", \ingoal(P_budget_result_moved((..))),
+        \children(value_chain_unfold)),
+      \tactic("Wp.unfold", \pattern(P_budget_result_moved((..))),
+        \children(value_chain_unfold)),
       \tactic("Wp.filter", \children(value_leaf)),
       value_leaf;
 */
@@ -64,6 +68,8 @@
       \tactic("Wp.unfold", \pattern(P_budget_result_kept((..))),
         \children(value_complete_finish)),
       \tactic("Wp.unfold", \pattern(P_budget_result_bridged((..))),
+        \children(value_complete_finish)),
+      \tactic("Wp.unfold", \pattern(P_budget_result_moved((..))),
         \children(value_complete_finish)),
       \tactic("Wp.filter", \children(value_leaf)),
       value_leaf;
@@ -208,5 +214,102 @@
       \tactic("Wp.split", \goal(g), \children(model_inputs_direct)),
       \prover("alt-ergo","cvc5","z3",15),
       \tactic("Wp.filter", \children(value_leaf)),
+      value_leaf;
+*/
+
+/* The same fact for a result with the same fields: by induction on the
+ * chain, as for the bridge. */
+/*@ strategy value_move_predecessor:
+      \tactic("Wp.cut", \goal(P_budget_result_moved(f,i,model,a,b,n)),
+        \select(n), \param("clause",P_budget_result_moved(f,i,model,a,b,n-1)),
+        \child("Clause",value_leaf),
+        \child("Assume",value_chain_unfold)),
+      value_chain_unfold;
+*/
+/*@ strategy value_move:
+      \tactic("Wp.induction", \goal(P_budget_result_moved(f,i,model,a,b,n)),
+        \select(n), \param("base",0), \child("Induction (sup)",value_move_predecessor),
+        \children(value_chain_unfold)),
+      value_leaf;
+*/
+/*@ strategy value_complete_same:
+      \tactic("Wp.cut", \goal(P_budget_result_complete(f,i,m,b,n,local,ro,po)),
+        \when(P_budget_result_complete(f,i,m,a,n,local,ro,po)),
+        \select(n),
+        \param("clause",P_budget_result_moved(f,i,m,a,b,n)),
+        \child("Clause",value_leaf), \child("Assume",value_complete_witness)),
+      value_complete_witness;
+*/
+/*@ strategy held_same:
+      \tactic("Wp.unfold", \goal(g:P_solve_converged_held((..))), \select(g),
+        \children(held_same)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_converged_held((..))), \select(h),
+        \children(held_same)),
+      \tactic("Wp.instance", \goal(g),
+        \when(P_fk_links_result(f,i,m,r,l,n)),
+        \when(P_acceptance_result_held(f2,i2,mo,r2,t,a,cr,cp,tr,ch,pos,ang)),
+        \param("P1",l), \param("P2",a), \param("P3",cr), \param("P4",cp), \param("P5",tr),
+        \param("P6",ch), \children(held_same_parts)),
+      value_leaf;
+*/
+/*@ strategy held_same_parts:
+      \tactic("Wp.split", \goal(a && b), \children(held_same_parts)),
+      \tactic("Wp.lemma", \goal(P_fk_links_result(f,i,m,b,l,n)),
+        \when(P_fk_links_result(f,i,m,a,l,n)),
+        \param("lemma","fk_links_result_same"), \param("P1",f), \param("P2",i),
+        \param("P3",m), \param("P4",a), \param("P5",b), \param("P6",l), \param("P7",n),
+        \children(value_leaf)),
+      \prover("alt-ergo","cvc5","z3",10),
+      \tactic("Wp.unfold", \ingoal(P_acceptance_result_held((..))),
+        \children(held_same_value)),
+      value_leaf;
+*/
+/*@ strategy held_same_value:
+      \tactic("Wp.clear", \incontext(h:P_fk_links_result((..))), \select(h),
+        \children(held_same_value)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_compose((..))), \select(h),
+        \children(held_same_value)),
+      \tactic("Wp.unfold", \incontext(h:P_acceptance_result_held((..))), \select(h),
+        \children(held_same_value)),
+      \tactic("Wp.split", \goal(g), \children(held_same_value)),
+      \prover("alt-ergo","cvc5","z3",10),
+      \tactic("Wp.filter", \children(value_leaf)),
+      value_leaf;
+*/
+/*@ strategy result_same:
+      \tactic("Wp.unfold", \goal(g:P_solve_converged_result((..))), \select(g),
+        \children(result_same)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_converged_result((..))), \select(h),
+        \children(result_same)),
+      \tactic("Wp.split", \goal(g), \children(result_same)),
+      \tactic("Wp.lemma", \goal(P_solve_converged_held(f,u,m,b,t)),
+        \when(P_solve_converged_held(f,u,m,a,t)),
+        \param("lemma","solve_converged_held_same"), \param("P1",f), \param("P2",u),
+        \param("P3",m), \param("P4",a), \param("P5",b), \param("P6",t),
+        \children(value_leaf)),
+      \prover("alt-ergo","cvc5","z3",10),
+      \tactic("Wp.filter", \children(value_leaf)),
+      value_leaf;
+*/
+
+/* A converged result across states: the limits and tolerances by their
+ * frames, the held fact by its retarget lemma. */
+/*@ strategy result_moved:
+      \tactic("Wp.unfold", \goal(g:P_solve_converged_result((..))), \select(g),
+        \children(result_moved)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_converged_result((..))), \select(h),
+        \children(result_moved)),
+      \tactic("Wp.split", \goal(g), \children(result_moved)),
+      \prover("alt-ergo","cvc5","z3",15),
+      \tactic("Wp.filter", \children(value_leaf)),
+      value_leaf;
+*/
+
+/* The model inputs from the frame, then the move over them. */
+/*@ strategy result_framed:
+      \tactic("Wp.cut", \goal(P_solve_converged_result(fb,sb,ub,m,t,o,r)),
+        \when(P_solve_converged_result(fa,sa,ua,m,t,o,r)), \select(m),
+        \param("clause",P_solve_model_inputs(fb,ub,fa,ua,m)),
+        \child("Clause",value_leaf), \child("Assume",value_leaf)),
       value_leaf;
 */

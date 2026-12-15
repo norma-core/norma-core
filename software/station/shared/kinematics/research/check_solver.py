@@ -532,11 +532,86 @@ def solver_stages():
                 active=("acceptance_result_bridge",),
             ),
         ),
+        # A converged result moved by its fields and across states, as
+        # check_clear.py imports it.
+        "result-chain-same": (
+            ("budget_result_same",),
+            fk.Recipe(("converged-value.c", "value_move"), timeout=15),
+        ),
+        "result-complete-same": (
+            ("budget_result_complete_same",),
+            fk.Recipe(
+                ("converged-value.c", "value_complete_same"),
+                timeout=15,
+                active=("budget_result_same",),
+            ),
+        ),
+        "result-links-same": (
+            ("fk_links_result_same",),
+            fk.Recipe(("converged-value.c", "value_links"), timeout=15),
+        ),
+        "held-same": (
+            ("solve_converged_held_same",),
+            fk.Recipe(
+                ("converged-value.c", "held_same"),
+                timeout=15,
+                active=("budget_result_complete_same", "fk_links_result_same"),
+            ),
+        ),
+        "result-same": (
+            ("solve_converged_result_same",),
+            fk.Recipe(
+                ("converged-value.c", "result_same"),
+                timeout=15,
+                active=("solve_converged_held_same",),
+            ),
+        ),
+        "result-moved": (
+            ("solve_converged_result_moved",),
+            fk.Recipe(
+                ("converged-value.c", "result_moved"),
+                timeout=15,
+                active=("solve_converged_held_retarget",),
+            ),
+        ),
+        "result-framed": (
+            ("solve_converged_result_framed",),
+            fk.Recipe(
+                ("converged-value.c", "result_framed"),
+                timeout=15,
+                active=("solve_converged_result_moved", "solve_frame_model_inputs"),
+            ),
+        ),
     }
 
 
 # Each mutation must leave the named lemma of the named stage unproved.
 LEMMA_CONTROLS = {
+    # Without the flag kept, the angle bound may stop applying.
+    "framed_without_flag": (
+        "result-framed",
+        "solve_converged_result_framed",
+        "nc_solver.c",
+        (
+            "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
+            "      \\at(o->position_only,A) == \\at(o->position_only,B) &&\n"
+            "      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n"
+            "*/\n/*@ ghost"
+        ),
+        (
+            "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
+            "      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n"
+            "*/\n/*@ ghost"
+        ),
+    ),
+    # Two results with different statuses do not share the fact.
+    "same_without_status": (
+        "result-same",
+        "solve_converged_result_same",
+        "nc_solver.c",
+        "      1 <= m->count <= 16 && r1.status == r2.status &&\n",
+        "      1 <= m->count <= 16 &&\n",
+    ),
     # The checked certificate without the chain's position budget no longer
     # gives the by-value position check.
     # The by-value result must keep the errors in their places.

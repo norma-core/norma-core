@@ -1540,6 +1540,34 @@ typedef struct pose_budget {
       solve_converged_held(m,r,target);
 */
 
+/* The solver's model kept between two states, and the model inputs of a
+ * trace that this gives; nc_clear.c moves solve results with them. */
+/*@ predicate solve_model_frame{A,B}(nc_model *m) =
+      \forall double *p; !\separated(p,m) ==>
+        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
+        \at((real)*p,B) == \at((real)*p,A);
+    predicate fk_model_match{A,B}(nc_model *m) =
+      1 <= \at(m->count,A) <= 16 && \at(m->count,A) == \at(m->count,B) &&
+      fk_trace_equal(\at(m->tip,A),\at(m->tip,B)) &&
+      (\forall integer j; 0 <= j < \at(m->count,A) ==>
+        fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B)) &&
+        \at((real)m->joints[j].axis[0],A) == \at((real)m->joints[j].axis[0],B) &&
+        \at((real)m->joints[j].axis[1],A) == \at((real)m->joints[j].axis[1],B) &&
+        \at((real)m->joints[j].axis[2],A) == \at((real)m->joints[j].axis[2],B) &&
+        \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B));
+    predicate budget_model_match{A,B}(nc_model *model) =
+      \at(model->count,A) == \at(model->count,B) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \at(model->joints[k].kind,A) == \at(model->joints[k].kind,B)) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \forall pose_budget before,after;
+           budget_trace_origin{A}(\at(&model->joints[k].origin,A),before,after) ==>
+           budget_trace_origin{B}(\at(&model->joints[k].origin,B),before,after));
+    predicate solve_model_inputs{A,B}(nc_model *m) =
+      fk_model_match{A,B}(m) && budget_model_match{A,B}(m) &&
+      fk_pose_numeric_equal{A,B}(\at(&m->tip,A));
+*/
+
 /* The exact path point and the bound that sample_path keeps the joint value within. */
 /*@ logic real path_point(real start, real goal, real s) = start+s*(goal-start);
     logic real path_size(real start, real goal) = \max(\abs(start),\abs(goal));

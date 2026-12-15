@@ -4,7 +4,8 @@ The proof covers nc_ik_solve_clear's goal_only and mismatched behaviors (start
 and motion_model both NULL, or exactly one of them NULL), its default behavior,
 the solves from every seed (clear_solve_all), choose_clear_goal, and every
 helper and lemma of nc_clear.c that they use. FOUND carries nc_ik_solve's
-CONVERGED guarantees for the chosen result and a CLEAR scene check of it.
+CONVERGED guarantees for the chosen result, its solve_converged_result at
+entry included, and a CLEAR scene check of it.
 
 Not covered:
 - The start != NULL path: the with_motion behavior claims nothing.
@@ -16,7 +17,9 @@ Not covered:
   only that the seed converged and was checked.
 - The callee contracts. check_solver.py replays nc_ik_solve and
   check_scene.py replays nc_scene_check.
-- Lemmas of the other source files.
+- Lemmas of the other source files. The solver lemmas in IMPORTS are used
+  here as hypotheses; they count only with a check_solver.py report, given
+  by --solver-report, in which their stages passed on the same sources.
 - Overflow of the distance to the first seed. squared_change and seed_distance
   may return infinity, so only NaN is an alarm there.
 """
@@ -26,11 +29,19 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CORE = HERE.parent
 STRATEGY = (HERE / "strategies/clear-check.c", "clear_default")
+# Solver lemmas that carry nc_ik_solve's converged result to the caller's
+# entry state. Their statements are taken from nc_solver.c as they stand;
+# the evidence for them is check_solver.py's report.
+IMPORTS = ("solve_converged_result_framed", "solve_converged_result_same")
+# The files that the imported statements and their proofs read, besides
+# headers.
+IMPORT_SOURCES = ("check_solver.py", "check_fk_budget.py", "nc_solver.c", "nc_acceptance.c")
 # The value is the floating-point result that raises an alarm.
 FUNCTIONS = {
     "unit_fraction": "non-finite",
@@ -116,8 +127,118 @@ CONTROLS = {
 }
 
 
+# Each mutation must leave the named lemma unproved.
+LEMMA_CONTROLS = {
+    # Without the flag kept, the angle bound may stop applying at the
+    # earlier state.
+    "inputs_without_flag": (
+        "clear_converged_back",
+        (
+            "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
+            "      \\at(o->position_only,A) == \\at(o->position_only,B);\n"
+        ),
+        "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B);\n",
+    ),
+}
+# Each mutation strengthens an imported statement in nc_solver.c; the
+# evidence check must then fail, since the report proved the original.
+IMPORT_CONTROLS = {
+    "same_without_status": (
+        "      1 <= m->count <= 16 && r1.status == r2.status &&\n",
+        "      1 <= m->count <= 16 &&\n",
+    ),
+}
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def import_solver(text, names):
+    """Make the listed check lemmas of nc_solver.c hypotheses. Nothing else changes."""
+    for name in names:
+        if len(re.findall(rf"\blemma {name}\b", text)) != 1:
+            raise ValueError(f"Expected one lemma {name} in nc_solver.c")
+        if len(re.findall(rf"\bcheck lemma {name}\b", text)) != 1:
+            raise ValueError(f"Expected lemma {name} as a check lemma in nc_solver.c")
+        text = re.sub(rf"\bcheck lemma {name}\b", f"lemma {name}", text)
+    return text
+
+
+def relative(path):
+    """A recorded path relative to the kinematics core, whichever worktree ran it."""
+    parts = Path(path).parts
+    for index in range(len(parts) - 1, -1, -1):
+        if parts[index] in ("src", "include", "research"):
+            return "/".join(parts[index:])
+    return None
+
+
+def solver_evidence(report_path, names, clear_lemmas, solver_text=None):
+    """Check that a check_solver.py report proved the imported lemmas on these sources."""
+    sys.path.insert(0, str(HERE))
+    import check_fk_budget as fk
+    import check_solver
+
+    stages, _ = fk.lemma_plan()
+    stages = {**stages, **check_solver.solver_stages()}
+    owner = {lemma: name for name, (lemmas, _) in stages.items() for lemma in lemmas}
+    # The imported proofs, and the proofs of every lemma they use, run with
+    # only their recipe's active lemmas as hypotheses. None of them may be a
+    # lemma of nc_clear.c.
+    reached, pending = set(), list(names)
+    while pending:
+        lemma = pending.pop()
+        if lemma in reached:
+            continue
+        if lemma not in owner:
+            raise ValueError(f"No check_solver.py stage proves {lemma}")
+        reached.add(lemma)
+        pending.extend(stages[owner[lemma]][1].active)
+    circular = sorted(reached & set(clear_lemmas))
+    if circular:
+        raise ValueError(f"Imported proofs use nc_clear.c lemmas: {circular}")
+
+    evidence = {
+        "report": str(report_path) if report_path else None,
+        "imported": {name: f"lemmas-{owner[name]}" for name in names},
+        "dependencies": sorted(reached),
+        "source_sha256": {},
+        "failures": [],
+    }
+    current = {
+        relative(path): sha256(path)
+        for path in [
+            HERE / "check_solver.py",
+            HERE / "check_fk_budget.py",
+            *(CORE / "src").glob("*.[ch]"),
+            *(CORE / "include").glob("*.h"),
+        ]
+    }
+    if solver_text is not None:
+        current["src/nc_solver.c"] = hashlib.sha256(solver_text.encode()).hexdigest()
+    if report_path is None or not report_path.is_file():
+        evidence["failures"].append("no check_solver.py report")
+        return evidence
+    report = json.loads(report_path.read_text())
+    evidence["report_sha256"] = sha256(report_path)
+    recorded = {relative(path): digest for path, digest in report["input_sha256"].items()}
+    checked = [
+        name
+        for name in current
+        if name.endswith(".h") or Path(name).name in IMPORT_SOURCES
+    ]
+    for name in sorted(checked):
+        evidence["source_sha256"][name] = current[name]
+        if recorded.get(name) != current[name]:
+            evidence["failures"].append(f"{name} differs from the report")
+    if not report.get("source_unchanged"):
+        evidence["failures"].append("the report's sources changed during its run")
+    for name in sorted(reached):
+        result = report["results"].get(f"lemmas-{owner[name]}")
+        if not result or not result.get("passed"):
+            evidence["failures"].append(f"stage lemmas-{owner[name]} not passed for {name}")
+    return evidence
 
 
 def run(args, build, sources, function=None, properties=(), alarm="non-finite"):
@@ -205,6 +326,11 @@ def main():
     parser.add_argument("--frama-c", default="frama-c")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--build", type=Path, default=Path("target/ik-c/clear-check"))
+    parser.add_argument(
+        "--solver-report",
+        type=Path,
+        help="check_solver.py report.json (full or --lemmas) that proves the imported lemmas",
+    )
     args = parser.parse_args()
     build = args.build.resolve()
     build.mkdir(parents=True)
@@ -222,19 +348,27 @@ def main():
             motion.read_text(),
         )
     )
+    solver = CORE / "src/nc_solver.c"
+    scoped_solver = build / "nc_solver.c"
+    scoped_solver.write_text(import_solver(solver.read_text(), IMPORTS))
+    scoped = {motion: scoped_motion, solver: scoped_solver}
     # A lemma sees only earlier lemmas, and nc_clear.c uses those of nc_collision.c.
     sources = [
-        scoped_motion if path == motion else path
+        scoped.get(path, path)
         for path in [*sorted(set((CORE / "src").glob("*.c")) - {clear}), clear]
     ]
     text = clear.read_text()
     if re.search(r"\b(axiom|admit)\b", text):
         raise ValueError("Unexpected assumption in nc_clear.c")
     lemmas = re.findall(r"\blemma (\w+)", text)
+    report_path = args.solver_report.resolve() if args.solver_report else None
+    evidence = solver_evidence(report_path, IMPORTS, lemmas)
     inputs = [
         Path(__file__).resolve(),
         *sources,
         motion,
+        solver,
+        *([report_path] if report_path and report_path.is_file() else []),
         *sorted((CORE / "src").glob("*.h")),
         *sorted((CORE / "include").glob("*.h")),
         *sorted((HERE / "strategies").glob("*.c")),
@@ -285,9 +419,42 @@ def main():
         controls[name] = result
         print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
 
+    for name, (lemma, original, replacement) in LEMMA_CONTROLS.items():
+        if text.count(original) != 1:
+            raise ValueError("Expected one mutation site: " + name)
+        mutant = build / f"{name}.c"
+        mutant.write_text(text.replace(original, replacement))
+        result = run(
+            args,
+            build / name,
+            [mutant if path == clear else path for path in sources],
+            properties=[lemma],
+        )
+        result["rejected"] = (
+            result["exit_code"] == 0
+            and result["selected"]
+            and result["proved"] < result["goals"]
+        )
+        controls[name] = result
+        print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
+
+    # A strengthened import still parses as an import, and the evidence tie
+    # alone must refuse it.
+    solver_text = solver.read_text()
+    for name, (original, replacement) in IMPORT_CONTROLS.items():
+        if solver_text.count(original) != 1:
+            raise ValueError("Expected one mutation site: " + name)
+        mutant = solver_text.replace(original, replacement)
+        import_solver(mutant, IMPORTS)
+        result = solver_evidence(report_path, IMPORTS, lemmas, mutant)
+        result["rejected"] = bool(result["failures"])
+        controls[name] = result
+        print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
+
     unchanged = before == {str(path): sha256(path) for path in inputs}
     passed = (
         unchanged
+        and not evidence["failures"]
         and all(
             result["passed"] or result.get("only_expected_open", False)
             for result in results.values()
@@ -300,6 +467,7 @@ def main():
         "whole_core_proof": False,
         "source_unchanged": unchanged,
         "open_goals": open_goals,
+        "imported_lemmas": evidence,
         "results": results,
         "negative_controls": controls,
         "input_sha256": before,

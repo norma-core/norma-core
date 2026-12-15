@@ -361,7 +361,8 @@
     goal_total_kept, goal_more, goal_more_counted, goal_room, all_counted, all_none, next_results; */
 /*@ proof clear_state_kept: goal_kept; */
 /*@ proof clear_state: start_outside; */
-/*@ proof clear_state: seeds_step_outside, seeds_step_prefix, seeds_step_layout, count_kept; */
+/*@ proof clear_state: seeds_step_outside, seeds_step_prefix, seeds_step_layout, count_kept,
+    count_prefix; */
 /*@ proof clear_state_scene: start_scene_kept, record_scene, step_scene_kept; */
 /*@ proof clear_state_apart: goal_layout, goal_apart; */
 /*@ proof clear_state_inputs: goal_inputs; */
@@ -529,3 +530,104 @@
 */
 /*@ proof clear_long: seeds_call_options, seeds_call_seed, seeds_shapes_apart; */
 /*@ proof clear_state: rejected_outside; */
+
+/* nc_ik_solve's result moved to an earlier state: the solver's frame lemma,
+ * with each of its premises from the memory kept outside the workspace. */
+/*@ strategy clear_inputs_move:
+      \tactic("Wp.unfold", \goal(g:P_clear_solve_inputs_kept((..))), \select(g),
+        \children(clear_converged_premise)),
+      clear_default;
+*/
+/*@ strategy clear_converged_premise:
+      \tactic("Wp.split", \goal(g), \children(clear_converged_premise)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \tactic("Wp.unfold", \goal(g:P_solve_model_frame((..))), \select(g),
+        \children(clear_converged_premise)),
+      \tactic("Wp.unfold", \goal(g:P_fk_pose_numeric_equal((..))), \select(g),
+        \children(clear_converged_premise)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_outside_kept((..))), \select(h),
+        \children(clear_converged_premise)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_model_layout((..))), \select(h),
+        \children(clear_converged_premise)),
+      clear_default;
+*/
+/*@ strategy clear_converged_move:
+      \tactic("Wp.unfold", \incontext(h:P_clear_solve_inputs_kept((..))), \select(h),
+        \children(clear_converged_move)),
+      \tactic("Wp.lemma", \goal(P_solve_converged_result(fb,sb,ub,m,t,o,r)),
+        \when(P_solve_converged_result(fa,sa,ua,m,t,o,r)),
+        \param("lemma","solve_converged_result_framed"), \param("P1",fb), \param("P2",sb),
+        \param("P3",ub), \param("P4",fa), \param("P5",sa), \param("P6",ua), \param("P7",m),
+        \param("P8",t), \param("P9",o), \param("P10",r),
+        \children(clear_default)),
+      clear_default;
+*/
+/*@ strategy clear_found_move_back:
+      \tactic("Wp.unfold", \goal(g:P_clear_found((..))), \select(g), \children(clear_found_move_back)),
+      \tactic("Wp.unfold", \goal(g:P_clear_found_at((..))), \select(g),
+        \children(clear_found_move_back)),
+      \tactic("Wp.cut", \goal(P_solve_converged_result(fb,sb,ub,m,t,o,Load_S5(a,im,fm))),
+        \when(P_clear_found(fm,im,fa,sa,ua,m,t,o,w,n)), \select(a),
+        \param("clause",P_clear_found_at(fm,im,fa,sa,ua,m,t,o,a)),
+        \child("Clause",clear_found_index), \child("Assume",clear_found_moved)),
+      clear_default;
+*/
+/*@ strategy clear_found_moved:
+      \tactic("Wp.unfold", \incontext(h:P_clear_found_at((..))), \select(h),
+        \children(clear_default)),
+      clear_default;
+*/
+/*@ proof clear_inputs_move: clear_inputs_back; */
+/*@ proof clear_converged_move: clear_converged_back; */
+/*@ proof clear_inputs_move: seeds_back_inputs; */
+/*@ proof clear_found_move_back: clear_found_back; */
+/* Results kept fieldwise keep the converged fact: for each index, the
+ * fact at the earlier state, then the solver's lemma on the two values. */
+/*@ strategy clear_found_keep:
+      \tactic("Wp.unfold", \goal(g:P_clear_found((..))), \select(g), \children(clear_found_keep)),
+      \tactic("Wp.unfold", \goal(g:P_clear_found_at((..))), \select(g), \children(clear_found_keep)),
+      \tactic("Wp.cut", \goal(P_solve_converged_result(fl,sl,ul,m,t,o,Load_S5(a,ib,fb))),
+        \when(P_clear_prefix_kept(x1,x2,fb,ib,x3,x4,fa,ia,w,n)), \select(a),
+        \param("clause",P_clear_found_at(fa,ia,fl,sl,ul,m,t,o,a)),
+        \child("Clause",clear_found_index), \child("Assume",clear_found_move)),
+      clear_default;
+*/
+/* The fact of all seeds read in the same memory as the goal: earlier ones,
+ * from before a call, do not give it. */
+/*@ strategy clear_found_index:
+      \tactic("Wp.unfold", \incontext(h:P_clear_found((..))), \select(h),
+        \children(clear_found_index)),
+      clear_default;
+*/
+/*@ strategy clear_found_move:
+      \tactic("Wp.unfold", \incontext(h:P_clear_found_at((..))), \select(h),
+        \children(clear_found_move)),
+      \tactic("Wp.lemma", \goal(P_solve_converged_result(f,s,u,m,t,o,Load_S5(a,ib,fb))),
+        \when(P_clear_prefix_kept(x1,x2,fb,ib,x3,x4,fa,ia,w,n)),
+        \param("lemma","solve_converged_result_same"), \param("P1",f), \param("P2",s),
+        \param("P3",u), \param("P4",m), \param("P5",t), \param("P6",o),
+        \param("P7",Load_S5(a,ia,fa)), \param("P8",Load_S5(a,ib,fb)),
+        \children(clear_found_premise)),
+      clear_default;
+*/
+/*@ strategy clear_found_premise:
+      \tactic("Wp.unfold", \incontext(h:P_clear_prefix_kept((..))), \select(h),
+        \children(clear_default)),
+      clear_default;
+*/
+/* The chosen seed's fact, from the facts of all seeds. */
+/*@ strategy clear_found_pick:
+      \tactic("Wp.cut", \goal(P_solve_converged_result(fl,sl,ul,m,t,o,Load_S5(a,im,fm))),
+        \when(P_clear_found(fm,im,fl,sl,ul,m,t,o,w,n)), \select(a),
+        \param("clause",P_clear_found_at(fm,im,fl,sl,ul,m,t,o,a)),
+        \child("Clause",clear_found_index), \child("Assume",clear_found_moved)),
+      clear_default;
+*/
+/*@ proof clear_found_keep: clear_found_kept; */
+/*@ strategy clear_found_chosen:
+      \tactic("Wp.unfold", \incontext(h:P_clear_found_at((..))), \select(h),
+        \children(clear_default)),
+      clear_default;
+*/
+/*@ proof clear_found_index: chosen_found_at; */
+/*@ proof clear_found_chosen: chosen_found; */
