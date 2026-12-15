@@ -1798,6 +1798,8 @@ test('an agent reads a DOGZILLA Lite, sees it drawn, runs a built-in action to r
   const station = await startStation(1, 'rich', { MOCK_DOGZILLA: '1', MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: devicesDir });
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
   try {
+    // Keep a full frame within the capture deadline under software rendering.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1024, 640));
     await page.getByLabel('Station address').fill(station.url);
     await page.getByRole('button', { name: 'Connect' }).click();
     await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
@@ -1832,7 +1834,9 @@ test('an agent reads a DOGZILLA Lite, sees it drawn, runs a built-in action to r
       async () => says(await call('console_describe', { detail: 'problems' })).includes('DOGZILLA Lite is not drawn'),
       { timeout: pictureMs },
     ).toBe(false);
-    await call('console_wait', { timeout: drawS });
+    const ready = await call('console_wait', { timeout: drawS });
+    expect(ready.isError, says(ready)).toBeFalsy();
+    expect(jsonOf(ready), says(ready)).toMatchObject({ done: true });
     const pictured = await call('screenshot');
     expect(pictured.isError, says(pictured)).toBeFalsy();
     const image = pictured.content.find((item) => item.type === 'image');
@@ -2383,22 +2387,30 @@ test('an agent lands changes on a beat: asked ahead a second apart, each is made
 });
 
 test('the MCP server gives a picture of the screen: the whole window as it is, without changing it, and showing what the link changed', async () => {
+  drawsMuch();
   const station = await startStation(1, 'rich');
   const { app, page, userData } = await launch();
   const said: string[] = [];
   try {
     // Odd dimensions exercise rounding on both axes at half scale, regardless of window decorations.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1601, 1001));
-    await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([1601, 1001]);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1025, 641));
+    await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([1025, 641]);
     await page.getByLabel('Station address').fill(station.url);
     await page.getByRole('button', { name: 'Connect' }).click();
     await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
-    await page.waitForTimeout(2000);
     const file = path.join(userData, 'agent.json');
     await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
     const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { type: string; url: string; headers: Record<string, string> } };
     const client = new Client({ name: 'cockpit-e2e-screen', version: '0' }, { capabilities: {} });
     await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Picture = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> };
+    const waitForFrame = async (change?: number): Promise<void> => {
+      const waited = (await client.callTool({ name: 'console_wait', arguments: { change, timeout: drawS } })) as Picture;
+      const text = waited.content[0]?.text ?? '';
+      expect(waited.isError, text).toBeFalsy();
+      expect(jsonIn(text), text).toMatchObject({ done: true });
+    };
+    await waitForFrame();
     const { tools } = await client.listTools();
     expect(tools.find((tool) => tool.name === 'screenshot')).toMatchObject({ annotations: { readOnlyHint: true }, inputSchema: { additionalProperties: false, properties: { scale: { type: 'number' }, format: { enum: ['png', 'jpeg'] } } } });
     const { resources } = await client.listResources();
@@ -2418,7 +2430,6 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
     const content = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentSize());
     expect(content).toEqual([before.width, before.height]);
 
-    type Picture = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> };
     const take = async (args?: Record<string, unknown>): Promise<{ answer: Picture; data: string; mimeType: string; bytes: number; picture: Awaited<ReturnType<typeof pictureOf>> }> => {
       const answer = (await client.callTool({ name: 'screenshot', arguments: args })) as Picture;
       const image = answer.content.find((part) => part.type === 'image');
@@ -2465,8 +2476,9 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
     // The answer is the change's receipt, its number first.
     const grewChange = Number(/^Change (\d+):/.exec((grew as Picture).content[0]!.text ?? '')?.[1]);
     expect(grewChange, (grew as Picture).content[0]!.text).toBeGreaterThan(0);
-    await expect.poll(() => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h), { timeout: 5000 }).toBeGreaterThan(before.height * 0.4);
-    await page.waitForTimeout(800);
+    await waitForFrame(grewChange);
+    const timelineHeight = await page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
+    expect(timelineHeight).toBeGreaterThan(before.height * 0.4);
     const after = await take();
     // The caption says which change the picture shows: the one that grew the timeline is drawn in it, and it is not behind.
     const shows = Number(/It shows change (\d+), frame drawn at/.exec(after.answer.content[0]!.text ?? '')?.[1]);
