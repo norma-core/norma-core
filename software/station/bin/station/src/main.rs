@@ -81,6 +81,10 @@ const ACTIVE_PAGE_SIZE: usize = 4 * 1024 * 1024;
 /// and the close write at once.
 const WAL_WRITE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 const CLOUD_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long shutdown waits for the ST3215 serial ports to close. A clean close
+/// takes about 0.1 s; a USB-serial driver that hangs in it is not waited for.
+#[cfg(windows)]
+const ST3215_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// NormaCore.Dev station: physical operations platform
 #[derive(Parser, Debug)]
@@ -225,6 +229,10 @@ struct Station {
 
     #[cfg(feature = "ov5647")]
     ov5647_handle: Mutex<Option<ov5647::Ov5647Handle>>,
+
+    /// Kept to close the serial ports before NormFS at shutdown, see `shutdown`.
+    #[cfg(windows)]
+    st3215_driver: Mutex<Option<Arc<st3215::St3215Driver>>>,
 }
 
 struct Engine {
@@ -567,6 +575,8 @@ impl Station {
             hikmicro_thermal_handle: Mutex::new(None),
             #[cfg(feature = "ov5647")]
             ov5647_handle: Mutex::new(None),
+            #[cfg(windows)]
+            st3215_driver: Mutex::new(None),
         })
     }
 
@@ -772,7 +782,13 @@ impl Station {
         let st3215_config = if let Some(st3215) = &self.config.drivers.st3215 {
             if st3215.enabled {
                 match st3215::start_st3215_driver(self.normfs.clone(), self.engine.clone()).await {
-                    Ok(_) => Some(st3215.clone()),
+                    Ok(_driver) => {
+                        #[cfg(windows)]
+                        {
+                            *self.st3215_driver.lock() = Some(_driver);
+                        }
+                        Some(st3215.clone())
+                    }
                     Err(e) => {
                         log::error!("Failed to start ST3215 driver: {}", e);
                         None
@@ -1193,6 +1209,20 @@ impl Station {
 
         if let Some(flush) = self.cloud_flush.lock().take() {
             flush.abort();
+        }
+
+        // On Windows the serial ports are closed before NormFS, and the wait is
+        // bounded. Left to close by themselves once NormFS refuses their
+        // writes, the ports were closed in the middle of traffic, and the WCH
+        // CH343 driver then never returned from the close: on a tokio thread,
+        // so NormFS never finished closing either.
+        #[cfg(windows)]
+        {
+            let driver = self.st3215_driver.lock().take();
+            if let Some(driver) = driver {
+                log::info!("Stopping ST3215 driver...");
+                driver.stop(ST3215_STOP_TIMEOUT).await;
+            }
         }
 
         log::info!("Closing NormFS...");

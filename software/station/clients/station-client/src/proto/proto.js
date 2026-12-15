@@ -2984,6 +2984,7 @@ export const st3215 = $root.st3215 = (() => {
      * @property {number} ST3215_ERROR=9 ST3215_ERROR value
      * @property {number} ST3215_COMMAND_REJECTED=11 ST3215_COMMAND_REJECTED value
      * @property {number} ST3215_COMMAND_FAILED=12 ST3215_COMMAND_FAILED value
+     * @property {number} ST3215_PORT_STUCK=13 ST3215_PORT_STUCK value
      */
     st3215.ST3215SignalType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -2998,6 +2999,7 @@ export const st3215 = $root.st3215 = (() => {
         values[valuesById[9] = "ST3215_ERROR"] = 9;
         values[valuesById[11] = "ST3215_COMMAND_REJECTED"] = 11;
         values[valuesById[12] = "ST3215_COMMAND_FAILED"] = 12;
+        values[valuesById[13] = "ST3215_PORT_STUCK"] = 13;
         return values;
     })();
 
@@ -3016,6 +3018,7 @@ export const st3215 = $root.st3215 = (() => {
          * @property {Uint8Array|null} [data] RxEnvelope data
          * @property {st3215.ITxEnvelope|null} [command] RxEnvelope command
          * @property {st3215.IST3215Error|null} [error] RxEnvelope error
+         * @property {st3215.IST3215PortStuck|null} [portStuck] RxEnvelope portStuck
          */
 
         /**
@@ -3106,6 +3109,14 @@ export const st3215 = $root.st3215 = (() => {
         RxEnvelope.prototype.error = null;
 
         /**
+         * RxEnvelope portStuck.
+         * @member {st3215.IST3215PortStuck|null|undefined} portStuck
+         * @memberof st3215.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.portStuck = null;
+
+        /**
          * Creates a new RxEnvelope instance using the specified properties.
          * @function create
          * @memberof st3215.RxEnvelope
@@ -3151,6 +3162,8 @@ export const st3215 = $root.st3215 = (() => {
                 $root.st3215.TxEnvelope.encode(message.command, writer.uint32(/* id 30, wireType 2 =*/242).fork(), q + 1).ldelim();
             if (message.error != null && Object.hasOwnProperty.call(message, "error"))
                 $root.st3215.ST3215Error.encode(message.error, writer.uint32(/* id 50, wireType 2 =*/402).fork(), q + 1).ldelim();
+            if (message.portStuck != null && Object.hasOwnProperty.call(message, "portStuck"))
+                $root.st3215.ST3215PortStuck.encode(message.portStuck, writer.uint32(/* id 51, wireType 2 =*/410).fork(), q + 1).ldelim();
             return writer;
         };
 
@@ -3237,6 +3250,10 @@ export const st3215 = $root.st3215 = (() => {
                         message.error = $root.st3215.ST3215Error.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
                     }
+                case 51: {
+                        message.portStuck = $root.st3215.ST3215PortStuck.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -3305,6 +3322,7 @@ export const st3215 = $root.st3215 = (() => {
                 case 9:
                 case 11:
                 case 12:
+                case 13:
                     break;
                 }
             if (message.bus != null && Object.hasOwnProperty.call(message, "bus")) {
@@ -3327,6 +3345,11 @@ export const st3215 = $root.st3215 = (() => {
                 let error = $root.st3215.ST3215Error.verify(message.error, long + 1);
                 if (error)
                     return "error." + error;
+            }
+            if (message.portStuck != null && Object.hasOwnProperty.call(message, "portStuck")) {
+                let error = $root.st3215.ST3215PortStuck.verify(message.portStuck, long + 1);
+                if (error)
+                    return "portStuck." + error;
             }
             return null;
         };
@@ -3427,6 +3450,10 @@ export const st3215 = $root.st3215 = (() => {
             case 12:
                 message.signalType = 12;
                 break;
+            case "ST3215_PORT_STUCK":
+            case 13:
+                message.signalType = 13;
+                break;
             }
             if (object.bus != null) {
                 if (!$util.isObject(object.bus))
@@ -3449,6 +3476,11 @@ export const st3215 = $root.st3215 = (() => {
                 if (!$util.isObject(object.error))
                     throw TypeError(".st3215.RxEnvelope.error: object expected");
                 message.error = $root.st3215.ST3215Error.fromObject(object.error, long + 1);
+            }
+            if (object.portStuck != null) {
+                if (!$util.isObject(object.portStuck))
+                    throw TypeError(".st3215.RxEnvelope.portStuck: object expected");
+                message.portStuck = $root.st3215.ST3215PortStuck.fromObject(object.portStuck, long + 1);
             }
             return message;
         };
@@ -3498,6 +3530,7 @@ export const st3215 = $root.st3215 = (() => {
                 }
                 object.command = null;
                 object.error = null;
+                object.portStuck = null;
             }
             if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
                 if (typeof BigInt !== "undefined" && options.longs === BigInt)
@@ -3532,6 +3565,8 @@ export const st3215 = $root.st3215 = (() => {
                 object.command = $root.st3215.TxEnvelope.toObject(message.command, options, q + 1);
             if (message.error != null && Object.hasOwnProperty.call(message, "error"))
                 object.error = $root.st3215.ST3215Error.toObject(message.error, options, q + 1);
+            if (message.portStuck != null && Object.hasOwnProperty.call(message, "portStuck"))
+                object.portStuck = $root.st3215.ST3215PortStuck.toObject(message.portStuck, options, q + 1);
             return object;
         };
 
@@ -9124,6 +9159,7 @@ export const st3215 = $root.st3215 = (() => {
                 case 9:
                 case 11:
                 case 12:
+                case 13:
                     break;
                 }
             if (message.baudRate != null && Object.hasOwnProperty.call(message, "baudRate"))
@@ -9207,6 +9243,10 @@ export const st3215 = $root.st3215 = (() => {
             case "ST3215_COMMAND_FAILED":
             case 12:
                 message.type = 12;
+                break;
+            case "ST3215_PORT_STUCK":
+            case 13:
+                message.type = 13;
                 break;
             }
             if (object.baudRate != null)
@@ -11337,6 +11377,375 @@ export const st3215 = $root.st3215 = (() => {
         };
 
         return MotorArc;
+    })();
+
+    st3215.ST3215PortStuck = (function() {
+
+        /**
+         * Properties of a ST3215PortStuck.
+         * @memberof st3215
+         * @interface IST3215PortStuck
+         * @property {st3215.ST3215PortStuck.Operation|null} [operation] ST3215PortStuck operation
+         * @property {number|null} [waitedMs] ST3215PortStuck waitedMs
+         * @property {Array.<string>|null} [otherPorts] ST3215PortStuck otherPorts
+         * @property {string|null} [description] ST3215PortStuck description
+         */
+
+        /**
+         * Constructs a new ST3215PortStuck.
+         * @memberof st3215
+         * @classdesc Represents a ST3215PortStuck.
+         * @implements IST3215PortStuck
+         * @constructor
+         * @param {st3215.IST3215PortStuck=} [properties] Properties to set
+         */
+        function ST3215PortStuck(properties) {
+            this.otherPorts = [];
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * ST3215PortStuck operation.
+         * @member {st3215.ST3215PortStuck.Operation} operation
+         * @memberof st3215.ST3215PortStuck
+         * @instance
+         */
+        ST3215PortStuck.prototype.operation = 0;
+
+        /**
+         * ST3215PortStuck waitedMs.
+         * @member {number} waitedMs
+         * @memberof st3215.ST3215PortStuck
+         * @instance
+         */
+        ST3215PortStuck.prototype.waitedMs = 0;
+
+        /**
+         * ST3215PortStuck otherPorts.
+         * @member {Array.<string>} otherPorts
+         * @memberof st3215.ST3215PortStuck
+         * @instance
+         */
+        ST3215PortStuck.prototype.otherPorts = $util.emptyArray;
+
+        /**
+         * ST3215PortStuck description.
+         * @member {string} description
+         * @memberof st3215.ST3215PortStuck
+         * @instance
+         */
+        ST3215PortStuck.prototype.description = "";
+
+        /**
+         * Creates a new ST3215PortStuck instance using the specified properties.
+         * @function create
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {st3215.IST3215PortStuck=} [properties] Properties to set
+         * @returns {st3215.ST3215PortStuck} ST3215PortStuck instance
+         */
+        ST3215PortStuck.create = function create(properties) {
+            return new ST3215PortStuck(properties);
+        };
+
+        /**
+         * Encodes the specified ST3215PortStuck message. Does not implicitly {@link st3215.ST3215PortStuck.verify|verify} messages.
+         * @function encode
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {st3215.IST3215PortStuck} message ST3215PortStuck message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        ST3215PortStuck.encode = function encode(message, writer, q) {
+            if (!writer)
+                writer = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (message.operation != null && Object.hasOwnProperty.call(message, "operation"))
+                writer.uint32(/* id 1, wireType 0 =*/8).int32(message.operation);
+            if (message.waitedMs != null && Object.hasOwnProperty.call(message, "waitedMs"))
+                writer.uint32(/* id 2, wireType 0 =*/16).uint32(message.waitedMs);
+            if (message.otherPorts != null && message.otherPorts.length)
+                for (let i = 0; i < message.otherPorts.length; ++i)
+                    writer.uint32(/* id 3, wireType 2 =*/26).string(message.otherPorts[i]);
+            if (message.description != null && Object.hasOwnProperty.call(message, "description"))
+                writer.uint32(/* id 4, wireType 2 =*/34).string(message.description);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified ST3215PortStuck message, length delimited. Does not implicitly {@link st3215.ST3215PortStuck.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {st3215.IST3215PortStuck} message ST3215PortStuck message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        ST3215PortStuck.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+        };
+
+        /**
+         * Decodes a ST3215PortStuck message from the specified reader or buffer.
+         * @function decode
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {st3215.ST3215PortStuck} ST3215PortStuck
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        ST3215PortStuck.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.st3215.ST3215PortStuck();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.operation = reader.int32();
+                        break;
+                    }
+                case 2: {
+                        message.waitedMs = reader.uint32();
+                        break;
+                    }
+                case 3: {
+                        if (!(message.otherPorts && message.otherPorts.length))
+                            message.otherPorts = [];
+                        message.otherPorts.push(reader.string());
+                        break;
+                    }
+                case 4: {
+                        message.description = reader.string();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a ST3215PortStuck message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {st3215.ST3215PortStuck} ST3215PortStuck
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        ST3215PortStuck.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a ST3215PortStuck message.
+         * @function verify
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        ST3215PortStuck.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.operation != null && Object.hasOwnProperty.call(message, "operation"))
+                switch (message.operation) {
+                default:
+                    return "operation: enum value expected";
+                case 0:
+                case 1:
+                case 2:
+                    break;
+                }
+            if (message.waitedMs != null && Object.hasOwnProperty.call(message, "waitedMs"))
+                if (!$util.isInteger(message.waitedMs))
+                    return "waitedMs: integer expected";
+            if (message.otherPorts != null && Object.hasOwnProperty.call(message, "otherPorts")) {
+                if (!Array.isArray(message.otherPorts))
+                    return "otherPorts: array expected";
+                for (let i = 0; i < message.otherPorts.length; ++i)
+                    if (!$util.isString(message.otherPorts[i]))
+                        return "otherPorts: string[] expected";
+            }
+            if (message.description != null && Object.hasOwnProperty.call(message, "description"))
+                if (!$util.isString(message.description))
+                    return "description: string expected";
+            return null;
+        };
+
+        /**
+         * Creates a ST3215PortStuck message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {st3215.ST3215PortStuck} ST3215PortStuck
+         */
+        ST3215PortStuck.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.st3215.ST3215PortStuck)
+                return object;
+            if (!$util.isObject(object))
+                throw TypeError(".st3215.ST3215PortStuck: object expected");
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.st3215.ST3215PortStuck();
+            switch (object.operation) {
+            default:
+                if (typeof object.operation === "number") {
+                    message.operation = object.operation;
+                    break;
+                }
+                break;
+            case "PSO_UNKNOWN":
+            case 0:
+                message.operation = 0;
+                break;
+            case "PSO_OPEN":
+            case 1:
+                message.operation = 1;
+                break;
+            case "PSO_CLOSE":
+            case 2:
+                message.operation = 2;
+                break;
+            }
+            if (object.waitedMs != null)
+                message.waitedMs = object.waitedMs >>> 0;
+            if (object.otherPorts) {
+                if (!Array.isArray(object.otherPorts))
+                    throw TypeError(".st3215.ST3215PortStuck.otherPorts: array expected");
+                message.otherPorts = [];
+                for (let i = 0; i < object.otherPorts.length; ++i)
+                    message.otherPorts[i] = String(object.otherPorts[i]);
+            }
+            if (object.description != null)
+                message.description = String(object.description);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a ST3215PortStuck message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {st3215.ST3215PortStuck} message ST3215PortStuck
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        ST3215PortStuck.toObject = function toObject(message, options, q) {
+            if (!options)
+                options = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            let object = {};
+            if (options.arrays || options.defaults)
+                object.otherPorts = [];
+            if (options.defaults) {
+                object.operation = options.enums === String ? "PSO_UNKNOWN" : 0;
+                object.waitedMs = 0;
+                object.description = "";
+            }
+            if (message.operation != null && Object.hasOwnProperty.call(message, "operation"))
+                object.operation = options.enums === String ? $root.st3215.ST3215PortStuck.Operation[message.operation] === undefined ? message.operation : $root.st3215.ST3215PortStuck.Operation[message.operation] : message.operation;
+            if (message.waitedMs != null && Object.hasOwnProperty.call(message, "waitedMs"))
+                object.waitedMs = message.waitedMs;
+            if (message.otherPorts && message.otherPorts.length) {
+                object.otherPorts = [];
+                for (let j = 0; j < message.otherPorts.length; ++j)
+                    object.otherPorts[j] = message.otherPorts[j];
+            }
+            if (message.description != null && Object.hasOwnProperty.call(message, "description"))
+                object.description = message.description;
+            return object;
+        };
+
+        /**
+         * Converts this ST3215PortStuck to JSON.
+         * @function toJSON
+         * @memberof st3215.ST3215PortStuck
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        ST3215PortStuck.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for ST3215PortStuck
+         * @function getTypeUrl
+         * @memberof st3215.ST3215PortStuck
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        ST3215PortStuck.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/st3215.ST3215PortStuck";
+        };
+
+        /**
+         * Operation enum.
+         * @name st3215.ST3215PortStuck.Operation
+         * @enum {number}
+         * @property {number} PSO_UNKNOWN=0 PSO_UNKNOWN value
+         * @property {number} PSO_OPEN=1 PSO_OPEN value
+         * @property {number} PSO_CLOSE=2 PSO_CLOSE value
+         */
+        ST3215PortStuck.Operation = (function() {
+            const valuesById = {}, values = Object.create(valuesById);
+            values[valuesById[0] = "PSO_UNKNOWN"] = 0;
+            values[valuesById[1] = "PSO_OPEN"] = 1;
+            values[valuesById[2] = "PSO_CLOSE"] = 2;
+            return values;
+        })();
+
+        return ST3215PortStuck;
     })();
 
     st3215.ST3215Error = (function() {

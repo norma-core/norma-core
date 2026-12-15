@@ -1,5 +1,5 @@
 use super::state::ST3215BusCommunicator;
-use crate::errors::{convert_error, enqueue_error};
+use crate::errors::{convert_error, enqueue_error, report_stuck_port, stuck_open};
 use crate::port_meta::St3215PortMeta;
 use crate::presets::*;
 use crate::protocol;
@@ -12,11 +12,12 @@ use log::{debug, error, info};
 use parking_lot::Mutex;
 use prost::Message;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot, watch, RwLock};
 use tokio_serial::SerialPortBuilderExt;
 use tokio_serial::SerialPortInfo;
 
@@ -24,6 +25,9 @@ pub const ST3215_TIMEOUT_MS: u64 = 20;
 pub const ST3215_COMMAND_TIMEOUT_MS: u64 = 20;
 pub const ST3215_EEPROM_TIMEOUT_MS: u64 = 60;
 pub const ST3215_SLOW_READ_WARN_MS: u128 = 10;
+/// An open that takes longer is reported as stuck. Normal opens take
+/// milliseconds, the slowest one seen 1.2 s.
+const OPEN_STUCK_AFTER: Duration = Duration::from_secs(3);
 
 /// Makes a read on Windows return as soon as any bytes have arrived. mio-serial
 /// sets a 1 ms read-interval timeout, which Windows serial drivers count in
@@ -63,6 +67,49 @@ fn return_reads_on_first_bytes(port: &tokio_serial::SerialStream) -> std::io::Re
     Ok(())
 }
 
+/// Opens the port on a thread of its own: the USB-serial driver may never
+/// return from it, and must not take a tokio worker along. If nobody waits for
+/// the result any more, the thread closes the port again.
+fn start_open(
+    port_name: &str,
+) -> std::io::Result<oneshot::Receiver<tokio_serial::Result<tokio_serial::SerialStream>>> {
+    let builder = tokio_serial::new(port_name, protocol::SUPPORTED_BAUD_RATES[0])
+        .timeout(Duration::from_millis(20));
+    let runtime = tokio::runtime::Handle::current();
+    let (opened_tx, opened_rx) = oneshot::channel();
+    std::thread::Builder::new()
+        .name(format!("st3215-open-{port_name}"))
+        .spawn(move || {
+            // The stream registers with tokio's I/O driver.
+            let _runtime = runtime.enter();
+            let _ = opened_tx.send(builder.open_native_async());
+        })?;
+    Ok(opened_rx)
+}
+
+/// The names in `ports_in_use` besides `port_name`, sorted.
+async fn other_ports(ports_in_use: &RwLock<HashSet<String>>, port_name: &str) -> Vec<String> {
+    let mut others: Vec<String> = ports_in_use.read().await.iter().cloned().collect();
+    others.retain(|name| name != port_name);
+    others.sort();
+    others
+}
+
+/// Waits for `work` however long it takes; runs `on_stuck` once if it has not
+/// ended within `limit`.
+async fn wait_reporting_stuck<T>(
+    work: impl Future<Output = T>,
+    limit: Duration,
+    on_stuck: impl Future<Output = ()>,
+) -> T {
+    tokio::pin!(work);
+    if let Ok(done) = tokio::time::timeout(limit, &mut work).await {
+        return done;
+    }
+    on_stuck.await;
+    work.await
+}
+
 const NO_COMMAND_SEARCH_DELAY_MS: u64 = 500;
 const MIN_TIME_BETWEEN_SEARCHES_MS: u64 = 100;
 pub const MAX_MOTORS_CNT: u8 = 8;
@@ -74,6 +121,8 @@ pub struct St3215Port {
     command_waiting: Arc<AtomicBool>,
     meta: Arc<St3215PortMeta>,
     eeprom_cache: Arc<Mutex<HashMap<u8, Bytes>>>,
+    /// Set to true to end the port worker. Held here so the channel stays open.
+    stop: Arc<watch::Sender<bool>>,
 }
 
 impl St3215Port {
@@ -81,6 +130,7 @@ impl St3215Port {
         port_info: SerialPortInfo,
         com: Arc<ST3215BusCommunicator>,
         bus_info: St3215BusProto,
+        stop: Arc<watch::Sender<bool>>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let meta = St3215PortMeta::new(&bus_info.serial_number, &com).await?;
         Ok(St3215Port {
@@ -90,17 +140,33 @@ impl St3215Port {
             command_waiting: Arc::new(AtomicBool::new(false)),
             meta: Arc::new(meta),
             eeprom_cache: Arc::new(Mutex::new(HashMap::new())),
+            stop,
         })
     }
 
-    pub async fn open(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    /// Opens the port and runs it until it is done with. `ports_in_use` holds the
+    /// names of all ports the driver manages, for the report of a stuck open.
+    pub async fn open(
+        &mut self,
+        ports_in_use: &Arc<RwLock<HashSet<String>>>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let port_name = self.port_info.port_name.clone();
         info!("Attempting to open ST3215 port: {}", port_name);
 
-        let port = match tokio_serial::new(&port_name, protocol::SUPPORTED_BAUD_RATES[0])
-            .timeout(Duration::from_millis(20))
-            .open_native_async()
-        {
+        let started = Instant::now();
+        let opened = wait_reporting_stuck(start_open(&port_name)?, OPEN_STUCK_AFTER, async {
+            let others = other_ports(ports_in_use, &port_name).await;
+            let stuck = stuck_open(&port_name, OPEN_STUCK_AFTER, others);
+            report_stuck_port(&self.com, &self.bus_info, stuck).await;
+        })
+        .await?;
+        if started.elapsed() >= OPEN_STUCK_AFTER {
+            warn!(
+                "ST3215 port {port_name}: the stuck open ended after {:.1} s",
+                started.elapsed().as_secs_f32()
+            );
+        }
+        let port = match opened {
             Ok(p) => p,
             Err(e) => {
                 error!("Failed to open ST3215 port {}: {}", port_name, e);
@@ -112,8 +178,16 @@ impl St3215Port {
         if let Err(e) = return_reads_on_first_bytes(&port) {
             warn!("ST3215 port {port_name}: reads stay slow, timeouts not set: {e}");
         }
+        #[cfg(windows)]
+        let close_guard = match crate::port_close::PortCloseGuard::new(&port, &port_name) {
+            Ok(guard) => Some(guard),
+            Err(e) => {
+                warn!("ST3215 port {port_name}: will be closed on a tokio thread: {e}");
+                None
+            }
+        };
 
-        let (done_tx, mut done_rx) = mpsc::channel::<Result<(), String>>(1);
+        let (done_tx, mut done_rx) = mpsc::channel::<()>(1);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<TxEnvelope>();
         let command_waiting = self.command_waiting.clone();
 
@@ -145,19 +219,44 @@ impl St3215Port {
         let worker_command_waiting = self.command_waiting.clone();
         let meta = self.meta.clone();
         let eeprom_cache = self.eeprom_cache.clone();
+        let stop = self.stop.clone();
+
+        #[cfg(windows)]
+        let ports_in_use = ports_in_use.clone();
 
         tokio::spawn(async move {
-            Self::worker_loop(
+            #[cfg(windows)]
+            let (close_com, close_bus_info) = (com.clone(), bus_info.clone());
+            let port = Self::worker_loop(
                 port,
                 com,
                 bus_info,
-                done_tx,
                 cmd_rx,
                 worker_command_waiting,
                 meta,
                 eeprom_cache,
+                stop,
             )
             .await;
+            // On Windows the close is a call into the USB-serial driver that
+            // must not run on tokio's I/O thread, see port_close.
+            #[cfg(windows)]
+            match close_guard {
+                Some(guard) => {
+                    if !guard.close(port).await {
+                        let name = &close_bus_info.port_name;
+                        let others = other_ports(&ports_in_use, name).await;
+                        let waited = crate::port_close::CLOSE_TIMEOUT;
+                        let stuck = crate::errors::stuck_close(name, waited, others);
+                        report_stuck_port(&close_com, &close_bus_info, stuck).await;
+                    }
+                }
+                None => drop(port),
+            }
+            #[cfg(not(windows))]
+            drop(port);
+            // Only now is the port done with: open() returns.
+            drop(done_tx);
         });
 
         _ = done_rx.recv().await;
@@ -177,12 +276,12 @@ impl St3215Port {
         mut port: tokio_serial::SerialStream,
         com: Arc<ST3215BusCommunicator>,
         bus_info: St3215BusProto,
-        done_tx: mpsc::Sender<Result<(), String>>,
         mut cmd_rx: mpsc::UnboundedReceiver<TxEnvelope>,
         command_waiting: Arc<AtomicBool>,
         meta: Arc<St3215PortMeta>,
         eeprom_cache: Arc<Mutex<HashMap<u8, Bytes>>>,
-    ) {
+        stop: Arc<watch::Sender<bool>>,
+    ) -> tokio_serial::SerialStream {
         let mut last_seen_motors = HashSet::new();
         let mut missing_since: HashMap<u8, Instant> = HashMap::new();
         let mut interval = tokio::time::interval(Duration::from_millis(20));
@@ -190,9 +289,17 @@ impl St3215Port {
 
         let mut last_command_time = Instant::now();
         let mut last_search_time = Instant::now();
+        let mut stop_rx = stop.subscribe();
 
         loop {
+            if *stop_rx.borrow() {
+                info!("ST3215 port worker stopping: {}", bus_info.port_name);
+                break;
+            }
             tokio::select! {
+                // Wakes the loop, which then sees the stop above. `stop` holds
+                // the sender, so the channel is never closed here.
+                _ = stop_rx.changed() => {}
                 Some(command) = cmd_rx.recv() => {
                     command_waiting.store(false, Ordering::SeqCst);
                     last_command_time = Instant::now();
@@ -308,7 +415,7 @@ impl St3215Port {
         }
 
         info!("ST3215 port worker exited: {}", bus_info.port_name);
-        drop(done_tx.send(Ok(())));
+        port
     }
 
     async fn scan_motors(
@@ -1514,5 +1621,43 @@ impl TxEnvelope {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn run(work_ms: u64, limit_ms: u64) -> (u32, u32) {
+        let reports = std::sync::atomic::AtomicU32::new(0);
+        let result = wait_reporting_stuck(
+            async {
+                tokio::time::sleep(Duration::from_millis(work_ms)).await;
+                7
+            },
+            Duration::from_millis(limit_ms),
+            async {
+                reports.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+        (result, reports.into_inner())
+    }
+
+    #[tokio::test]
+    async fn work_in_time_is_not_reported() {
+        assert_eq!(run(1, 2000).await, (7, 0));
+    }
+
+    #[tokio::test]
+    async fn stuck_work_is_reported_once_and_still_awaited() {
+        assert_eq!(run(200, 20).await, (7, 1));
+    }
+
+    #[tokio::test]
+    async fn opening_a_missing_port_fails_and_is_not_stuck() {
+        let opened = start_open("st3215-no-such-port").unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(5), opened).await;
+        assert!(result.unwrap().unwrap().is_err());
     }
 }
