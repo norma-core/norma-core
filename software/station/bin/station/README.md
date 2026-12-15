@@ -664,12 +664,16 @@ A trailing slash is added to the S3 base URL when needed.
 Existing local TCP/WebSocket access and legacy S3 configurations keep working.
 
 A workspace owner can choose **Unlink station** in Cloud. Station checks
-the issuing Cloud origin every 30 seconds. A confirmed release for this
-Mesh ID clears its saved Cloud settings. The Mesh peer list is independent.
+the issuing Cloud origin every 30 seconds. When Cloud confirms a release
+or a deleted, revoked or expired token for this Mesh ID, Station stops
+registration and uploads using that token. It removes the saved `cloud`
+section so you can pair again. Network failures and permission errors
+preserve the pairing. Local queues, Mesh peers and separately configured
+S3 credentials are independent.
 To revoke a proxy's direct Mesh access, restrict the list and restart Station.
 Saving or releasing Cloud settings rewrites the YAML file with owner-only
 permissions and removes comments and formatting.
-After a release, durable queues that uploaded keep their pending files on disk
+After disconnection, durable queues that uploaded keep their pending files on disk
 beyond the disk target until an upload destination is configured again.
 
 Station checks saved YAML changes every few seconds. Rejected settings are

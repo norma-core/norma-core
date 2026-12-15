@@ -33,6 +33,9 @@ enum StationPairResult {
 	SPR_RATE_LIMITED     = 5;
 	SPR_STORAGE_DISABLED = 6;
 	SPR_RELEASED         = 7;
+	// SPA_CHECK echoes the requested Station ID when the token is missing,
+	// revoked or expired. Stop registration and uploads for that credential.
+	SPR_CREDENTIAL_GONE  = 9;
 }
 
 // Start pairing or check a release for the raw 48-byte Station Mesh ID.
