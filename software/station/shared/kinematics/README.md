@@ -5,8 +5,9 @@ queries, and sampled joint-space path checks. It is intended for embedding in
 Station and is currently an experimental standalone library.
 
 🚧 **Full-core formal verification is incomplete.** See the
-[verification status table](#verification-status) below; detailed progress is
-recorded in [research/status.json](research/status.json).
+[verification status table](#verification-status) below. The audit of
+2026-12-05 is recorded in [research/status.json](research/status.json); it
+predates the solver proof, so where the two differ the table is newer.
 
 [🤝 Using the solver](#using-the-solver) · [⚡ Performance](#measured-ik-performance) · [🛠️ Build and test](#build-and-test) ·
 [🧭 Geometry and paths](#geometry-and-paths) · [🔬 Proof status](#verification-status)
@@ -62,9 +63,10 @@ caller: it builds models from URDF, sets up the scene and pairs, and calls all
 three variants.
 
 Which of these guarantees are proved, and which are only tested, is in the
-[verification status table](#verification-status). At present the top-level
-functions `nc_ik_solve`, `nc_motion_check` and `nc_ik_solve_clear` are tested but
-have no proved contract.
+[verification status table](#verification-status). In short: `nc_ik_solve` has a
+proved contract for what `NC_IK_CONVERGED` means. `nc_ik_solve_clear` has one for
+`NC_CLEAR_FOUND` when no start is given. `nc_motion_check`, and with it the
+motion variant of `nc_ik_solve_clear`, is tested but has no proved contract yet.
 
 <a id="measured-ik-performance"></a>
 
@@ -299,7 +301,8 @@ contact returns `NC_PATH_BLOCKED`; insufficient sampling budget returns
 
 ### 🚦 Verification status
 
-**Audited snapshot: 2026-12-05.** ✅ means the listed component's contracts are
+**Audited snapshot: 2026-12-05; the solver, collision-filtered IK and motion
+check rows were updated on 2026-12-15.** ✅ means the listed component's contracts are
 proved under their stated assumptions. It does not mean the whole library is
 verified. 🟡 means partial or conditional coverage; 🚧 means work in progress;
 ⬜ means the required proof is still missing; 📌 marks a trusted assumption.
@@ -310,17 +313,17 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Vector dot product and norm | ✅ Extended ranges proved | **2 functions / 63 obligations** cover larger finite search inputs and a lower bound for nonzero norms; **29 compatibility obligations** retain the previous caller guarantees. Executable code is unchanged. |
 | Rotation-error calculation | ✅ Component proved | **4 functions / 1,229 obligations**, including **1,123** for the rotation helper, establish finite execution, output validation, and memory effects under [explicit math-library assumptions](research/search-math-assumptions.json). Ideal rotation-logarithm accuracy and complete solver acceptance remain outside this component. |
 | Forward kinematics | ✅ Component proved | **35 functions / 3,363 obligations**, including **507** for the forward pass and **127** for the public entry point. A successful call guarantees that the recorded links and tool pose match the computed binary64 transforms. See the [proof scope and assumptions](research/fk-proof-scope.json). |
-| Copying the FK trace to a result | ✅ Helper proved | **1 proof-only helper / 2 obligations** show that equal joint values preserve the FK trace. Proving the solver copies those values and uses this helper correctly remains open. |
-| Preserving model validity | ✅ Mathematical rule proved | **1 new theorem**, using two previously proved rules, shows that unchanged model values retain their validation guarantees. Proving that every solver call preserves those values remains open. |
-| Workspace ranges and input separation | ✅ Rules proved | **6 theorems** establish equivalent array write ranges and separation of target-pose values from FK outputs. The updated FK contracts passed. Solver caller proofs are in progress. |
+| Copying the FK trace to a result | ✅ Helper proved | **1 proof-only helper / 2 obligations** show that equal joint values preserve the FK trace. `nc_ik_solve` now uses it for its converged result; see the solver row. |
+| Preserving model validity | ✅ Mathematical rule proved | **1 new theorem**, using two previously proved rules, shows that unchanged model values retain their validation guarantees. The solver proof shows that `nc_ik_solve` leaves the model unchanged. |
+| Workspace ranges and input separation | ✅ Rules proved | **6 theorems** establish equivalent array write ranges and separation of target-pose values from FK outputs. The updated FK contracts passed, and the solver proof uses them. |
 | Geometry error-budget calculation | ✅ Component proved | **15 functions / 972 obligations** establish the budget updates actually executed for each origin, joint motion, and local transform. |
 | Geometry, FK, and acceptance mathematics | ✅ Theorems proved | **133 Lean theorems**, including dependencies, pass kernel checking. They include conditional chain bounds and the final position/angle theorem in [AcceptanceTrace.lean](research/math/AcceptanceTrace.lean). |
-| Applying FK error bounds at call sites | 🟡 Conditional | The mathematics requires matching FK/budget traces and validated inputs. Proving every caller supplies them remains open. |
+| Applying FK error bounds at call sites | 🟡 Proved for `nc_ik_solve` | The mathematics requires matching FK/budget traces and validated inputs. `nc_ik_solve` is proved to supply them for a converged result. The fast and batch entry points are not proved to. |
 | Acceptance error-bound calculation | ✅ Component proved | **28 functions / 1,718 obligations**, including **819** for the acceptance function, establish its executed trace and returned-bound contracts. The conditional position/angle theorem is linked to that C witness. |
-| Moving the acceptance trace to the result | ✅ Rules proved | **5 theorems** show that the validated error bounds carry over when the solver returns the same joint values and preserves the model and poses. The solver call sites still need to establish those premises. See the [proof scope](research/acceptance-trace-transport.json). |
+| Moving the acceptance trace to the result | ✅ Rules proved | **5 theorems** show that the validated error bounds carry over when the solver returns the same joint values and preserves the model and poses. `nc_ik_solve` is proved to establish those premises. See the [proof scope](research/acceptance-trace-transport.json). |
 | Validator output and acceptance input | ✅ Rules proved | Validated target poses, joint origins, and tool transforms meet the error-bound routine’s numeric domain. CI replays these rules, the acceptance trace transfer, and their dependencies. |
-| Final IK pose acceptance | 🟡 Caller proofs open | The solver must supply matching FK and acceptance traces, validated inputs, and correct tolerance comparisons. Proving all those call sites remains unfinished. |
-| Solver search, statuses, and joint limits | 🟡 Partial | Helper proofs exist; the complete solver proof, including successful results, limits, and status meanings, is still open. |
+| Final IK pose acceptance (`nc_ik_solve`) | ✅ Contract proved | When `nc_ik_solve` returns `NC_IK_CONVERGED`, the returned joints are finite and within the model's limits, the reported errors are within the tolerances, and an FK trace and acceptance trace exist for exactly the returned joint values with the reported errors as their bounds. The Lean theorem in [AcceptanceTrace.lean](research/math/AcceptanceTrace.lean) turns that trace into a bound on the ideal pose error. The C and Lean statements are tied by a [source comparison](research/check_acceptance_math_interface.py), which is a checked correspondence and not one proof across both tools. |
+| Solver search, statuses, and joint limits | 🟡 `nc_ik_solve` proved; fast and batch open | **16,489 obligations** in 170 functions and 67 lemma stages cover `nc_ik_solve` and everything it calls: memory, initialization, finite arithmetic, termination, and the meaning of `NC_IK_CONVERGED` above. The [replay](research/check_solver.py) rejects 20 broken versions; it takes about seven hours and is not in CI. `NC_IK_NO_CONVERGENCE` claims nothing about reachability. `nc_ik_solve_fast` and the four batch functions have no proved contract. |
 | Shape validation | ✅ Helper contract proved | **269 obligations** cover shape bounds, initialized vertex access, and rejection of unsupported meshes. The [scope](research/shape-validation.json) records the verified pose and vector dependencies. |
 | Shape poses from world and link transforms | ✅ Helper contract proved | **77 obligations** cover world-pose copies and link-attached binary64 composition. Public FK also proves finite cached link bounds for the scene caller. See the [proof scope](research/shape-transform.json). |
 | Collision projection arithmetic | ✅ Helpers proved | **136 obligations** cover signed upper addition, bounded dot-product error, and conservative padded projections. The dot product also has an exact binary64 evaluation contract. [CI replay](research/check_projection_arithmetic.py) checks all 34 dot obligations and rejects a wrong-component mutation. |
@@ -355,17 +358,19 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Whole-interval separation theorem | ✅ Lean theorem proved | A strictly positive separating gap at the goal, reduced by both shapes' maximum projected travel, separates the pair throughout the affine joint-space path. The theorem covers stationary and link-attached geometry. See [SweptCertificate.lean](research/math/SweptCertificate.lean). |
 | Row-major projection layout | ✅ Lean theorem proved | The scalar C inequalities for direction, Gram entries, support and radius yield the geometric projection witness once the goal-pose bounds are supplied. See [ProjectionLayout.lean](research/math/ProjectionLayout.lean). |
 | Scene pair coverage | ✅ Lean theorem proved | A certificate for every configured pair implies separation for all those pairs throughout the path. Pair indexes must be in range and distinct. No C function computes this path certificate yet. See [SweptScene.lean](research/math/SweptScene.lean). |
-| Collision-filtered IK (`nc_ik_solve_clear`) | 🟡 Goal choice proved | **621 obligations** in nine functions and their lemmas cover ranking and the choice among solved poses without a motion check. `NC_CLEAR_FOUND` then names a converged result whose listed pairs all have a separation certificate for exactly its joint values. The [replay](research/check_clear.py) rejects four broken versions. The function itself has no proved contract yet: `nc_ik_solve` and `nc_motion_check` have none. |
+| Collision-filtered IK (`nc_ik_solve_clear`) | 🟡 Proved without a start; motion path open | **1,492 of 1,494 obligations** cover the call with no `start` and no `motion_model`. `NC_CLEAR_FOUND` then names a result that has `nc_ik_solve`'s converged guarantee above and whose listed pairs all have a separation certificate for exactly its joint values. The [replay](research/check_clear.py) rejects nine broken versions. It uses two solver lemmas as hypotheses and fails unless a solver replay report for the same sources proves them. The two open obligations are on the path with a `start`: that path claims nothing, because `nc_motion_check` has no contract. |
 | Certified motion method | ✅ Lean theorems proved | **26 theorems** show that intervals whose certified gap exceeds the bounded travel keep every listed pair disjoint from its release point to the goal, and bound the overlap before it. See [MotionCertificate.lean](research/math/MotionCertificate.lean). |
-| Motion check (`nc_motion_check`) | 🟡 Helpers proved | Implements that method. **1,098 obligations** cover path sampling, the travel bound, the interval test, the search for an interval end, and the wrappers that place a shape and project a pair. A C predicate transcribes the Lean interval certificate by hand, and a proved lemma derives it from those facts. The [replay](research/check_motion.py) rejects 18 broken versions. `check_pair` and `nc_motion_check` have no proved contract yet, so nothing shows that the function establishes those facts together. Tests compare the check with dense sampling and include three cases that the previous version wrongly reported clear. The [plan](research/motion-proof-plan.md) lists the remaining C proofs. |
+| Motion check (`nc_motion_check`) | 🟡 Helpers proved | Implements that method. **4,381 obligations** cover path sampling, the travel bound, the interval test, the search for an interval end, the wrappers that place a shape and project a pair, and the four steps of the walk along the path. A C predicate transcribes the Lean interval certificate by hand, and a proved lemma derives it from those facts. The [replay](research/check_motion.py) rejects 40 broken versions. For `check_pair`, the function that walks one pair along the path, a further 278 obligations about sampling and the walk state are proved, and several hundred are not. `check_pair` and `nc_motion_check` therefore have no proved contract, so nothing shows that the function establishes those facts together. Tests compare the check with dense sampling and include three cases that the previous version wrongly reported clear. The [plan](research/motion-proof-plan.md) lists the remaining C proofs. |
 | Sampled path check (`nc_path_check`) | ⬜ Not proved | Does not cover motion between samples; use `nc_motion_check` for that. Clear samples with nonempty collision-pair lists return `NC_PATH_INDETERMINATE`. |
 | Memory, initialization, IEEE arithmetic, and termination | 🟡 Component coverage | These checks are included in the closed C components. Coverage of the entire library is unfinished. |
 | Platform math library | 📌 Trusted assumptions | Bounds for external math functions are documented in [trusted-base.json](proof/trusted-base.json). Their platform implementations are not proved here. |
 | Whole-library CI proof gate | 🔴 Blocked by missing proofs | The gate intentionally fails until all required contracts and obligations are complete. Passing component checks cannot make it green. |
 
-Counts describe audited local research runs recorded in
-[status.json](research/status.json), rather than a passing whole-library CI run.
-Components share helpers, so their counts must not be added together.
+Counts describe local research runs, rather than a passing whole-library CI run.
+Those up to 2026-12-05 are recorded in [status.json](research/status.json); the
+solver, collision-filtered IK and motion check counts come from later replays of
+the scripts linked in their rows. Components share helpers, so their counts must
+not be added together.
 
 🧪 **Platform checks target x86-64.** Native tests, sanitizer runs, and ABI checks
 exercise the compiled library. Independent numerical checks provide additional
@@ -387,9 +392,11 @@ Passing a helper proof or a mathematical theorem is not full-core certification.
 The geometry budget trace has conditional link and endpoint error theorems. The
 acceptance theorem also bounds ideal pose error when supplied with its complete
 trace witness. The C acceptance function establishes that witness, and
-its helper and lemma dependencies are closed. The remaining work includes
-proving that every solver caller supplies matching traces and validated inputs,
-then completing the solver, collision, and path contracts.
+its helper and lemma dependencies are closed. `nc_ik_solve` is proved to
+supply matching traces and validated inputs for a converged result. The
+remaining work is the motion check (`check_pair` and `nc_motion_check`), the
+path of `nc_ik_solve_clear` that uses it, `nc_ik_solve_fast` and the batch
+functions, and `nc_path_check`.
 
 The budget trace has a separate read-only definition check:
 
