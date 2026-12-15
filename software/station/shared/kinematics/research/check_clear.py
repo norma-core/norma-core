@@ -41,7 +41,12 @@ STRATEGY = (HERE / "strategies/clear-check.c", "clear_default")
 IMPORTS = ("solve_converged_result_framed", "solve_converged_result_same")
 # The files that the imported statements and their proofs read, besides
 # headers.
-IMPORT_SOURCES = ("check_solver.py", "check_fk_budget.py", "nc_solver.c", "nc_acceptance.c")
+IMPORT_SOURCES = (
+    "check_solver.py",
+    "check_fk_budget.py",
+    "nc_solver.c",
+    "nc_acceptance.c",
+)
 # The value is the floating-point result that raises an alarm.
 FUNCTIONS = {
     "unit_fraction": "non-finite",
@@ -222,7 +227,9 @@ def solver_evidence(report_path, names, clear_lemmas, solver_text=None):
         return evidence
     report = json.loads(report_path.read_text())
     evidence["report_sha256"] = sha256(report_path)
-    recorded = {relative(path): digest for path, digest in report["input_sha256"].items()}
+    recorded = {
+        relative(path): digest for path, digest in report["input_sha256"].items()
+    }
     checked = [
         name
         for name in current
@@ -237,7 +244,9 @@ def solver_evidence(report_path, names, clear_lemmas, solver_text=None):
     for name in sorted(reached):
         result = report["results"].get(f"lemmas-{owner[name]}")
         if not result or not result.get("passed"):
-            evidence["failures"].append(f"stage lemmas-{owner[name]} not passed for {name}")
+            evidence["failures"].append(
+                f"stage lemmas-{owner[name]} not passed for {name}"
+            )
     return evidence
 
 
