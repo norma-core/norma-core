@@ -307,9 +307,15 @@ jobs:
           name: station-macos-binary-${{ matrix.arch }}
           path: dist-out/*.zip
 
+  # Station for Windows, and the desktop apps for Windows and Linux.
+  build-packages:
+    name: Build packages
+    needs: setup
+    uses: ./.github/workflows/station-packages.yml
+
   create-release:
     name: Create GitHub Release
-    needs: [setup, build-linux, build-macos]
+    needs: [setup, build-linux, build-macos, build-packages]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -328,6 +334,13 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Download packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: station-packages-*
+          path: release-assets
+          merge-multiple: true
+
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -339,7 +352,7 @@ jobs:
           fi
 
           gh release create "$TAG" \
-            release-assets/*.tar.gz release-assets/*.zip \
+            release-assets/*.tar.gz release-assets/*.zip release-assets/*.exe release-assets/*.AppImage \
             --repo "${{ github.repository }}" \
             --title "$TAG" \
             --target "${{ github.sha }}" \

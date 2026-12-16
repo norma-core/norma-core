@@ -1,0 +1,170 @@
+name: Station Packages
+
+# The files that need no installation: Station for Windows, and the Station and
+# Cockpit desktop apps for Windows and Linux. The Station Release workflow calls
+# this one and attaches its artifacts to the release; a pull request that touches
+# the packaging runs it too, and its artifacts are there to download and try.
+#
+# The apps for macOS are not built here: they are signed and notarised with a
+# certificate this workflow does not have.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/station-packages.yml"
+      - ".cargo/**"
+      - "software/station/bin/station/build.rs"
+      - "software/station/bin/station/src/main.rs"
+      - "software/station/clients/station-app/**"
+      - "!software/station/clients/station-app/**/*.md"
+      - "software/station/clients/station-cockpit/electron-builder.yml"
+      - "software/station/clients/station-cockpit/package.json"
+      - "software/station/clients/station-cockpit/package-lock.json"
+  # The base branches seed the cargo cache that pull requests read.
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/station-packages.yml"
+      - ".cargo/**"
+      - "software/station/bin/station/build.rs"
+      - "software/station/bin/station/src/main.rs"
+      - "software/station/clients/station-app/**"
+      - "!software/station/clients/station-app/**/*.md"
+      - "software/station/clients/station-cockpit/electron-builder.yml"
+      - "software/station/clients/station-cockpit/package.json"
+      - "software/station/clients/station-cockpit/package-lock.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Called by a release, github.workflow is the release's name, so the two never wait for each other.
+  group: ${{ github.workflow }}-packages-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: "22"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }} amd64)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-latest
+            script: package:win
+            binary: station.exe
+            extension: exe
+          - os: linux
+            # Not the latest: station inside the AppImage needs the glibc it was built with, or a newer one.
+            runner: ubuntu-22.04
+            script: package:linux
+            binary: station
+            extension: AppImage
+    defaults:
+      run:
+        shell: bash
+        working-directory: software/station/clients
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: |
+            software/station/clients/station-client/package-lock.json
+            software/station/clients/station-viewer/package-lock.json
+            software/station/clients/station-app/package-lock.json
+            software/station/clients/station-cockpit/package-lock.json
+
+      - name: Setup protoc
+        uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.99.0
+
+      - name: Install native build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev
+
+      # The runner comes with LLVM, whose libclang bindgen loads. NASM is not
+      # needed on Windows (see the station README).
+      - name: Install native build dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          test -f '/c/Program Files/LLVM/bin/libclang.dll'
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # The cockpit builds the client from source, and the Station app holds the
+      # viewer, so all four are installed.
+      - name: Install dependencies
+        run: |
+          for package in station-client station-viewer station-app station-cockpit; do
+            (cd "$package" && npm ci)
+          done
+
+      # The repository's npm settings do not run install scripts, so the
+      # Electron runtime is fetched explicitly.
+      - name: Install the Electron runtimes
+        run: |
+          for package in station-app station-cockpit; do
+            (cd "$package" && npm run install:electron)
+          done
+
+      - name: Package the Station app (viewer + station + app)
+        run: npm run ${{ matrix.script }} -- --publish never
+        working-directory: software/station/clients/station-app
+
+      - name: Package the Cockpit app
+        run: npm run ${{ matrix.script }} -- --publish never
+        working-directory: software/station/clients/station-cockpit
+
+      # Started with no devices, station has to serve the Web UI, and to end by
+      # itself, with no error, once its standard input is closed.
+      - name: Start and stop station
+        working-directory: ${{ runner.temp }}
+        env:
+          STATION: ${{ github.workspace }}/target/release/${{ matrix.binary }}
+        run: |
+          mkdir station-start && cd station-start
+          printf 'drivers:\n  system-info: false\n  usb-video:\n    enabled: false\n  st3215:\n    enabled: false\ninference: []\n' > station.yaml
+          "$STATION" --version
+          sleep 20 | "$STATION" --web 127.0.0.1:18889 --tcp 127.0.0.1:18888 --stop-on-stdin-close &
+          station=$!
+          curl --silent --show-error --fail --output /dev/null --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:18889/
+          wait "$station"
+
+      - name: Collect the files
+        run: |
+          out="$GITHUB_WORKSPACE/dist-out"
+          mkdir -p "$out"
+          cp station-app/release/*.${{ matrix.extension }} "$out/station-app-${{ matrix.os }}-amd64.${{ matrix.extension }}"
+          cp station-cockpit/release/*.${{ matrix.extension }} "$out/cockpit-app-${{ matrix.os }}-amd64.${{ matrix.extension }}"
+          if [ "$RUNNER_OS" = Windows ]; then
+            (cd "$GITHUB_WORKSPACE/target/release" && 7z a "$out/station-windows-amd64.zip" station.exe)
+          fi
+          ls -l "$out"
+
+      - name: Upload the files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: station-packages-${{ matrix.os }}
+          path: dist-out/*
+          if-no-files-found: error
+          retention-days: 14
+          # The files are compressed already.
+          compression-level: 0
