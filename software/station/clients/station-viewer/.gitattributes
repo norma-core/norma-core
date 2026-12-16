@@ -3,6 +3,7 @@
 # have these files as committed, so Git never converts their line endings (Git
 # for Windows would otherwise write CRLF, and some models are committed CRLF).
 *.urdf -text
+*.collision.json -text
 /src/assets-manifest.json -text
 /src/api/proto.js -text
 /src/api/proto.d.ts -text
