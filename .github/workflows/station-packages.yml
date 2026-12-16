@@ -1,0 +1,140 @@
+name: Station Packages
+
+# Called by Station Release, and run for pull requests that touch the packaging.
+# The macOS apps need a certificate this workflow does not have.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/station-packages.yml"
+      - ".cargo/**"
+      - "software/station/bin/station/build.rs"
+      - "software/station/bin/station/src/main.rs"
+      - "software/station/clients/station-app/**"
+      - "!software/station/clients/station-app/**/*.md"
+      - "software/station/clients/station-cockpit/electron-builder.yml"
+      - "software/station/clients/station-cockpit/package.json"
+      - "software/station/clients/station-cockpit/package-lock.json"
+  # The base branches seed the cargo cache that pull requests read.
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/station-packages.yml"
+      - ".cargo/**"
+      - "software/station/bin/station/build.rs"
+      - "software/station/bin/station/src/main.rs"
+      - "software/station/clients/station-app/**"
+      - "!software/station/clients/station-app/**/*.md"
+      - "software/station/clients/station-cockpit/electron-builder.yml"
+      - "software/station/clients/station-cockpit/package.json"
+      - "software/station/clients/station-cockpit/package-lock.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  # A called workflow has the caller's name, so a release and a pull request never wait for each other.
+  group: ${{ github.workflow }}-packages-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: "22"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Package (windows amd64)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: software/station/clients
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: |
+            software/station/clients/station-client/package-lock.json
+            software/station/clients/station-viewer/package-lock.json
+            software/station/clients/station-app/package-lock.json
+            software/station/clients/station-cockpit/package-lock.json
+
+      - name: Setup protoc
+        uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.99.0
+
+      # The runner comes with LLVM, whose libclang bindgen loads. NASM is not
+      # needed (see the station README).
+      - name: Find libclang
+        run: |
+          test -f '/c/Program Files/LLVM/bin/libclang.dll'
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # The cockpit builds the client from source, and the Station app holds the
+      # viewer, so all four are installed.
+      - name: Install dependencies
+        run: |
+          for package in station-client station-viewer station-app station-cockpit; do
+            (cd "$package" && npm ci)
+          done
+
+      # The repository's npm settings do not run install scripts, so the
+      # Electron runtime is fetched explicitly.
+      - name: Install the Electron runtimes
+        run: |
+          for package in station-app station-cockpit; do
+            (cd "$package" && npm run install:electron)
+          done
+
+      - name: Package the Station app (viewer + station + app)
+        run: npm run package:win -- --publish never
+        working-directory: software/station/clients/station-app
+
+      - name: Package the Cockpit app
+        run: npm run package:win -- --publish never
+        working-directory: software/station/clients/station-cockpit
+
+      - name: Start and stop station
+        working-directory: ${{ runner.temp }}
+        env:
+          STATION: ${{ github.workspace }}/target/release/station.exe
+        run: |
+          mkdir station-start && cd station-start
+          printf 'drivers:\n  system-info: false\n  usb-video:\n    enabled: false\n  st3215:\n    enabled: false\ninference: []\n' > station.yaml
+          "$STATION" --version
+          sleep 20 | "$STATION" --web 127.0.0.1:18889 --tcp 127.0.0.1:18888 --stop-on-stdin-close &
+          station=$!
+          curl --silent --show-error --fail --output /dev/null --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:18889/
+          wait "$station"
+
+      - name: Collect the files
+        run: |
+          out="$GITHUB_WORKSPACE/dist-out"
+          mkdir -p "$out"
+          cp station-app/release/*.exe "$out/station-app-windows-amd64.exe"
+          cp station-cockpit/release/*.exe "$out/cockpit-app-windows-amd64.exe"
+          (cd "$GITHUB_WORKSPACE/target/release" && 7z a "$out/station-windows-amd64.zip" station.exe)
+          ls -l "$out"
+
+      - name: Upload the files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: station-packages-windows
+          path: dist-out/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

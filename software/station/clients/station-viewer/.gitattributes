@@ -1,0 +1,7 @@
+# The models are hashed into src/assets-manifest.json, and the build writes the
+# other files with LF: Git must not convert their line endings.
+*.urdf -text
+*.collision.json -text
+/src/assets-manifest.json -text
+/src/api/proto.js -text
+/src/api/proto.d.ts -text

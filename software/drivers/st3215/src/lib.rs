@@ -7,6 +7,8 @@ pub mod st3215_proto {
 
 mod driver;
 mod port;
+#[cfg(windows)]
+mod port_close;
 mod port_meta;
 
 mod auto_calibrate;

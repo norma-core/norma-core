@@ -1,4 +1,6 @@
-use crate::sysinfo_proto::sysinfo::{PowerSource, PowerSourceAttribute};
+use crate::sysinfo_proto::sysinfo::PowerSource;
+#[cfg(target_os = "linux")]
+use crate::sysinfo_proto::sysinfo::PowerSourceAttribute;
 
 #[cfg(target_os = "linux")]
 mod bq24190;

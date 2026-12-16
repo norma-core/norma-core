@@ -4,7 +4,7 @@ use bytes::Bytes;
 use station_iface::StationEngine;
 use std::ffi::{CStr, CString};
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, broadcast};
@@ -59,6 +59,38 @@ fn usb_ids(link: &str) -> (u32, u32) {
     (hex("vid_"), hex("pid_"))
 }
 
+/// Why a camera is not recorded, or None. `in_pc` says whether it is part of this
+/// computer: 1 yes, 0 no, negative unknown.
+fn skip_reason(link: &str, in_pc: impl FnOnce() -> i32) -> Option<&'static str> {
+    // Media Foundation also lists software cameras: Phone Link and other virtual
+    // cameras (\\?\swd#...), network cameras, and built-in MIPI sensors.
+    if !link.to_ascii_lowercase().starts_with(r"\\?\usb#") {
+        return Some("not a USB camera (virtual, network or built-in sensor)");
+    }
+    match in_pc() {
+        1 => Some("built into this computer"),
+        // Unknown keeps the camera.
+        code => {
+            if code < 0 {
+                log::debug!(
+                    "Cannot tell whether {link} is built in: CONFIGRET {}",
+                    -code
+                );
+            }
+            None
+        }
+    }
+}
+
+fn log_skip_once(name: &str, link: &str, reason: &str) {
+    static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !logged.iter().any(|l| l == link) {
+        log::info!("Skipping camera {name} ({link}): {reason}");
+        logged.push(link.to_string());
+    }
+}
+
 fn list_cameras() -> Vec<usbvideo::Camera> {
     let _mf = match MfThread::new() {
         Ok(mf) => mf,
@@ -74,12 +106,36 @@ fn list_cameras() -> Vec<usbvideo::Camera> {
         log::warn!("Failed to list cameras: 0x{:08X}", n as u32);
         return vec![];
     }
-    devices
+    let mut links = Vec::new();
+    let cameras = devices
         .iter()
         .take(n as usize)
+        .filter(|d| {
+            let link = c_str(&d.id);
+            let in_pc = || {
+                let Ok(id) = CString::new(link.as_str()) else {
+                    return -1;
+                };
+                // SAFETY: id is NUL-terminated.
+                unsafe { ffi::nc_mf_in_pc(id.as_ptr()) }
+            };
+            match skip_reason(&link, in_pc) {
+                Some(reason) => {
+                    log_skip_once(&c_str(&d.name), &link, reason);
+                    false
+                }
+                None => true,
+            }
+        })
         .map(|d| {
-            let unique_id = c_str(&d.id);
-            let (vendor_id, product_id) = usb_ids(&unique_id);
+            let link = c_str(&d.id);
+            let (vendor_id, product_id) = usb_ids(&link);
+            let unique_id = match port_id(&link, &location(&link), vendor_id, product_id) {
+                // Should two cameras ever get one id, the later keeps its link.
+                Some(id) if !links.iter().any(|(known, _)| *known == id) => id,
+                _ => link.clone(),
+            };
+            links.push((unique_id.clone(), link));
             usbvideo::Camera {
                 vendor_id,
                 product_id,
@@ -88,11 +144,99 @@ fn list_cameras() -> Vec<usbvideo::Camera> {
                 ..Default::default()
             }
         })
-        .collect()
+        .collect();
+    *LINKS.lock().unwrap_or_else(PoisonError::into_inner) = links;
+    cameras
+}
+
+/// Each listed camera's id with the symbolic link Media Foundation opens it by.
+static LINKS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// The symbolic link behind a camera id; an id that is itself a link is returned.
+fn link_for(unique_id: &str) -> String {
+    LINKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(id, _)| id == unique_id)
+        .map_or_else(|| unique_id.to_string(), |(_, link)| link.clone())
+}
+
+/// Windows' location paths of the camera joined by '|', or "".
+fn location(link: &str) -> String {
+    let Ok(id) = CString::new(link) else {
+        return String::new();
+    };
+    let mut out = [0 as std::os::raw::c_char; 4096];
+    // SAFETY: id is NUL-terminated and out holds out.len() bytes.
+    let r = unsafe { ffi::nc_mf_location(id.as_ptr(), out.as_mut_ptr(), out.len() as i32) };
+    if r < 0 {
+        log::debug!("No location for {link}: CONFIGRET {}", -r);
+        return String::new();
+    }
+    c_str(&out)
+}
+
+/// An id that stays the same while the camera stays in its USB port:
+/// `cxhc3-1.4.3-328f:0073` is a 328f:0073 camera on ports 1, 4, 3 of controller XHC3.
+/// `PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)` in
+/// `locations` gives the ports, `ACPI(_SB_)#...#ACPI(XHC3)#ACPI(RHUB)#...` the
+/// controller. One without a firmware name is written by its PCI path
+/// (`c0803.0003`). A second video interface gets `-mi2`.
+fn port_id(link: &str, locations: &str, vendor_id: u32, product_id: u32) -> Option<String> {
+    let mut pci = Vec::new();
+    let mut ports = Vec::new();
+    let mut interface = 0u32;
+    let mut firmware_name = None;
+    for path in locations.split('|') {
+        let segments: Vec<(&str, &str)> = path
+            .split('#')
+            .filter_map(|s| s.strip_suffix(')')?.split_once('('))
+            .collect();
+        if path.starts_with("PCIROOT(") && ports.is_empty() {
+            let mut in_usb = false;
+            for &(name, value) in &segments {
+                match name {
+                    "PCIROOT" if value != "0" => pci.push(format!("{value}:")),
+                    "PCI" if !in_usb => pci.push(value.to_ascii_lowercase()),
+                    "USBROOT" => in_usb = true,
+                    "USB" if in_usb => ports.push(value.to_string()),
+                    "USBMI" if in_usb => interface = value.parse().unwrap_or(0),
+                    _ => {}
+                }
+            }
+        } else if path.starts_with("ACPI(") {
+            // The controller is the ACPI device that holds the root hub.
+            if let Some(at) = segments
+                .iter()
+                .position(|&(n, v)| n == "ACPI" && v == "RHUB")
+            {
+                firmware_name = at.checked_sub(1).map(|i| segments[i].1);
+            }
+        }
+    }
+    if pci.is_empty() || ports.is_empty() || vendor_id == 0 {
+        log::debug!("No port id for {link} from locations {locations:?}");
+        return None;
+    }
+    // ACPI names are four characters, padded with '_'.
+    let name = firmware_name
+        .map(|n| n.trim_end_matches('_').to_ascii_lowercase())
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric()));
+    let controller = name.unwrap_or_else(|| pci.join(".").replace(":.", ":"));
+    let mi = if interface > 0 {
+        format!("-mi{interface}")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "c{controller}-{}-{vendor_id:04x}:{product_id:04x}{mi}",
+        ports.join(".")
+    ))
 }
 
 fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
-    let Ok(id) = CString::new(camera.unique_id.clone()) else {
+    let Ok(id) = CString::new(link_for(&camera.unique_id)) else {
         return vec![];
     };
     let _mf = match MfThread::new() {
@@ -110,18 +254,31 @@ fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
         );
         return vec![];
     }
-    formats
+    let offered = &formats[..n as usize];
+    let usable: Vec<_> = offered
         .iter()
-        .take(n as usize)
         // Only what the converters take, and not YV12, which they would read as I420 with U
-        // and V swapped; H264 and NV12 are offered by some cameras too.
+        // and V swapped.
         .filter(|f| {
             f.fourcc != u32::from_be_bytes(*b"YV12")
-                && FourCCFormat::from_fourcc_u32(f.fourcc).is_some()
+                && FourCCFormat::from_fourcc_u32(station_fourcc(f.fourcc)).is_some()
                 && f.width > 0
         })
+        .collect();
+    if usable.is_empty() && !offered.is_empty() {
+        let mut names: Vec<String> = offered.iter().map(|f| fourcc_name(f.fourcc)).collect();
+        names.sort();
+        names.dedup();
+        log::warn!(
+            "Camera {} offers only formats station cannot read: {}",
+            camera.unique_id,
+            names.join(", ")
+        );
+    }
+    usable
+        .into_iter()
         .map(|f| usbvideo::CameraFormat {
-            fourcc: f.fourcc,
+            fourcc: station_fourcc(f.fourcc),
             index: f.index,
             width: f.width,
             height: f.height,
@@ -135,49 +292,43 @@ fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
         .collect()
 }
 
-/// An open capture; the pointer is taken out before it is closed so the
-/// watchdog never interrupts a freed one.
-struct Open(Mutex<Option<*mut ffi::Capture>>);
-
-// SAFETY: Media Foundation sources are free-threaded, and the pointer is only
-// used under the mutex or by the thread that owns the capture.
-unsafe impl Send for Open {}
-unsafe impl Sync for Open {}
-
-impl Open {
-    fn take(&self) -> Option<*mut ffi::Capture> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-
-    fn interrupt(&self) {
-        if let Some(c) = *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
-            // SAFETY: c is open while it is in the mutex.
-            let hr = unsafe { ffi::nc_mf_interrupt(c) };
-            if hr < 0 {
-                log::error!("Failed to stop a blocked camera read: 0x{:08X}", hr as u32);
-            }
-        }
+/// NV12 has the layout of 420v. Mapped here, not in the shared converters, as libuvc
+/// on Linux cannot capture NV12.
+fn station_fourcc(fourcc: u32) -> u32 {
+    if fourcc == u32::from_be_bytes(*b"NV12") {
+        u32::from_be_bytes(*b"420v")
+    } else {
+        fourcc
     }
 }
 
-/// Stops the watchdog and closes the capture when the capture ends, unwinding
-/// included; declared after the MfThread, so it drops first.
-struct Teardown {
-    open: Arc<Open>,
-    done: Arc<AtomicBool>,
-    watchdog: Option<std::thread::JoinHandle<()>>,
+/// RGB subtypes are not FOURCC-based: the shim gives their D3DFORMAT number.
+fn fourcc_name(fourcc: u32) -> String {
+    match fourcc {
+        0 => return "an unknown format".to_string(),
+        20 => return "RGB24".to_string(),
+        21 => return "ARGB32".to_string(),
+        22 => return "RGB32".to_string(),
+        23 => return "RGB565".to_string(),
+        24 => return "RGB555".to_string(),
+        _ => {}
+    }
+    let b = fourcc.to_be_bytes();
+    if b.iter().all(|c| c.is_ascii_graphic() || *c == b' ') {
+        String::from_utf8_lossy(&b).trim_end().to_string()
+    } else {
+        format!("0x{fourcc:08X}")
+    }
 }
 
-impl Drop for Teardown {
+/// Closes the capture when it ends, unwinding included; declared after the
+/// MfThread, so it drops first.
+struct Open(*mut ffi::Capture);
+
+impl Drop for Open {
     fn drop(&mut self) {
-        self.done.store(true, Ordering::Release);
-        if let Some(watchdog) = self.watchdog.take() {
-            let _ = watchdog.join();
-        }
-        if let Some(c) = self.open.take() {
-            // SAFETY: the watchdog has exited, so nothing else uses c.
-            unsafe { ffi::nc_mf_close(c) };
-        }
+        // SAFETY: the pointer came from nc_mf_open and is closed only here.
+        unsafe { ffi::nc_mf_close(self.0) };
     }
 }
 
@@ -306,7 +457,14 @@ fn capture<K: StationEngine + Send + Sync>(
             ));
         }
     };
-    let Ok(id) = CString::new(camera.unique_id.clone()) else {
+    // A format command does not stop the driver: the capture ends itself.
+    if tracker.format_revision(&camera.unique_id) != format_revision {
+        return CaptureResult {
+            has_frames: false,
+            error_message: None,
+        };
+    }
+    let Ok(id) = CString::new(link_for(&camera.unique_id)) else {
         return failed(format!("Camera id has a NUL: {}", camera.unique_id));
     };
     let mut err = 0;
@@ -318,65 +476,31 @@ fn capture<K: StationEngine + Send + Sync>(
             camera.unique_id, err as u32
         ));
     }
-    let open = Arc::new(Open(Mutex::new(Some(c))));
+    let _open = Open(c);
 
-    // ReadSample blocks, so stop and a camera that sends nothing are noticed here.
-    let start = Instant::now();
-    let last_frame_ms = Arc::new(AtomicU64::new(0));
-    let has_frames = Arc::new(AtomicBool::new(false));
-    let timed_out = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicBool::new(false));
-    let watchdog = {
-        let (open, last_frame_ms, has_frames, timed_out, done, stop) = (
-            open.clone(),
-            last_frame_ms.clone(),
-            has_frames.clone(),
-            timed_out.clone(),
-            done.clone(),
-            stop.clone(),
-        );
-        std::thread::spawn(move || {
-            // The interrupt is a COM call too.
-            let _mf = MfThread::new();
-            while !done.load(Ordering::Acquire) {
-                let idle = (start.elapsed().as_millis() as u64)
-                    .saturating_sub(last_frame_ms.load(Ordering::Acquire));
-                let limit = if has_frames.load(Ordering::Acquire) {
-                    300_000
-                } else {
-                    5_000
-                };
-                let late = idle > limit;
-                if stop.load(Ordering::Acquire) || late {
-                    timed_out.store(late, Ordering::Release);
-                    open.interrupt();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        })
-    };
-    let _teardown = Teardown {
-        open,
-        done,
-        watchdog: Some(watchdog),
-    };
-
+    // nc_mf_read returns at least every 100 ms. A read blocked in Media Foundation
+    // cannot be ended from another thread.
+    let mut last_frame = Instant::now();
     let mut frame_index = 0u64;
     let mut error_message = None;
     loop {
         let mut frame = ffi::Frame::default();
-        // SAFETY: c stays open until _teardown drops.
+        // SAFETY: c stays open until _open drops.
         let rc = unsafe { ffi::nc_mf_read(c, &mut frame) };
         if stop.load(Ordering::Acquire) {
             log::info!("Stop signal received for camera {}", camera.unique_id);
             break;
         }
-        if rc == 1 {
+        if tracker.format_revision(&camera.unique_id) != format_revision {
+            log::info!("Format command received for camera {}", camera.unique_id);
+            break;
+        }
+        let limit = Duration::from_secs(if frame_index > 0 { 300 } else { 5 });
+        if rc == 1 && last_frame.elapsed() <= limit {
             continue;
         }
         if rc != 0 {
-            error_message = Some(if !timed_out.load(Ordering::Acquire) {
+            error_message = Some(if rc != 1 {
                 format!("Camera read failed: 0x{:08X}", rc as u32)
             } else if frame_index > 0 {
                 "No frames received for 5 minutes".to_string()
@@ -390,10 +514,11 @@ fn capture<K: StationEngine + Send + Sync>(
             );
             break;
         }
-        last_frame_ms.store(start.elapsed().as_millis() as u64, Ordering::Release);
-        has_frames.store(true, Ordering::Release);
-        let Some(fourcc) = FourCCFormat::from_fourcc_u32(frame.fourcc) else {
-            error_message = Some(format!("Unsupported FourCC 0x{:08X}", frame.fourcc));
+        last_frame = Instant::now();
+        let Some(fourcc) = FourCCFormat::from_fourcc_u32(station_fourcc(frame.fourcc)) else {
+            let message = format!("Unsupported FourCC {}", fourcc_name(frame.fourcc));
+            log::warn!("Capture for camera {} ended: {message}", camera.unique_id);
+            error_message = Some(message);
             break;
         };
         // SAFETY: the shim holds len bytes at data until the next read.
@@ -424,5 +549,133 @@ fn capture<K: StationEngine + Send + Sync>(
     CaptureResult {
         has_frames: frame_index > 0,
         error_message,
+    }
+}
+
+#[cfg(test)]
+mod port_id_tests {
+    use super::port_id;
+
+    // As Windows reported them for a camera behind a hub on an ASUS laptop.
+    const CAMERA: &str = "PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)|\
+        ACPI(_SB_)#ACPI(PCI0)#ACPI(GPPC)#ACPI(XHC3)#ACPI(RHUB)#ACPI(PRT1)#USB(4)#USB(3)#USBMI(0)";
+
+    #[test]
+    fn reads_from_controller_to_camera() {
+        assert_eq!(
+            port_id("link", CAMERA, 0x328f, 0x0073).as_deref(),
+            Some("cxhc3-1.4.3-328f:0073")
+        );
+    }
+
+    #[test]
+    fn another_port_is_another_camera() {
+        let other = CAMERA.replacen("USB(3)#USBMI", "USB(2)#USBMI", 1);
+        assert_ne!(
+            port_id("link", CAMERA, 0x328f, 0x73),
+            port_id("link", &other, 0x328f, 0x73)
+        );
+    }
+
+    #[test]
+    fn the_same_port_on_another_controller_is_another_camera() {
+        let other = CAMERA
+            .replace("XHC3", "XHC1")
+            .replace("PCI(0803)#PCI(0003)", "PCI(0801)#PCI(0004)");
+        assert_ne!(
+            port_id("link", CAMERA, 0x328f, 0x73),
+            port_id("link", &other, 0x328f, 0x73)
+        );
+    }
+
+    #[test]
+    fn controllers_that_share_a_number_are_two_controllers() {
+        let ehci = CAMERA.replace("XHC3", "EHC1");
+        let xhci = CAMERA.replace("XHC3", "XHC1");
+        assert_eq!(
+            port_id("link", &ehci, 0x328f, 0x73).as_deref(),
+            Some("cehc1-1.4.3-328f:0073")
+        );
+        assert_ne!(
+            port_id("link", &ehci, 0x328f, 0x73),
+            port_id("link", &xhci, 0x328f, 0x73)
+        );
+    }
+
+    #[test]
+    fn an_unnamed_controller_is_written_by_its_pci_path() {
+        let pci_only = CAMERA.split('|').next().unwrap();
+        assert_eq!(
+            port_id("link", pci_only, 0x328f, 0x73).as_deref(),
+            Some("c0803.0003-1.4.3-328f:0073")
+        );
+    }
+
+    #[test]
+    fn a_second_video_interface_gets_its_own_id() {
+        let second = CAMERA.replace("USBMI(0)", "USBMI(2)");
+        assert_eq!(
+            port_id("link", &second, 0x328f, 0x73).as_deref(),
+            Some("cxhc3-1.4.3-328f:0073-mi2")
+        );
+    }
+
+    #[test]
+    fn no_id_without_a_usb_location() {
+        assert_eq!(port_id("link", "", 0x328f, 0x73), None);
+        assert_eq!(
+            port_id("link", "ACPI(_SB_)#ACPI(PCI0)#ACPI(XHC1)", 0x328f, 0x73),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{skip_reason, station_fourcc};
+    use crate::converters::FourCCFormat;
+
+    #[test]
+    fn names_formats_station_cannot_read() {
+        assert_eq!(super::fourcc_name(22), "RGB32");
+        assert_eq!(super::fourcc_name(u32::from_be_bytes(*b"H264")), "H264");
+        assert_eq!(super::fourcc_name(0), "an unknown format");
+    }
+
+    #[test]
+    fn reads_nv12_as_420v() {
+        let nv12 = u32::from_be_bytes(*b"NV12");
+        assert_eq!(
+            FourCCFormat::from_fourcc_u32(station_fourcc(nv12)),
+            Some(FourCCFormat::Yuv420v)
+        );
+        let mjpg = u32::from_be_bytes(*b"MJPG");
+        assert_eq!(station_fourcc(mjpg), mjpg);
+    }
+
+    // Symbolic links as Media Foundation reported them on an ASUS laptop.
+    const BUILT_IN: &str = r"\\?\usb#vid_3277&pid_0059&mi_00#7&17e4d989&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+    const PLUGGED_IN: &str = r"\\?\usb#vid_328f&pid_0073&mi_00#7&4bc4be7&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+    const PHONE: &str = r"\\?\swd#vcamdevapi#b9f1253c9ea63b30#{e5323777-f976-4f5b-9b55-b94699c46e44}\{fcebba03-9d13-4c13-9940-cc84fcd132d1}";
+
+    #[test]
+    fn records_a_plugged_in_usb_camera() {
+        assert_eq!(skip_reason(PLUGGED_IN, || 0), None);
+    }
+
+    #[test]
+    fn skips_a_camera_built_into_the_computer() {
+        assert!(skip_reason(BUILT_IN, || 1).is_some());
+    }
+
+    #[test]
+    fn skips_a_virtual_camera_without_asking_windows() {
+        assert!(skip_reason(PHONE, || panic!("only USB cameras are looked up")).is_some());
+    }
+
+    #[test]
+    fn keeps_a_usb_camera_windows_cannot_place() {
+        // CR_NO_SUCH_VALUE: dropping a camera on a failed lookup would lose a real one.
+        assert_eq!(skip_reason(BUILT_IN, || -0x25), None);
     }
 }

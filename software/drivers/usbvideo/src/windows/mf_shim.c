@@ -7,11 +7,17 @@
 #include <mfidl.h>
 #include <mferror.h>
 #include <mfreadwrite.h>
+#include <cfgmgr32.h>
 #include <stdint.h>
 #include <string.h>
+/* After every other header: defines the DEVPKEYs here rather than linking them. */
+#include <initguid.h>
+#include <devpkey.h>
 
 #define NC_MF_ID_MAX 512
 #define NC_MF_NAME_MAX 256
+/* The longest nc_mf_read waits for a frame. */
+#define NC_MF_READ_WAIT_MS 100
 
 struct nc_mf_device {
 	char id[NC_MF_ID_MAX];
@@ -35,9 +41,23 @@ struct nc_mf_frame {
 	uint32_t fourcc;
 };
 
+/* Counted apart from the capture: the reader can still call it while the capture closes. */
+struct nc_mf_callback {
+	IMFSourceReaderCallback iface;
+	LONG refs;
+	CRITICAL_SECTION lock;
+	HANDLE ready;
+	int has;
+	HRESULT hr;
+	DWORD flags;
+	IMFSample *sample;
+};
+
 struct nc_mf_capture {
 	IMFSourceReader *reader;
 	IMFMediaSource *source;
+	struct nc_mf_callback *callback;
+	int pending;
 	IMFMediaBuffer *buffer;
 	BYTE *packed;
 	DWORD packed_cap;
@@ -73,8 +93,8 @@ nc_mf_thread_done(void)
 	CoUninitialize();
 }
 
-/* The fourcc as its four bytes read big-endian, as usbvideo stores it; 0 for
- * a subtype that is not FOURCC-based (RGB24, RGB32 and the like). */
+/* The fourcc read big-endian, as usbvideo stores it. A subtype that is not
+ * FOURCC-based (RGB24 and the like) gives its D3DFORMAT number, any other 0. */
 static uint32_t
 nc_mf_fourcc(const GUID *subtype)
 {
@@ -82,8 +102,10 @@ nc_mf_fourcc(const GUID *subtype)
 	uint32_t d1 = (uint32_t)g.Data1;
 
 	g.Data1 = 0;
-	if (!IsEqualGUID(&g, &nc_mf_base) || d1 < 0x20202020u)
+	if (!IsEqualGUID(&g, &nc_mf_base))
 		return 0;
+	if (d1 < 0x20202020u)
+		return d1;
 	return (d1 & 0xffu) << 24 | ((d1 >> 8) & 0xffu) << 16 | ((d1 >> 16) & 0xffu) << 8 |
 	    (d1 >> 24);
 }
@@ -153,6 +175,77 @@ nc_mf_list(struct nc_mf_device *out, int cap)
 	return n;
 }
 
+static CONFIGRET
+nc_mf_devnode(const char *id, DEVINST *dev)
+{
+	WCHAR link[NC_MF_ID_MAX], instance[MAX_DEVICE_ID_LEN];
+	DEVPROPTYPE type;
+	ULONG size = sizeof(instance);
+	CONFIGRET cr;
+
+	if (MultiByteToWideChar(CP_UTF8, 0, id, -1, link, NC_MF_ID_MAX) == 0)
+		return CR_INVALID_DATA;
+	cr = CM_Get_Device_Interface_PropertyW(link, &DEVPKEY_Device_InstanceId, &type,
+	    (PBYTE)instance, &size, 0);
+	if (cr == CR_SUCCESS && type != DEVPROP_TYPE_STRING)
+		cr = CR_INVALID_DATA;
+	if (cr == CR_SUCCESS)
+		cr = CM_Locate_DevNodeW(dev, instance, CM_LOCATE_DEVNODE_NORMAL);
+	return cr;
+}
+
+/* The camera's location paths, joined by '|': the USB controller and the ports
+ * up to it. 0, or a negative CONFIGRET. */
+int
+nc_mf_location(const char *id, char *out, int cap)
+{
+	WCHAR paths[2048];
+	DEVPROPTYPE type;
+	ULONG size = sizeof(paths) - 2 * sizeof(WCHAR);
+	DEVINST dev;
+	CONFIGRET cr = nc_mf_devnode(id, &dev);
+	size_t i;
+
+	out[0] = '\0';
+	memset(paths, 0, sizeof(paths));
+	if (cr == CR_SUCCESS)
+		cr = CM_Get_DevNode_PropertyW(dev, &DEVPKEY_Device_LocationPaths, &type,
+		    (PBYTE)paths, &size, 0);
+	if (cr == CR_SUCCESS && type != DEVPROP_TYPE_STRING_LIST)
+		cr = CR_INVALID_DATA;
+	if (cr != CR_SUCCESS)
+		return -(int)cr;
+	/* A string list ends with two NULs, within paths as it was zeroed and
+	 * size kept two short; each NUL before another string becomes '|'. */
+	for (i = 0; !(paths[i] == L'\0' && paths[i + 1] == L'\0'); i++)
+		if (paths[i] == L'\0')
+			paths[i] = L'|';
+	nc_mf_utf8(paths, out, cap);
+	return 0;
+}
+
+/* 1 for a camera built into this computer, 0 for another, or a negative CONFIGRET.
+ * Windows puts a device fixed to the computer in the local machine container. */
+int
+nc_mf_in_pc(const char *id)
+{
+	DEVPROPTYPE type;
+	DEVPROP_BOOLEAN in_pc = DEVPROP_FALSE;
+	ULONG size;
+	DEVINST dev;
+	CONFIGRET cr = nc_mf_devnode(id, &dev);
+
+	size = sizeof(in_pc);
+	if (cr == CR_SUCCESS)
+		cr = CM_Get_DevNode_PropertyW(dev, &DEVPKEY_Device_InLocalMachineContainer, &type,
+		    (PBYTE)&in_pc, &size, 0);
+	if (cr == CR_SUCCESS && type != DEVPROP_TYPE_BOOLEAN)
+		cr = CR_INVALID_DATA;
+	if (cr != CR_SUCCESS)
+		return -(int)cr;
+	return in_pc != DEVPROP_FALSE;
+}
+
 static HRESULT
 nc_mf_open_source(const char *id, IMFMediaSource **source)
 {
@@ -183,15 +276,121 @@ nc_mf_open_source(const char *id, IMFMediaSource **source)
 	return hr;
 }
 
+static HRESULT STDMETHODCALLTYPE
+nc_mf_cb_query(IMFSourceReaderCallback *iface, REFIID riid, void **out)
+{
+	if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IMFSourceReaderCallback)) {
+		*out = NULL;
+		return E_NOINTERFACE;
+	}
+	*out = iface;
+	IMFSourceReaderCallback_AddRef(iface);
+	return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE
+nc_mf_cb_addref(IMFSourceReaderCallback *iface)
+{
+	return (ULONG)InterlockedIncrement(&((struct nc_mf_callback *)iface)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE
+nc_mf_cb_release(IMFSourceReaderCallback *iface)
+{
+	struct nc_mf_callback *cb = (struct nc_mf_callback *)iface;
+	LONG refs = InterlockedDecrement(&cb->refs);
+
+	if (refs == 0) {
+		if (cb->sample != NULL)
+			IMFSample_Release(cb->sample);
+		CloseHandle(cb->ready);
+		DeleteCriticalSection(&cb->lock);
+		CoTaskMemFree(cb);
+	}
+	return (ULONG)refs;
+}
+
+/* Called on a Media Foundation thread, once for each ReadSample. */
+static HRESULT STDMETHODCALLTYPE
+nc_mf_cb_sample(IMFSourceReaderCallback *iface, HRESULT hr, DWORD stream, DWORD flags,
+    LONGLONG stamp, IMFSample *sample)
+{
+	struct nc_mf_callback *cb = (struct nc_mf_callback *)iface;
+	IMFSample *old;
+
+	(void)stream;
+	(void)stamp;
+	if (sample != NULL)
+		IMFSample_AddRef(sample);
+	EnterCriticalSection(&cb->lock);
+	old = cb->sample;
+	cb->sample = sample;
+	cb->hr = hr;
+	cb->flags = flags;
+	cb->has = 1;
+	LeaveCriticalSection(&cb->lock);
+	if (old != NULL)
+		IMFSample_Release(old);
+	SetEvent(cb->ready);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE
+nc_mf_cb_flush(IMFSourceReaderCallback *iface, DWORD stream)
+{
+	(void)iface;
+	(void)stream;
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE
+nc_mf_cb_event(IMFSourceReaderCallback *iface, DWORD stream, IMFMediaEvent *event)
+{
+	(void)iface;
+	(void)stream;
+	(void)event;
+	return S_OK;
+}
+
+static IMFSourceReaderCallbackVtbl nc_mf_cb_vtbl = {
+	nc_mf_cb_query, nc_mf_cb_addref, nc_mf_cb_release,
+	nc_mf_cb_sample, nc_mf_cb_flush, nc_mf_cb_event,
+};
+
+static struct nc_mf_callback *
+nc_mf_callback_new(void)
+{
+	struct nc_mf_callback *cb = CoTaskMemAlloc(sizeof(*cb));
+
+	if (cb == NULL)
+		return NULL;
+	memset(cb, 0, sizeof(*cb));
+	cb->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+	if (cb->ready == NULL) {
+		CoTaskMemFree(cb);
+		return NULL;
+	}
+	cb->iface.lpVtbl = &nc_mf_cb_vtbl;
+	cb->refs = 1;
+	InitializeCriticalSection(&cb->lock);
+	return cb;
+}
+
+/* With a callback the reader is asynchronous: ReadSample returns at once and
+ * the callback gets the sample. A synchronous ReadSample cannot be ended from
+ * another thread: after IMFMediaSource::Shutdown it stays blocked. */
 static HRESULT
-nc_mf_reader(IMFMediaSource *source, IMFSourceReader **reader)
+nc_mf_reader(IMFMediaSource *source, struct nc_mf_callback *cb, IMFSourceReader **reader)
 {
 	IMFAttributes *attrs = NULL;
-	HRESULT hr = MFCreateAttributes(&attrs, 1);
+	HRESULT hr = MFCreateAttributes(&attrs, 2);
 
 	/* Native types only: no decoder or converter is put in front of the camera. */
 	if (SUCCEEDED(hr))
 		hr = IMFAttributes_SetUINT32(attrs, &MF_READWRITE_DISABLE_CONVERTERS, TRUE);
+	if (SUCCEEDED(hr) && cb != NULL)
+		hr = IMFAttributes_SetUnknown(attrs, &MF_SOURCE_READER_ASYNC_CALLBACK,
+		    (IUnknown *)&cb->iface);
 	if (SUCCEEDED(hr))
 		hr = MFCreateSourceReaderFromMediaSource(source, attrs, reader);
 	if (attrs != NULL)
@@ -233,7 +432,7 @@ nc_mf_formats(const char *id, struct nc_mf_format *out, int cap)
 	HRESULT hr = nc_mf_open_source(id, &source);
 
 	if (SUCCEEDED(hr))
-		hr = nc_mf_reader(source, &reader);
+		hr = nc_mf_reader(source, NULL, &reader);
 	for (i = 0; SUCCEEDED(hr) && n < cap; i++) {
 		IMFMediaType *type = NULL;
 
@@ -280,6 +479,10 @@ nc_mf_close(struct nc_mf_capture *c)
 		IMFMediaSource_Shutdown(c->source);
 		IMFMediaSource_Release(c->source);
 	}
+	/* The reader holds the callback for as long as it can still call it,
+	 * as for a read that was pending. */
+	if (c->callback != NULL)
+		IMFSourceReaderCallback_Release(&c->callback->iface);
 	CoTaskMemFree(c);
 }
 
@@ -298,8 +501,10 @@ nc_mf_open(const char *id, uint32_t index, int *err)
 	}
 	memset(c, 0, sizeof(*c));
 	hr = nc_mf_open_source(id, &c->source);
+	if (SUCCEEDED(hr) && (c->callback = nc_mf_callback_new()) == NULL)
+		hr = E_OUTOFMEMORY;
 	if (SUCCEEDED(hr))
-		hr = nc_mf_reader(c->source, &c->reader);
+		hr = nc_mf_reader(c->source, c->callback, &c->reader);
 	if (SUCCEEDED(hr))
 		hr = IMFSourceReader_GetNativeMediaType(c->reader,
 		    (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, index, &type);
@@ -321,16 +526,6 @@ nc_mf_open(const char *id, uint32_t index, int *err)
 	}
 	*err = 0;
 	return c;
-}
-
-/* Ends a capture blocked in nc_mf_read from another thread; the read then
- * fails with MF_E_SHUTDOWN. 0 or a negative HRESULT. */
-int
-nc_mf_interrupt(struct nc_mf_capture *c)
-{
-	HRESULT hr = IMFMediaSource_Shutdown(c->source);
-
-	return FAILED(hr) ? (int)hr : 0;
 }
 
 /* A 2D buffer's rows can be padded, and a planar format's planes follow the
@@ -358,13 +553,13 @@ nc_mf_pack(struct nc_mf_capture *c, IMF2DBuffer *b, struct nc_mf_frame *frame)
 	return hr;
 }
 
-/* Blocks for the next frame. 0 with *frame valid until the next call or
- * nc_mf_close, 1 for a gap without a frame, or a negative HRESULT; the end
- * of the stream is MF_E_END_OF_STREAM, and a format the source switched to
- * is MF_E_INVALIDMEDIATYPE, as the frame size would no longer hold. */
+/* Waits up to NC_MF_READ_WAIT_MS. 0 with *frame valid until the next call or
+ * nc_mf_close, 1 for no frame yet, or a negative HRESULT: MF_E_END_OF_STREAM at
+ * the end, MF_E_INVALIDMEDIATYPE once the source switched its format. */
 int
 nc_mf_read(struct nc_mf_capture *c, struct nc_mf_frame *frame)
 {
+	struct nc_mf_callback *cb = c->callback;
 	IMFSample *sample = NULL;
 	IMF2DBuffer *b2 = NULL;
 	DWORD flags = 0;
@@ -373,10 +568,32 @@ nc_mf_read(struct nc_mf_capture *c, struct nc_mf_frame *frame)
 	HRESULT hr;
 
 	nc_mf_unlock(c);
-	hr = IMFSourceReader_ReadSample(c->reader, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0,
-	    NULL, &flags, NULL, &sample);
-	if (FAILED(hr))
+	if (!c->pending) {
+		hr = IMFSourceReader_ReadSample(c->reader,
+		    (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, NULL, NULL, NULL, NULL);
+		if (FAILED(hr))
+			return (int)hr;
+		c->pending = 1;
+	}
+	if (WaitForSingleObject(cb->ready, NC_MF_READ_WAIT_MS) != WAIT_OBJECT_0)
+		return 1;
+	EnterCriticalSection(&cb->lock);
+	if (!cb->has) {
+		LeaveCriticalSection(&cb->lock);
+		return 1;
+	}
+	cb->has = 0;
+	hr = cb->hr;
+	flags = cb->flags;
+	sample = cb->sample;
+	cb->sample = NULL;
+	LeaveCriticalSection(&cb->lock);
+	c->pending = 0;
+	if (FAILED(hr)) {
+		if (sample != NULL)
+			IMFSample_Release(sample);
 		return (int)hr;
+	}
 	if (flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR |
 	    MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED | MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) {
 		if (sample != NULL)

@@ -85,6 +85,9 @@ const ACTIVE_PAGE_SIZE: usize = 4 * 1024 * 1024;
 /// and the close write at once.
 const WAL_WRITE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 const CLOUD_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+/// A clean close takes about 0.1 s; a hung USB-serial driver is not waited for.
+#[cfg(windows)]
+const ST3215_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// NormaCore.Dev station: physical operations platform
 #[derive(Parser, Debug)]
@@ -133,6 +136,11 @@ struct Args {
     /// (URDFs, meshes, ...) without rebuilding station-viewer and station.
     #[arg(long, value_parser = parse_existing_dir)]
     static_path: Option<PathBuf>,
+
+    /// Stop cleanly once standard input closes, for a program that runs station
+    /// and keeps a pipe to it: on Windows it has no signal to send, only a kill.
+    #[arg(long)]
+    stop_on_stdin_close: bool,
 }
 
 fn validate_normfs_file_size(args: &Args) -> Result<(), io::Error> {
@@ -231,6 +239,9 @@ struct Station {
 
     #[cfg(feature = "ov5647")]
     ov5647_handle: Mutex<Option<ov5647::Ov5647Handle>>,
+
+    #[cfg(windows)]
+    st3215_driver: Mutex<Option<Arc<st3215::St3215Driver>>>,
 }
 
 struct Engine {
@@ -578,6 +589,8 @@ impl Station {
             hikmicro_thermal_handle: Mutex::new(None),
             #[cfg(feature = "ov5647")]
             ov5647_handle: Mutex::new(None),
+            #[cfg(windows)]
+            st3215_driver: Mutex::new(None),
         })
     }
 
@@ -783,7 +796,13 @@ impl Station {
         let st3215_config = if let Some(st3215) = &self.config.drivers.st3215 {
             if st3215.enabled {
                 match st3215::start_st3215_driver(self.normfs.clone(), self.engine.clone()).await {
-                    Ok(_) => Some(st3215.clone()),
+                    Ok(_driver) => {
+                        #[cfg(windows)]
+                        {
+                            *self.st3215_driver.lock() = Some(_driver);
+                        }
+                        Some(st3215.clone())
+                    }
                     Err(e) => {
                         log::error!("Failed to start ST3215 driver: {}", e);
                         None
@@ -1193,6 +1212,17 @@ impl Station {
             flush.abort();
         }
 
+        // Before NormFS: left to close once NormFS refuses their writes, the ports
+        // closed in the middle of traffic, and the WCH CH343 driver could hang in it.
+        #[cfg(windows)]
+        {
+            let driver = self.st3215_driver.lock().take();
+            if let Some(driver) = driver {
+                log::info!("Stopping ST3215 driver...");
+                driver.stop(ST3215_STOP_TIMEOUT).await;
+            }
+        }
+
         log::info!("Closing NormFS...");
 
         self.normfs.close().await?;
@@ -1253,6 +1283,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = Args::parse();
     let stop = listen_for_shutdown();
+    if args.stop_on_stdin_close {
+        stop_when_closed(io::stdin(), stop.clone())?;
+    }
 
     log::info!("Station {}", VERSION);
     log::info!("TCP address: {:?}", args.tcp);
@@ -1322,8 +1355,7 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
         use tokio::signal::unix::{SignalKind, signal};
         signal(SignalKind::interrupt()).and_then(|i| Ok((i, signal(SignalKind::terminate())?)))
     };
-    // Closing the console window or shutting Windows down ends the process a few seconds
-    // later, so those stop station as ctrl-c does.
+    // Windows ends the process a few seconds after a close or shutdown.
     #[cfg(windows)]
     let signals = {
         use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
@@ -1377,6 +1409,24 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
         }
     });
     stop
+}
+
+/// On a thread of its own: a read from stdin can't be cancelled, and on a tokio
+/// thread it would hold up the exit.
+fn stop_when_closed(
+    mut input: impl io::Read + Send + 'static,
+    stop: Arc<tokio::sync::Notify>,
+) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name("stdin-close".to_string())
+        .spawn(move || {
+            if let Err(e) = io::copy(&mut input, &mut io::sink()) {
+                log::warn!("Reading standard input failed, taken as closed: {e}");
+            }
+            log::info!("Standard input closed");
+            stop.notify_one();
+        })?;
+    Ok(())
 }
 
 struct Services {
@@ -1534,6 +1584,20 @@ async fn shutdown_station(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn closing_the_input_asks_for_a_shutdown() {
+        let (reader, writer) = io::pipe().unwrap();
+        let stop = Arc::new(tokio::sync::Notify::new());
+        stop_when_closed(reader, stop.clone()).unwrap();
+
+        let wait = std::time::Duration::from_millis(100);
+        assert!(tokio::time::timeout(wait, stop.notified()).await.is_err());
+
+        drop(writer);
+        let wait = std::time::Duration::from_secs(5);
+        assert!(tokio::time::timeout(wait, stop.notified()).await.is_ok());
+    }
 
     #[test]
     fn s3_endpoint_preserves_the_path_prefix_and_requires_tls() {
