@@ -7,7 +7,8 @@ budget chain included, over those values; motion_interval states Lean IntervalCe
 and motion_interval_parts derives it from the parts) and the contracts of the nc_motion.c helpers and
 nc_collision.c wrappers listed in FUNCTIONS. It relies on the contract of nc_fk,
 whose proof is recorded in fk-proof-scope.json and is not replayed here.
-nc_motion_check itself is not proved.
+nc_motion_check itself is not proved, nor are check_pair and walk_place: --check-pair-sampling
+replays the property groups of those two and lists the open ones.
 """
 
 import argparse
@@ -16,6 +17,8 @@ import json
 import re
 import subprocess
 from pathlib import Path
+
+import gen_shape_apart
 
 HERE = Path(__file__).resolve().parent
 CORE = HERE.parent
@@ -91,124 +94,284 @@ FUNCTIONS = {
     "nc_place_shape": MOTION,
     "nc_pair_projection": MOTION,
 }
+# Call preconditions proved in a caller that is not otherwise proved: nc_motion_check
+# passes check_pair the vertex arrays of the pair as ghost arguments.
+CALLS = {"nc_motion_check": ("pair_vertices",)}
 LEMMA_BLOCK = "/*@ axiomatic SampleValue {"
-# The sampling group of check_pair: the asserts and invariants that build one sample and
-# its placed shapes. check_pair is not proved as a whole; these three runs, each on its own
-# property list, are the evidence for this group. One run of all three ran out of memory,
-# and so did the first split once the walk helpers had grown the context; the three slowest
-# goals of split 1 (sample_path_pre, sample_init_iter, seg_out_shapes) now run in 2 and 3.
-# With the walk-state facts in the context split 2 ran out of memory too; its three slowest
-# goals (seg_fk_shape_fields, sample_path_fk_kept, sample_path_pre) now run in split 4.
-# check_pair_walk carries the walk state from the iteration head across the same calls.
+# check_pair is not proved as a whole, and neither is walk_place, the phase helper that
+# takes one sample and places the pair: these runs, each on its own property list, are the
+# evidence for the properties they name, and OPEN lists the ones that are stated but not
+# proved. check_pair_head and check_pair_frame hold the facts of check_pair before and
+# around the walk_place call, check_pair_shapes the frame of the pair's shape cells across
+# that call (its own run: about 50 minutes). The walk_place groups hold the asserts of the
+# sample and the placements, split so that each run stays under about 4.5 GB, the walk group
+# carries the walk state across the same calls, and walk_place_ensures its postconditions,
+# which rest on its preconditions, some of which are open at the call in check_pair.
 CHECK_PAIR_SAMPLING = {
-    "check_pair_sampling_1": (
-        "pair_order",
-        "pair_still",
-        "pair_ready",
-        "pair_cells",
-        "pair_fk_apart",
-        "pair_shape_fk_apart",
-        "pair_model_walk_apart",
-        "pair_links_walk_apart",
-        "pair_shape_walk_apart",
-        "pair_shape_out_apart",
-        "sample_path_iter",
-        "iter_inputs",
-        "iter_apart",
-        "iter_out_apart",
-        "iter_count",
-        "iter_layout",
-        "seg_out_model",
-        "out_layout",
-        "sample_count",
-        "sample_fk_cells",
-        "sample_fk_ready",
-        "sample_path_at",
-        "fk_apart_walk",
-        "fk_apart_start",
-        "fk_apart_goal",
-        "fk_apart_q",
-        "fk_apart_s",
-        "sample_layout",
-        "seg_q_model",
-        "seg_q_shape_fields",
-        "seg_q_shape_vertices",
-        "seg_q_shapes",
+    "check_pair_head": (
+        "check_pair",
+        (
+            "pair_order",
+            "pair_still",
+            "pair_ready",
+            "pair_cells",
+            "pair_fk_apart",
+            "pair_shape_fk_apart",
+            "pair_model_walk_apart",
+            "pair_links_walk_apart",
+            "pair_shape_walk_apart",
+            "pair_shape_out_apart",
+            "sample_path_iter",
+            "iter_inputs",
+            "iter_apart",
+            "iter_out_apart",
+            "iter_count",
+            "iter_layout",
+            "sample_init_iter",
+            "pair_walk_fk_apart",
+            "iter_cells",
+        ),
     ),
-    "check_pair_sampling_2": (
-        "seg_fk_scalars",
-        "seg_fk_origins",
-        "seg_fk_axes",
-        "seg_fk_model",
-        "seg_fk_shape_vertices",
-        "seg_fk_shapes",
-        "sample_q_kept",
-        "sample_ends_kept",
-        "sample_path_fk",
-        "step_model",
-        "step_pair_shapes",
-        "step_shapes",
-        "sample_kept",
-        "sample_shapes_kept",
-        "sample_traced",
-        "sample_path_frame",
-        "sample_path_here",
-        "sample_anchor",
-        "sample_anchor_cells",
+    "check_pair_frame": (
+        "check_pair",
+        (
+            "pair_shape_start",
+            "pair_shape_cells_start",
+            "pair_shape_apart",
+            "pick_start",
+            "pick_shapes",
+            "iter_distinct",
+            "iter_pick",
+            "iter_rows_valid",
+            "iter_rows_apart",
+            "place_apart",
+            "place_state",
+            "place_pick",
+            "place_vertices",
+            "place_parts_ab",
+            "walk_contact_state",
+        ),
     ),
-    "check_pair_sampling_3": (
-        "low_layout",
-        "placed_apart",
-        "placed_high_range",
-        "placed_copy_next",
-        "placed_inputs",
-        "placed_local",
-        "placed_copy",
-        "placed_traced",
-        "placed_world",
-        "placed_compose",
-        "placed_budget",
-        "placed_value",
-        "sample_low_inputs",
-        "sample_low",
-        "step_high_model",
-        "step_high_fields",
-        "step_high_vertices",
-        "step_high_pair",
-        "step_high",
-        "placed_links",
-        "placed_link_hl",
-        "placed_copy_link",
-        "placed_index",
-        "sample_high_inputs",
-        "sample_high",
-        "sample_low_world",
-        "sample_low_kept",
-        "sample_init_iter",
-        "seg_out_shapes",
+    "check_pair_shapes": (
+        "check_pair",
+        ("place_shape_a", "place_shape_b"),
     ),
-    "check_pair_sampling_4": (
-        "seg_fk_shape_fields",
-        "sample_path_fk_kept",
-        "sample_path_pre",
+    "walk_place_sampling": (
+        "walk_place",
+        (
+            "seg_out_model",
+            "out_layout",
+            "sample_count",
+            "sample_fk_cells",
+            "sample_fk_ready",
+            "sample_path_at",
+            "fk_apart_walk",
+            "fk_apart_start",
+            "fk_apart_goal",
+            "fk_apart_q",
+            "fk_apart_s",
+            "sample_layout",
+            "seg_q_model",
+            "seg_q_shape_fields",
+            "seg_q_shape_vertices",
+            "seg_q_shapes",
+            "seg_fk_scalars",
+            "seg_fk_origins",
+            "seg_fk_axes",
+            "seg_fk_model",
+            "seg_fk_shape_vertices",
+            "seg_fk_shapes",
+            "sample_q_kept",
+            "sample_ends_kept",
+            "sample_path_fk",
+            "step_model",
+            "step_pair_shapes",
+            "step_shapes",
+            "sample_kept",
+            "sample_shapes_kept",
+            "sample_traced",
+            "sample_path_frame",
+            "sample_path_here",
+            "sample_anchor",
+            "sample_anchor_cells",
+            "seg_fk_shape_fields",
+            "sample_path_fk_kept",
+            "sample_path_pre",
+        ),
     ),
-    "check_pair_walk": (
-        "pair_walk_fk_apart",
-        "iter_cells",
-        "seg_out_walk",
-        "seg_q_walk",
-        "seg_fk_walk",
-        "step_walk",
-        "low_walk",
-        "high_walk",
-        "walk_iter_kept",
-        "walk_iter_cells",
-        "walk_iter_state",
+    "walk_place_placement": (
+        "walk_place",
+        (
+            "place_q_apart",
+            "low_layout",
+            "placed_apart",
+            "placed_high_range",
+            "placed_copy_next",
+            "placed_inputs",
+            "placed_local",
+            "placed_copy",
+            "placed_traced",
+            "placed_world",
+            "placed_compose",
+            "placed_budget",
+            "placed_value",
+            "sample_low_inputs",
+            "sample_low",
+            "step_high_model",
+            "step_high_fields",
+            "step_high_vertices",
+            "step_high_pair",
+            "step_high",
+            "placed_links",
+            "placed_link_hl",
+            "placed_copy_link",
+            "placed_index",
+            "sample_high_inputs",
+            "sample_high",
+            "sample_low_world",
+            "sample_low_kept",
+            "seg_out_shapes",
+        ),
+    ),
+    "walk_place_ensures": (
+        "walk_place",
+        (
+            "place_status",
+            "place_count",
+            "place_fraction",
+            "place_walk",
+            "place_world",
+            "place_link",
+            "place_sample",
+        ),
+    ),
+    "walk_place_walk": (
+        "walk_place",
+        (
+            "place_walk_cells_apart",
+            "place_fraction_apart",
+            "seg_out_walk",
+            "seg_q_walk",
+            "seg_fk_walk",
+            "step_walk",
+            "low_walk",
+            "high_walk",
+            "walk_iter_kept",
+            "walk_iter_cells",
+            "walk_iter_state",
+        ),
+    ),
+}
+# Stated in check_pair and not proved: the call preconditions of walk_place that the
+# iteration head does not yet close, and the pair-order cases after the call with the
+# placed-shape facts that follow from them.
+OPEN = {
+    "check_pair": (
+        "place_model",
+        "place_path",
+        "place_operands",
+        "place_walk_apart",
+        "place_shapes",
+        "place_result",
+        "place_ab",
+        "place_ba",
+        "walk_low_placed",
+        "walk_high_placed",
+        "walk_output",
+        "walk_d_apart",
     ),
 }
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
 CONTROLS = {
+    "walk_place_status_two": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_status",
+        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    return 1;\n}\n",
+        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    return 2;\n}\n",
+    ),
+    "walk_place_count_doubled": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_count",
+        "    out->samples++;\n",
+        "    out->samples += 2;\n",
+    ),
+    "walk_place_fraction_least": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_fraction",
+        "    out->fraction = walk->s;\n",
+        "    out->fraction = walk->least;\n",
+    ),
+    "walk_place_least_written": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_walk",
+        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    return 1;\n}\n",
+        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    walk->least = walk->s;\n    return 1;\n}\n",
+    ),
+    "walk_place_high_pose_unchecked": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_world",
+        "    if (!nc_pose_valid(&walk->low.world) || !nc_pose_valid(&walk->high.world))\n",
+        "    if (!nc_pose_valid(&walk->low.world))\n",
+    ),
+    "walk_place_link_pose_unchecked": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_link",
+        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n",
+        "",
+    ),
+    "walk_place_allowance_cleared": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_sample",
+        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    return 1;\n}\n",
+        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    walk->low.allowance[0] = 0.0;\n    return 1;\n}\n",
+    ),
+    "pick_high_from_low": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "pick_shapes",
+        "    walk.high.shape = walk.pair.high;\n",
+        "    walk.high.shape = walk.pair.low;\n",
+    ),
+    "pick_invariant_dropped": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "iter_pick",
+        "          walk.pair.low == walk.low.shape && walk.pair.high == walk.high.shape &&\n",
+        "",
+    ),
+    "rows_cells_dropped": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "iter_rows_valid",
+        "shape_cells{Pre}((nc_shape*)a,va) &&\n          shape_cells{Pre}((nc_shape*)b,vb); */",
+        "shape_cells{Pre}((nc_shape*)a,va); */",
+    ),
+    "ghost_vertices_crossed": (
+        MOTION_SOURCE,
+        MOTION,
+        "nc_motion_check",
+        "pair_vertices",
+        "/*@ ghost ((double (*)[3])scene->shapes[pair.a].mesh.vertices,\n",
+        "/*@ ghost ((double (*)[3])scene->shapes[pair.b].mesh.vertices,\n",
+    ),
     "keep_separation_dropped": (
         MOTION_SOURCE,
         MOTION,
@@ -704,8 +867,7 @@ def check_pair_sampling(args, build, sources, inputs, before):
             build / name,
             sources,
             PAIR,
-            "check_pair",
-            CHECK_PAIR_SAMPLING[name],
+            *CHECK_PAIR_SAMPLING[name],
             timeout=3600,
         )
         print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
@@ -713,13 +875,20 @@ def check_pair_sampling(args, build, sources, inputs, before):
     passed = unchanged and all(result["passed"] for result in results.values())
     report = {
         "passed": passed,
-        "scope": "check_pair sampling and walk groups only; check_pair is not proved as a whole",
+        "scope": "check_pair and walk_place groups only; neither check_pair nor walk_place "
+        "is proved as a whole, and the properties under open are stated but not proved",
         "whole_motion_proof": False,
+        "check_pair_proved": False,
+        "walk_place_proved": False,
+        "open": OPEN,
         "source_unchanged": unchanged,
         "results": results,
         "input_sha256": before,
     }
     (build / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    for function, properties in OPEN.items():
+        print("open in", function + ":", ", ".join(properties))
+    print("check_pair and walk_place are not proved as a whole")
     print(f"check_pair sampling: passed={passed}")
     return 0 if passed else 1
 
@@ -732,7 +901,7 @@ def main():
     parser.add_argument(
         "--check-pair-sampling",
         choices=["all", *CHECK_PAIR_SAMPLING],
-        help="run only the check_pair sampling splits (about 70 minutes for all three)",
+        help="run only the check_pair sampling splits and the walk group, one at a time",
     )
     args = parser.parse_args()
     build = args.build.resolve()
@@ -748,8 +917,19 @@ def main():
     if re.search(r"\baxiom\b|\badmit\b", motion_text):
         raise ValueError("Unexpected assumption in nc_motion.c")
     motion_lemmas = re.findall(r"\blemma (\w+)", motion_text)
+    begin = motion_text.find(gen_shape_apart.BEGIN)
+    end = motion_text.find(gen_shape_apart.END)
+    if (
+        begin < 0
+        or end < 0
+        or motion_text[begin : end + len(gen_shape_apart.END)] != gen_shape_apart.text()
+    ):
+        raise ValueError(
+            "shape_apart in nc_motion.c differs from research/gen_shape_apart.py"
+        )
     inputs = [
         Path(__file__).resolve(),
+        HERE / "gen_shape_apart.py",
         *sources,
         *sorted((CORE / "src").glob("*.h")),
         *sorted((CORE / "include").glob("*.h")),
@@ -770,6 +950,9 @@ def main():
         print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
     for name, strategy in FUNCTIONS.items():
         results[name] = run(args, build / name, sources, strategy, name)
+        print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
+    for name, properties in CALLS.items():
+        results[name] = run(args, build / name, sources, MOTION, name, properties)
         print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
 
     controls = {}
@@ -818,6 +1001,9 @@ def main():
         "passed": passed,
         "scope": __doc__,
         "whole_motion_proof": False,
+        "check_pair_proved": False,
+        "walk_place_proved": False,
+        "open": OPEN,
         "source_unchanged": unchanged,
         "results": results,
         "negative_controls": controls,
