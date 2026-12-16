@@ -448,6 +448,8 @@ function createWindow(initial: WindowState, stations: string[] = stationsIn(proc
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
     title: 'NormaCore Cockpit',
+    // On Windows and Linux the menu shows once Alt is pressed; its shortcuts work without it.
+    autoHideMenuBar: true,
     backgroundColor: '#05080f',
     // On macOS the page runs to the top edge and the window's buttons stand in its bar (shared/window-frame.ts).
     ...(buttonsInPage(process.platform) ? { titleBarStyle: 'hidden' as const, trafficLightPosition: BUTTONS_AT } : {}),

@@ -287,6 +287,8 @@ function createWindow(): void {
     minHeight: 600,
     title: 'NormaCore Station',
     icon: devIconPath,
+    // On Windows and Linux the menu shows once Alt is pressed; its shortcuts work without it.
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
