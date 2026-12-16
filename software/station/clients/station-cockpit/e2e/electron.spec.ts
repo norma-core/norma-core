@@ -449,7 +449,7 @@ test('an agent rearranges the screen through the link, and the screen goes there
     // The link is on, and says where it is and its token in a file only its user may read.
     const file = path.join(userData, 'agent.json');
     await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
-    expect(fs.statSync(file).mode & 0o077).toBe(0);
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o077).toBe(0);
     const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
 

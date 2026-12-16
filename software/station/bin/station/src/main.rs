@@ -137,6 +137,11 @@ struct Args {
     /// (URDFs, meshes, ...) without rebuilding station-viewer and station.
     #[arg(long, value_parser = parse_existing_dir)]
     static_path: Option<PathBuf>,
+
+    /// Stop cleanly once standard input closes, for a program that runs station
+    /// and keeps a pipe to it: on Windows it has no signal to send, only a kill.
+    #[arg(long)]
+    stop_on_stdin_close: bool,
 }
 
 fn validate_normfs_file_size(args: &Args) -> Result<(), io::Error> {
@@ -1283,6 +1288,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = Args::parse();
     let stop = listen_for_shutdown();
+    if args.stop_on_stdin_close {
+        stop_when_closed(io::stdin(), stop.clone())?;
+    }
 
     log::info!("Station {}", VERSION);
     log::info!("TCP address: {:?}", args.tcp);
@@ -1407,6 +1415,24 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
         }
     });
     stop
+}
+
+/// Asks for a shutdown once `input` ends. On a thread of its own: a read from
+/// stdin can't be cancelled, and on a tokio thread it would hold up the exit.
+fn stop_when_closed(
+    mut input: impl io::Read + Send + 'static,
+    stop: Arc<tokio::sync::Notify>,
+) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name("stdin-close".to_string())
+        .spawn(move || {
+            if let Err(e) = io::copy(&mut input, &mut io::sink()) {
+                log::warn!("Reading standard input failed, taken as closed: {e}");
+            }
+            log::info!("Standard input closed");
+            stop.notify_one();
+        })?;
+    Ok(())
 }
 
 struct Services {
@@ -1564,6 +1590,20 @@ async fn shutdown_station(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn closing_the_input_asks_for_a_shutdown() {
+        let (reader, writer) = io::pipe().unwrap();
+        let stop = Arc::new(tokio::sync::Notify::new());
+        stop_when_closed(reader, stop.clone()).unwrap();
+
+        let wait = std::time::Duration::from_millis(100);
+        assert!(tokio::time::timeout(wait, stop.notified()).await.is_err());
+
+        drop(writer);
+        let wait = std::time::Duration::from_secs(5);
+        assert!(tokio::time::timeout(wait, stop.notified()).await.is_ok());
+    }
 
     #[test]
     fn s3_endpoint_preserves_the_path_prefix_and_requires_tls() {

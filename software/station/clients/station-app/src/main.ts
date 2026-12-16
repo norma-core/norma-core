@@ -11,7 +11,11 @@ const IS_DEV = !app.isPackaged && !FORCE_LOAD_DIST;
 const STATION_WEB_ADDR = '127.0.0.1:8889';
 const STATION_TCP_ADDR = '127.0.0.1:8888';
 const NORMACORE_WEBSITE = 'https://normacore.dev/';
-const BACKEND_SHUTDOWN_TIMEOUT_MS = 3000;
+// Windows has no SIGTERM: kill() there ends station at once, with its serial ports open and its
+// data unsaved. Station is asked to stop by closing its stdin instead.
+const STOP_BY_STDIN = process.platform === 'win32';
+// On Windows cameras may take some seconds to stop.
+const BACKEND_SHUTDOWN_TIMEOUT_MS = STOP_BY_STDIN ? 10000 : 3000;
 
 let stationProcess: ChildProcess | null = null;
 let stationStopPromise: Promise<void> | null = null;
@@ -169,10 +173,12 @@ function startStationBackend(): void {
       stationDataPath,
       '--config',
       stationConfigPath,
+      ...(STOP_BY_STDIN ? ['--stop-on-stdin-close'] : []),
     ],
     {
       cwd: userDataPath,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [STOP_BY_STDIN ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      windowsHide: true,
     },
   );
 
@@ -185,6 +191,9 @@ function startStationBackend(): void {
     console.error(`[station] ${data.toString().trimEnd()}`);
     stationLog.write(data);
   });
+
+  // Writing to a station that has already exited must not end the app.
+  stationProcess.stdin?.on('error', () => {});
 
   stationProcess.on('error', (err) => {
     console.error('Failed to start station backend:', err);
@@ -236,7 +245,7 @@ function stopStationBackend(): Promise<void> {
 
     forceKillTimer = setTimeout(() => {
       if (processToStop.exitCode === null) {
-        console.warn('station backend did not exit after SIGTERM; sending SIGKILL');
+        console.warn('station backend did not exit in time; killing it');
         processToStop.kill('SIGKILL');
       }
     }, BACKEND_SHUTDOWN_TIMEOUT_MS);
@@ -246,6 +255,8 @@ function stopStationBackend(): Promise<void> {
 
     if (processToStop.exitCode !== null) {
       cleanup();
+    } else if (STOP_BY_STDIN) {
+      processToStop.stdin?.end();
     } else if (!processToStop.kill('SIGTERM')) {
       cleanup();
     }

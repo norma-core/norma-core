@@ -7,7 +7,11 @@ import { fileURLToPath } from 'node:url';
 const stationAppRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceRoot = path.resolve(stationAppRoot, '../../../..');
 
-const rustTargets = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' };
+const isWindows = process.platform === 'win32';
+const rustTargets = isWindows
+  ? { x64: 'x86_64-pc-windows-msvc' }
+  : { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' };
+const binaryName = isWindows ? 'station.exe' : 'station';
 const archs = process.argv.length > 2 ? process.argv.slice(2) : [process.arch];
 for (const arch of archs) {
   if (!(arch in rustTargets)) {
@@ -27,6 +31,6 @@ for (const arch of archs) {
 
   const stagedDir = path.join(stationAppRoot, 'build', 'station', arch);
   mkdirSync(stagedDir, { recursive: true });
-  copyFileSync(path.join(builtDir, 'station'), path.join(stagedDir, 'station'));
-  console.log(`Staged ${arch} station binary at ${path.relative(stationAppRoot, stagedDir)}/station`);
+  copyFileSync(path.join(builtDir, binaryName), path.join(stagedDir, binaryName));
+  console.log(`Staged ${arch} station binary at ${path.relative(stationAppRoot, stagedDir)}/${binaryName}`);
 }

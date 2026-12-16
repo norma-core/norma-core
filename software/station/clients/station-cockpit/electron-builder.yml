@@ -37,6 +37,9 @@ linux:
 win:
   icon: build/icon.png
   target:
+    - portable
     - nsis
-nsis:
+portable:
   artifactName: ${productName}-${version}-${arch}.${ext}
+nsis:
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}

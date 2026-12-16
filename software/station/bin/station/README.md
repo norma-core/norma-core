@@ -655,13 +655,15 @@ including the built-in camera filter.
 
 Windows builds use Media Foundation for USB cameras. They need Rust, Visual
 Studio Build Tools with the "Desktop development with C++" workload, CMake,
-`protoc` on `PATH` and Node 22 or newer (tested with Build Tools 2026, Rust
-1.100 and Node 24); NASM, libclang and `make` are not needed. With winget:
+`protoc` on `PATH`, LLVM (its libclang reads the kinematics headers) and Node 22
+or newer (tested with Build Tools 2026, Rust 1.100 and Node 24); NASM and `make`
+are not needed. With winget:
 
 ```powershell
 winget install Rustlang.Rustup
 winget install Kitware.CMake
 winget install Google.Protobuf
+winget install LLVM.LLVM
 winget install OpenJS.NodeJS.LTS
 ```
 

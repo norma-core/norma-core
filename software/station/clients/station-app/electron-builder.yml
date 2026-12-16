@@ -41,6 +41,12 @@ linux:
     - deb
     - rpm
     - tar.gz
+win:
+  icon: build/icon.ico
+  target:
+    - portable
+portable:
+  artifactName: ${productName}-${version}-${arch}.${ext}
 extraResources:
   - from: ../station-viewer/dist
     to: station-viewer-dist

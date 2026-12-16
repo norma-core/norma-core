@@ -4,11 +4,11 @@
 `src/` contains the Electron code: `main.ts` manages the app window and bundled backend process, `preload.ts` exposes the desktop bridge, and `types.d.ts` holds shared TS declarations. `scripts/generate-version.mjs` writes the generated version constant used at build time. `build/` stores platform icons, `dist/` is the TypeScript output, and `release/` is created by `electron-builder`. This package depends on sibling projects: `../station-viewer` for the UI bundle and the Rust `station` package at the repo root.
 
 ## Platform Support
-Only macOS is supported for packaging and distribution. Windows is not currently supported.
+macOS and Windows (x64) are packaged. Linux has a configuration and no packaging command.
 
-- `npm run package:mac` is the only working packaging command; `package:mac:unsigned` is the same build without signing or notarisation.
-- `electron-builder.yml` defines no `win:` target and the `extraResources` filter only matches the `station` binary (not `station.exe`).
-- While `main.ts` contains a `win32` branch for the backend binary name, no Windows packaging or signing configuration exists.
+- `npm run package:mac` packages for macOS; `package:mac:unsigned` is the same build without signing or notarisation.
+- `npm run package:win`, on Windows, makes one portable `.exe` with station and the viewer inside. It is not signed, so Windows may warn about an unknown publisher.
+- Windows has no SIGTERM: there `main.ts` starts station with `--stop-on-stdin-close` and stops it by closing its stdin. `kill()` would end it with its serial ports open and its data unsaved.
 
 ## Build, Test, and Development Commands
 Use Node `>=22.12` and npm `>=11`.
