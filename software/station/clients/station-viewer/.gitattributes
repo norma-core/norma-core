@@ -1,7 +1,5 @@
-# Robot models are hashed into src/assets-manifest.json, and the build
-# regenerates that manifest and the protobuf code with LF. Every checkout must
-# have these files as committed, so Git never converts their line endings (Git
-# for Windows would otherwise write CRLF, and some models are committed CRLF).
+# The models are hashed into src/assets-manifest.json, and the build writes the
+# other files with LF: Git must not convert their line endings.
 *.urdf -text
 *.collision.json -text
 /src/assets-manifest.json -text

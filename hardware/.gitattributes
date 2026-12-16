@@ -1,4 +1,3 @@
-# Station holds these models and tests that the viewer's copies are the same, so
-# Git never converts their line endings (Git for Windows would write CRLF).
+# Must stay the same as the viewer's copies.
 *.urdf -text
 *.collision.json -text

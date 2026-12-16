@@ -1,31 +1,23 @@
-//! Closes a serial port on Windows without tokio's I/O thread ever being the
-//! one that asks the USB-serial driver to close.
+//! Closes a serial port on Windows off tokio's I/O thread.
 //!
-//! tokio-serial runs the port as a mio named pipe, which always keeps a read in
-//! flight. Dropping the stream cancels that read, and the handle is closed by
-//! whichever thread takes the cancelled read from the completion port: the
-//! tokio worker that also drives all I/O and timers. The WCH CH343 driver has
-//! been seen to never return from that close when it came right after traffic,
-//! which froze the whole runtime.
+//! tokio-serial keeps a read in flight. Dropping the stream cancels it, and the
+//! tokio worker that drives all I/O and timers closes the handle. The WCH CH343
+//! driver may never return from a close right after traffic, which froze the
+//! whole runtime.
 //!
-//! So a second handle to the port is kept. tokio's own close then only drops a
-//! handle, with no call into the driver; the last close, the one the driver
-//! sees, is made here on a thread of its own, after the bus has gone quiet. If
-//! the driver hangs in it, only that thread waits.
+//! So a second handle is kept, and tokio's close does not reach the driver. The
+//! last close is made here, on its own thread, once the bus is quiet.
 
 use log::{debug, info, warn};
 use std::ffi::c_void;
 use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::time::{Duration, Instant};
 
-/// No request is sent for this long before the port is closed: enough for the
-/// last bytes to leave the adapter and for a servo's reply to arrive.
+/// Enough for the last bytes to leave and for a servo's reply to arrive.
 const QUIET_BEFORE_CLOSE: Duration = Duration::from_millis(50);
-/// How long tokio gets to let go of its handle, once the stream is dropped.
+/// How long tokio gets to let go of its handle.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(1);
-/// From the cancelled read to the purge and close.
 const SETTLE_BEFORE_CLOSE: Duration = Duration::from_millis(20);
-/// How long the port worker waits for the close before going on without it.
 pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 const DUPLICATE_SAME_ACCESS: u32 = 2;
@@ -35,7 +27,6 @@ const PURGE_TXCLEAR: u32 = 4;
 const PURGE_RXCLEAR: u32 = 8;
 const OBJECT_BASIC_INFORMATION: u32 = 0;
 
-/// PUBLIC_OBJECT_BASIC_INFORMATION.
 #[repr(C)]
 #[derive(Default)]
 struct ObjectBasicInformation {
@@ -73,7 +64,6 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// The second handle to the port. Whoever holds it closes it, once.
 struct PortHandle(RawHandle);
 
 // SAFETY: a handle is a process-wide value, usable from any thread.
@@ -100,14 +90,12 @@ impl PortHandle {
 #[derive(Debug, PartialEq)]
 enum Closed {
     Yes,
-    /// tokio still held its handle: closing ours would have left the driver's
-    /// close to tokio's I/O thread. The handle stays open until the process
-    /// exits.
+    /// tokio still held its handle. Ours stays open until the process exits, or
+    /// tokio's I/O thread would make the driver's close.
     StillShared,
 }
 
-/// Waits until this is the port's only handle, then purges and closes it. Runs
-/// on its own thread: the purge and the close are calls into the driver.
+/// Waits until this is the port's only handle, then purges and closes it.
 fn close_last_handle(handle: PortHandle, port_name: &str) -> Closed {
     let started = Instant::now();
     loop {
@@ -124,8 +112,7 @@ fn close_last_handle(handle: PortHandle, port_name: &str) -> Closed {
                 return Closed::StillShared;
             }
             None => {
-                // Cannot tell: closing now is no worse than not having this
-                // module at all, and frees the port.
+                // Closing now is no worse than without this module.
                 warn!("ST3215 port {port_name}: cannot count the port's handles, closing now");
                 break;
             }
@@ -134,8 +121,7 @@ fn close_last_handle(handle: PortHandle, port_name: &str) -> Closed {
     std::thread::sleep(SETTLE_BEFORE_CLOSE);
 
     debug!("ST3215 port {port_name}: purging");
-    // SAFETY: the handle is open. A purge that fails, as on an unplugged
-    // adapter, changes nothing for the close.
+    // SAFETY: the handle is open. A failed purge does not matter.
     if unsafe {
         PurgeComm(
             handle.0,
@@ -150,7 +136,7 @@ fn close_last_handle(handle: PortHandle, port_name: &str) -> Closed {
     }
 
     debug!("ST3215 port {port_name}: closing");
-    // SAFETY: the handle is open and owned here, nothing uses it afterwards.
+    // SAFETY: the handle is open, owned here and not used afterwards.
     if unsafe { CloseHandle(handle.0) } == 0 {
         warn!(
             "ST3215 port {port_name}: close failed: {}",
@@ -160,9 +146,7 @@ fn close_last_handle(handle: PortHandle, port_name: &str) -> Closed {
     Closed::Yes
 }
 
-/// Owns the second handle of an open port. `close` is the orderly way out;
-/// dropping the guard, as when the worker task itself is dropped, still gets
-/// the port closed off tokio's threads.
+/// Holds the second handle. Dropping the guard also closes it off tokio's threads.
 pub(crate) struct PortCloseGuard {
     handle: Option<PortHandle>,
     port_name: String,
@@ -198,10 +182,8 @@ impl PortCloseGuard {
         })
     }
 
-    /// Closes `port`. Returns once the port is closed, or after CLOSE_TIMEOUT
-    /// if the driver does not return from the close: then the port stays busy
-    /// until the adapter is replugged, and only the closing thread is lost.
-    /// Returns false in that case only.
+    /// Returns false if the driver has not closed the port after CLOSE_TIMEOUT. The
+    /// port then stays busy until the adapter is replugged.
     pub(crate) async fn close<P>(mut self, port: P) -> bool {
         let port_name = std::mem::take(&mut self.port_name);
         let Some(handle) = self.handle.take() else {
@@ -209,10 +191,8 @@ impl PortCloseGuard {
         };
         let started = Instant::now();
 
-        // Nothing is sent or read from here on.
         tokio::time::sleep(QUIET_BEFORE_CLOSE).await;
-        // Cancels the read mio keeps in flight; tokio's I/O thread then closes
-        // tokio's handle, which is not the last one.
+        // tokio's I/O thread now closes tokio's handle, which is not the last one.
         drop(port);
 
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
@@ -254,9 +234,7 @@ impl Drop for PortCloseGuard {
             return;
         };
         let port_name = std::mem::take(&mut self.port_name);
-        // Not closed here: this may be a tokio thread, or the thread shutting
-        // the runtime down. If the thread cannot start, the handle stays open
-        // until the process exits.
+        // Not closed here: this may be a tokio thread.
         let _ = std::thread::Builder::new()
             .name(format!("st3215-close-{port_name}"))
             .spawn(move || {

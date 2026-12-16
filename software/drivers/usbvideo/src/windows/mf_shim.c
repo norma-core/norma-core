@@ -41,8 +41,7 @@ struct nc_mf_frame {
 	uint32_t fourcc;
 };
 
-/* What the source reader hands over for a read. It is counted apart from the
- * capture, as the reader can still call it while the capture closes. */
+/* Counted apart from the capture: the reader can still call it while the capture closes. */
 struct nc_mf_callback {
 	IMFSourceReaderCallback iface;
 	LONG refs;
@@ -94,10 +93,8 @@ nc_mf_thread_done(void)
 	CoUninitialize();
 }
 
-/* The fourcc as its four bytes read big-endian, as usbvideo stores it. A
- * subtype that is not FOURCC-based (RGB24, RGB32 and the like) gives its
- * D3DFORMAT number, below any FOURCC, so a log can still name it; any other
- * subtype gives 0. */
+/* The fourcc read big-endian, as usbvideo stores it. A subtype that is not
+ * FOURCC-based (RGB24 and the like) gives its D3DFORMAT number, any other 0. */
 static uint32_t
 nc_mf_fourcc(const GUID *subtype)
 {
@@ -178,7 +175,6 @@ nc_mf_list(struct nc_mf_device *out, int cap)
 	return n;
 }
 
-/* The device node behind a camera's symbolic link. */
 static CONFIGRET
 nc_mf_devnode(const char *id, DEVINST *dev)
 {
@@ -198,11 +194,8 @@ nc_mf_devnode(const char *id, DEVINST *dev)
 	return cr;
 }
 
-/* The camera's location paths, joined by '|', such as
- * PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)|
- * ACPI(_SB_)#ACPI(PCI0)#ACPI(GPPC)#ACPI(XHC3)#ACPI(RHUB)#ACPI(PRT1)#USB(4)#...:
- * the USB controller and the ports up to it, which stay the same while the
- * camera stays in its port. 0, or a negative CONFIGRET. */
+/* The camera's location paths, joined by '|': the USB controller and the ports
+ * up to it. 0, or a negative CONFIGRET. */
 int
 nc_mf_location(const char *id, char *out, int cap)
 {
@@ -231,10 +224,8 @@ nc_mf_location(const char *id, char *out, int cap)
 	return 0;
 }
 
-/* Whether the camera behind a symbolic link is part of this computer, as a
- * laptop's built-in camera is: 1 yes, 0 no, or a negative CONFIGRET when it
- * cannot be told. Windows puts a device in the local machine container when
- * it is fixed to the computer; a camera plugged into a port gets its own. */
+/* 1 for a camera built into this computer, 0 for another, or a negative CONFIGRET.
+ * Windows puts a device fixed to the computer in the local machine container. */
 int
 nc_mf_in_pc(const char *id)
 {
@@ -366,7 +357,6 @@ static IMFSourceReaderCallbackVtbl nc_mf_cb_vtbl = {
 	nc_mf_cb_sample, nc_mf_cb_flush, nc_mf_cb_event,
 };
 
-/* A callback with one reference, or NULL. */
 static struct nc_mf_callback *
 nc_mf_callback_new(void)
 {
@@ -563,12 +553,9 @@ nc_mf_pack(struct nc_mf_capture *c, IMF2DBuffer *b, struct nc_mf_frame *frame)
 	return hr;
 }
 
-/* Waits up to NC_MF_READ_WAIT_MS for the next frame, so the caller can look
- * at its stop flags in between. 0 with *frame valid until the next call or
- * nc_mf_close, 1 for no frame yet or a gap without one, or a negative
- * HRESULT; the end of the stream is MF_E_END_OF_STREAM, and a format the
- * source switched to is MF_E_INVALIDMEDIATYPE, as the frame size would no
- * longer hold. */
+/* Waits up to NC_MF_READ_WAIT_MS. 0 with *frame valid until the next call or
+ * nc_mf_close, 1 for no frame yet, or a negative HRESULT: MF_E_END_OF_STREAM at
+ * the end, MF_E_INVALIDMEDIATYPE once the source switched its format. */
 int
 nc_mf_read(struct nc_mf_capture *c, struct nc_mf_frame *frame)
 {

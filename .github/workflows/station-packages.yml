@@ -1,12 +1,7 @@
 name: Station Packages
 
-# The files that need no installation: Station, and the Station and Cockpit
-# desktop apps, for Windows. The Station Release workflow calls this one and
-# attaches its artifacts to the release; a pull request that touches the
-# packaging runs it too, and its artifacts are there to download and try.
-#
-# The apps for macOS are not built here: they are signed and notarised with a
-# certificate this workflow does not have.
+# Called by Station Release, and run for pull requests that touch the packaging.
+# The macOS apps need a certificate this workflow does not have.
 on:
   workflow_call:
   workflow_dispatch:
@@ -39,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  # Called by a release, github.workflow is the release's name, so the two never wait for each other.
+  # A called workflow has the caller's name, so a release and a pull request never wait for each other.
   group: ${{ github.workflow }}-packages-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -113,8 +108,6 @@ jobs:
         run: npm run package:win -- --publish never
         working-directory: software/station/clients/station-cockpit
 
-      # Started with no devices, station has to serve the Web UI, and to end by
-      # itself, with no error, once its standard input is closed.
       - name: Start and stop station
         working-directory: ${{ runner.temp }}
         env:
@@ -144,5 +137,4 @@ jobs:
           path: dist-out/*
           if-no-files-found: error
           retention-days: 14
-          # The files are compressed already.
           compression-level: 0

@@ -1,5 +1,4 @@
-// Generates src/api/proto.js and src/api/proto.d.ts from ../../../../protobufs.
-// Node rather than sh, so `npm run build` also works in a plain Windows shell.
+// Node rather than sh, so `npm run build` works in a plain Windows shell.
 import { spawnSync } from 'child_process';
 import { writeFileSync } from 'fs';
 import { dirname, join, resolve } from 'path';
@@ -33,7 +32,6 @@ const protos = [
   'normfs/normfs.proto',
 ].map((p) => join(src, p));
 
-// Runs a Node CLI from node_modules with this Node, so no shell or .cmd shim is needed.
 function node(script, args, capture = false) {
   const r = spawnSync(process.execPath, [join(root, script), ...args], {
     cwd: root,

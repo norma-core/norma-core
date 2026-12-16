@@ -2,7 +2,6 @@ use bytes::Bytes;
 use std::time::{Duration, Instant};
 use usbvideo::codec::{VideoDecoder, VideoEncoder, Vp8Decoder, Vp8Encoder};
 
-/// CPU seconds (user + system) this process has used.
 #[cfg(unix)]
 fn cpu_s() -> f64 {
     let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
@@ -11,7 +10,6 @@ fn cpu_s() -> f64 {
     t(ru.ru_utime) + t(ru.ru_stime)
 }
 
-/// CPU seconds (user + system) this process has used.
 #[cfg(windows)]
 fn cpu_s() -> f64 {
     // A FILETIME is a u64 count of 100 ns ticks split into two u32 halves.

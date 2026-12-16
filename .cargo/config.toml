@@ -4,9 +4,8 @@
 [build]
 rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]
 
-# station.exe carries the C++ runtime, so it runs on a computer without the
-# Visual C++ Redistributable. These flags replace the ones above, which are
-# for ARM only.
+# Runs without the Visual C++ Redistributable. These flags replace the ones
+# above, which are for ARM only.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 

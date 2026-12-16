@@ -307,7 +307,6 @@ jobs:
           name: station-macos-binary-${{ matrix.arch }}
           path: dist-out/*.zip
 
-  # Station and the desktop apps for Windows.
   build-packages:
     name: Build packages
     needs: setup

@@ -153,7 +153,6 @@ pub async fn enqueue_error(
     }
 }
 
-/// Tells the log and the rx queue that a port is stuck in the USB-serial driver.
 pub async fn report_stuck_port(
     com: &Arc<ST3215BusCommunicator>,
     bus: &St3215Bus,
@@ -175,7 +174,6 @@ pub async fn report_stuck_port(
     }
 }
 
-/// `other_ports` are the ST3215 ports station uses besides `port_name`.
 pub fn stuck_open(port_name: &str, waited: Duration, other_ports: Vec<String>) -> St3215PortStuck {
     let advice = if other_ports.is_empty() {
         "Unplug the adapter and plug it in again.".to_string()

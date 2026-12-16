@@ -59,10 +59,8 @@ fn usb_ids(link: &str) -> (u32, u32) {
     (hex("vid_"), hex("pid_"))
 }
 
-/// Why a camera is left out, as the macOS and Linux drivers leave out built-in
-/// and phone cameras, or None to record it. `in_pc` asks Windows whether the
-/// device is part of this computer (1 yes, 0 no, negative unknown); it is only
-/// asked for USB cameras.
+/// Why a camera is not recorded, or None. `in_pc` says whether it is part of this
+/// computer: 1 yes, 0 no, negative unknown.
 fn skip_reason(link: &str, in_pc: impl FnOnce() -> i32) -> Option<&'static str> {
     // Media Foundation also lists software cameras: Phone Link and other virtual
     // cameras (\\?\swd#...), network cameras, and built-in MIPI sensors.
@@ -71,7 +69,7 @@ fn skip_reason(link: &str, in_pc: impl FnOnce() -> i32) -> Option<&'static str> 
     }
     match in_pc() {
         1 => Some("built into this computer"),
-        // Unknown keeps the camera, as on Linux.
+        // Unknown keeps the camera.
         code => {
             if code < 0 {
                 log::debug!(
@@ -84,7 +82,6 @@ fn skip_reason(link: &str, in_pc: impl FnOnce() -> i32) -> Option<&'static str> 
     }
 }
 
-/// Logs a skipped camera the first time it is seen, rather than on every scan.
 fn log_skip_once(name: &str, link: &str, reason: &str) {
     static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -155,8 +152,7 @@ fn list_cameras() -> Vec<usbvideo::Camera> {
 /// Each listed camera's id with the symbolic link Media Foundation opens it by.
 static LINKS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-/// The symbolic link behind a camera id from the last listing; an id that is
-/// itself a link (when no port id could be made) is returned as it is.
+/// The symbolic link behind a camera id; an id that is itself a link is returned.
 fn link_for(unique_id: &str) -> String {
     LINKS
         .lock()
@@ -166,7 +162,7 @@ fn link_for(unique_id: &str) -> String {
         .map_or_else(|| unique_id.to_string(), |(_, link)| link.clone())
 }
 
-/// The camera's location paths from Windows, joined by '|', or "" when it has none.
+/// Windows' location paths of the camera joined by '|', or "".
 fn location(link: &str) -> String {
     let Ok(id) = CString::new(link) else {
         return String::new();
@@ -181,15 +177,12 @@ fn location(link: &str) -> String {
     c_str(&out)
 }
 
-/// A camera id that stays the same while the camera stays in its USB port, as
-/// macOS builds one, read from controller to camera: `cxhc3-1.4.3-328f:0073` for
-/// a 328f:0073 camera on ports 1, 4, 3 of the controller the firmware calls XHC3.
-/// `locations` is Windows' location paths joined by '|':
-/// `PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)` gives
-/// the ports, `ACPI(_SB_)#...#ACPI(XHC3)#ACPI(RHUB)#...` the controller name,
-/// kept whole, as XHC1 and EHC1 are two controllers. A controller the firmware
-/// does not name is written by its PCI path instead (`c0803.0003`). A device's
-/// second video interface gets `-mi2`. None when no path is a USB one.
+/// An id that stays the same while the camera stays in its USB port:
+/// `cxhc3-1.4.3-328f:0073` is a 328f:0073 camera on ports 1, 4, 3 of controller XHC3.
+/// `PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)` in
+/// `locations` gives the ports, `ACPI(_SB_)#...#ACPI(XHC3)#ACPI(RHUB)#...` the
+/// controller. One without a firmware name is written by its PCI path
+/// (`c0803.0003`). A second video interface gets `-mi2`.
 fn port_id(link: &str, locations: &str, vendor_id: u32, product_id: u32) -> Option<String> {
     let mut pci = Vec::new();
     let mut ports = Vec::new();
@@ -299,10 +292,8 @@ fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
         .collect()
 }
 
-/// The FOURCC station knows a Media Foundation format by. NV12, which many
-/// Windows webcams offer alone, has the layout of Apple's 420v (Y, then
-/// interleaved U and V), so it is reported and read as 420v. Done here, not in
-/// the shared converters, as libuvc on Linux cannot capture NV12.
+/// NV12 has the layout of 420v. Mapped here, not in the shared converters, as libuvc
+/// on Linux cannot capture NV12.
 fn station_fourcc(fourcc: u32) -> u32 {
     if fourcc == u32::from_be_bytes(*b"NV12") {
         u32::from_be_bytes(*b"420v")
@@ -311,8 +302,7 @@ fn station_fourcc(fourcc: u32) -> u32 {
     }
 }
 
-/// A FOURCC as its four letters. Media Foundation's RGB subtypes are not
-/// FOURCC-based: the shim gives their D3DFORMAT number, named here.
+/// RGB subtypes are not FOURCC-based: the shim gives their D3DFORMAT number.
 fn fourcc_name(fourcc: u32) -> String {
     match fourcc {
         0 => return "an unknown format".to_string(),
@@ -467,8 +457,7 @@ fn capture<K: StationEngine + Send + Sync>(
             ));
         }
     };
-    // A format command is for this camera alone, and no one stops the driver
-    // for it: the capture ends itself, as on macOS and Linux.
+    // A format command does not stop the driver: the capture ends itself.
     if tracker.format_revision(&camera.unique_id) != format_revision {
         return CaptureResult {
             has_frames: false,
@@ -489,10 +478,8 @@ fn capture<K: StationEngine + Send + Sync>(
     }
     let _open = Open(c);
 
-    // nc_mf_read returns at least every 100 ms, so stop, a format command and
-    // a camera that sends nothing are all noticed in this loop. No other
-    // thread touches the camera: a read blocked in Media Foundation cannot
-    // be ended from outside.
+    // nc_mf_read returns at least every 100 ms. A read blocked in Media Foundation
+    // cannot be ended from another thread.
     let mut last_frame = Instant::now();
     let mut frame_index = 0u64;
     let mut error_message = None;
@@ -569,8 +556,7 @@ fn capture<K: StationEngine + Send + Sync>(
 mod port_id_tests {
     use super::port_id;
 
-    // Location paths as Windows reported them for a camera behind a hub on an
-    // ASUS laptop, joined by '|' as nc_mf_location returns them.
+    // As Windows reported them for a camera behind a hub on an ASUS laptop.
     const CAMERA: &str = "PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)|\
         ACPI(_SB_)#ACPI(PCI0)#ACPI(GPPC)#ACPI(XHC3)#ACPI(RHUB)#ACPI(PRT1)#USB(4)#USB(3)#USBMI(0)";
 
@@ -584,7 +570,6 @@ mod port_id_tests {
 
     #[test]
     fn another_port_is_another_camera() {
-        // Two cameras of one model must not share an id, or their queues mix.
         let other = CAMERA.replacen("USB(3)#USBMI", "USB(2)#USBMI", 1);
         assert_ne!(
             port_id("link", CAMERA, 0x328f, 0x73),
@@ -594,7 +579,6 @@ mod port_id_tests {
 
     #[test]
     fn the_same_port_on_another_controller_is_another_camera() {
-        // Every controller numbers its ports from 1.
         let other = CAMERA
             .replace("XHC3", "XHC1")
             .replace("PCI(0803)#PCI(0003)", "PCI(0801)#PCI(0004)");
@@ -606,7 +590,6 @@ mod port_id_tests {
 
     #[test]
     fn controllers_that_share_a_number_are_two_controllers() {
-        // An xHCI and an EHCI controller can both end in 1.
         let ehci = CAMERA.replace("XHC3", "EHC1");
         let xhci = CAMERA.replace("XHC3", "XHC1");
         assert_eq!(
@@ -621,7 +604,6 @@ mod port_id_tests {
 
     #[test]
     fn an_unnamed_controller_is_written_by_its_pci_path() {
-        // An add-in USB card has no firmware name; its PCI path is still stable.
         let pci_only = CAMERA.split('|').next().unwrap();
         assert_eq!(
             port_id("link", pci_only, 0x328f, 0x73).as_deref(),
@@ -640,7 +622,6 @@ mod port_id_tests {
 
     #[test]
     fn no_id_without_a_usb_location() {
-        // The caller keeps the symbolic link then, so the camera still opens.
         assert_eq!(port_id("link", "", 0x328f, 0x73), None);
         assert_eq!(
             port_id("link", "ACPI(_SB_)#ACPI(PCI0)#ACPI(XHC1)", 0x328f, 0x73),
@@ -656,7 +637,6 @@ mod tests {
 
     #[test]
     fn names_formats_station_cannot_read() {
-        // The warning for a camera with no readable format must say what it offers.
         assert_eq!(super::fourcc_name(22), "RGB32");
         assert_eq!(super::fourcc_name(u32::from_be_bytes(*b"H264")), "H264");
         assert_eq!(super::fourcc_name(0), "an unknown format");
@@ -664,7 +644,6 @@ mod tests {
 
     #[test]
     fn reads_nv12_as_420v() {
-        // A webcam that offers only NV12 must still record on Windows.
         let nv12 = u32::from_be_bytes(*b"NV12");
         assert_eq!(
             FourCCFormat::from_fourcc_u32(station_fourcc(nv12)),

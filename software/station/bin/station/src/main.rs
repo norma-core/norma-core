@@ -85,8 +85,7 @@ const ACTIVE_PAGE_SIZE: usize = 4 * 1024 * 1024;
 /// and the close write at once.
 const WAL_WRITE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 const CLOUD_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
-/// How long shutdown waits for the ST3215 serial ports to close. A clean close
-/// takes about 0.1 s; a USB-serial driver that hangs in it is not waited for.
+/// A clean close takes about 0.1 s; a hung USB-serial driver is not waited for.
 #[cfg(windows)]
 const ST3215_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -241,7 +240,6 @@ struct Station {
     #[cfg(feature = "ov5647")]
     ov5647_handle: Mutex<Option<ov5647::Ov5647Handle>>,
 
-    /// Kept to close the serial ports before NormFS at shutdown, see `shutdown`.
     #[cfg(windows)]
     st3215_driver: Mutex<Option<Arc<st3215::St3215Driver>>>,
 }
@@ -1214,11 +1212,8 @@ impl Station {
             flush.abort();
         }
 
-        // On Windows the serial ports are closed before NormFS, and the wait is
-        // bounded. Left to close by themselves once NormFS refuses their
-        // writes, the ports were closed in the middle of traffic, and the WCH
-        // CH343 driver then never returned from the close: on a tokio thread,
-        // so NormFS never finished closing either.
+        // Before NormFS: left to close once NormFS refuses their writes, the ports
+        // closed in the middle of traffic, and the WCH CH343 driver could hang in it.
         #[cfg(windows)]
         {
             let driver = self.st3215_driver.lock().take();
@@ -1360,8 +1355,7 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
         use tokio::signal::unix::{SignalKind, signal};
         signal(SignalKind::interrupt()).and_then(|i| Ok((i, signal(SignalKind::terminate())?)))
     };
-    // Closing the console window or shutting Windows down ends the process a few seconds
-    // later, so those stop station as ctrl-c does.
+    // Windows ends the process a few seconds after a close or shutdown.
     #[cfg(windows)]
     let signals = {
         use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
@@ -1417,8 +1411,8 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
     stop
 }
 
-/// Asks for a shutdown once `input` ends. On a thread of its own: a read from
-/// stdin can't be cancelled, and on a tokio thread it would hold up the exit.
+/// On a thread of its own: a read from stdin can't be cancelled, and on a tokio
+/// thread it would hold up the exit.
 fn stop_when_closed(
     mut input: impl io::Read + Send + 'static,
     stop: Arc<tokio::sync::Notify>,

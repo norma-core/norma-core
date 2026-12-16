@@ -11,8 +11,7 @@ const IS_DEV = !app.isPackaged && !FORCE_LOAD_DIST;
 const STATION_WEB_ADDR = '127.0.0.1:8889';
 const STATION_TCP_ADDR = '127.0.0.1:8888';
 const NORMACORE_WEBSITE = 'https://normacore.dev/';
-// Windows has no SIGTERM: kill() there ends station at once, with its serial ports open and its
-// data unsaved. Station is asked to stop by closing its stdin instead.
+// Windows has no SIGTERM: kill() would leave the serial ports open and data unsaved.
 const STOP_BY_STDIN = process.platform === 'win32';
 // On Windows cameras may take some seconds to stop.
 const BACKEND_SHUTDOWN_TIMEOUT_MS = STOP_BY_STDIN ? 10000 : 3000;
@@ -287,7 +286,7 @@ function createWindow(): void {
     minHeight: 600,
     title: 'NormaCore Station',
     icon: devIconPath,
-    // On Windows and Linux the menu shows once Alt is pressed; its shortcuts work without it.
+    // Alt shows it.
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

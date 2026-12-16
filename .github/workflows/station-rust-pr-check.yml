@@ -292,9 +292,7 @@ jobs:
           --exclude i2c-async --exclude ina226 --exclude arduino-nicla-sense-env
           --exclude hikmicro-thermal
 
-  # The Windows drivers (st3215's port_close, usbvideo's Media Foundation shim)
-  # compile only here and in station-packages.yml, which runs for changes to the
-  # packaging and for a release, not for a change to a driver.
+  # The only check that builds the Windows drivers when just a driver changes.
   windows-tests:
     name: Windows (tests)
     runs-on: windows-latest
@@ -331,8 +329,7 @@ jobs:
         with:
           key: windows
 
-      # The same crates as on macOS: without libcamera and the drivers for
-      # Linux-only hardware.
+      # The same crates as on macOS.
       - name: Test
         run: >-
           cargo test --workspace --locked --no-fail-fast

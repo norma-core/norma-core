@@ -450,8 +450,7 @@ pub fn fetch_hardware_id() -> Option<String> {
     None
 }
 
-/// Windows keeps a per-install id in the registry. reg.exe is named by its
-/// full path so one next to station.exe is not run instead.
+/// reg.exe is named by its full path, so one next to station.exe is not run.
 #[cfg(target_os = "windows")]
 fn fetch_windows_hardware_id() -> Option<String> {
     let root = std::env::var_os("SystemRoot")?;

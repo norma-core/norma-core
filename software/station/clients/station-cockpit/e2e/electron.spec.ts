@@ -192,10 +192,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(shots, name), timeout: pictureMs });
 }
 
-/**
- * Allows motion for a site in the open Motion panel, in its two steps. The second button is offered for eight seconds,
- * which may pass before a click lands where software draws: then both steps are taken again.
- */
+/** Allows motion in two steps, again if the second button, shown for eight seconds, is gone before a slow click. */
 async function allowMotion(page: Page, site: string): Promise<void> {
   const at = page.locator(`[data-site="${site}"]`);
   const ask = at.getByRole('button', { name: 'Allow motion', exact: true });
@@ -1266,7 +1263,7 @@ test('the agent link is on by default, and off where the app is started with COC
 test('closing the window keeps the console for its agents, in the tray, and quitting ends it', async () => {
   const station = await startStation();
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' }, ['--station', station.url]);
-  // Taken while the app runs: once it has ended, Playwright no longer answers `app.process()`.
+  // Once the app has ended, Playwright no longer answers `app.process()`.
   const running = app.process();
   try {
     // The tray's pictures as the main process gets them from the page.
@@ -1845,7 +1842,7 @@ test('an agent reads a DOGZILLA Lite, sees it drawn, runs a built-in action to r
       { timeout: pictureMs },
     ).toBe(false);
     await call('console_wait', { timeout: drawS });
-    // The console gives up on a picture after five seconds, which one frame of these meshes may take where software draws: then it is asked again.
+    // Asked again: a frame may take longer than the five seconds the console gives a picture.
     let pictured!: Answer;
     await expect
       .poll(

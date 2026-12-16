@@ -25,7 +25,7 @@ pub const INFERENCE_QUEUE_ID: &str = "st3215/inference";
 pub struct St3215Driver {
     com: Arc<ST3215BusCommunicator>,
     ports: Arc<RwLock<HashSet<String>>>,
-    /// True once `stop` is called: no port is added and every port worker ends.
+    /// True once `stop` is called.
     stop: Arc<watch::Sender<bool>>,
 }
 
@@ -124,11 +124,9 @@ impl St3215Driver {
         Ok(bus)
     }
 
-    /// Ends the port workers and closes their ports, for station's shutdown.
-    /// Call it while NormFS is still open: a worker then stops between two
-    /// requests, with the bus idle, not on a failed queue write in the middle
-    /// of traffic. Waits at most `timeout`; returns whether every port was
-    /// done with by then.
+    /// Ends the port workers and closes their ports. Call it before NormFS
+    /// closes, so a worker stops between two requests. Returns false if a port
+    /// is still in use after `timeout`.
     pub async fn stop(&self, timeout: Duration) -> bool {
         self.stop.send_replace(true);
 
@@ -165,7 +163,6 @@ impl St3215Driver {
                 Self::scan_and_update_ports(&com, &ports, &stop).await;
                 tokio::select! {
                     _ = scan_interval.tick() => {}
-                    // `stop` holds the sender, so the channel is never closed.
                     _ = stop_rx.changed() => {}
                 }
             }
@@ -204,9 +201,8 @@ impl St3215Driver {
                         {
                             Ok(mut port) => {
                                 {
-                                    // Checked under the lock `stop` reads the
-                                    // ports with: it never misses a port
-                                    // added while it stops the driver.
+                                    // Under the lock `stop` reads, so it cannot miss
+                                    // this port.
                                     let mut ports = ports.write().await;
                                     if *stop.borrow() {
                                         return;

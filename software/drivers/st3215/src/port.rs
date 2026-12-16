@@ -25,18 +25,14 @@ pub const ST3215_TIMEOUT_MS: u64 = 20;
 pub const ST3215_COMMAND_TIMEOUT_MS: u64 = 20;
 pub const ST3215_EEPROM_TIMEOUT_MS: u64 = 60;
 pub const ST3215_SLOW_READ_WARN_MS: u128 = 10;
-/// An open that takes longer is reported as stuck. Normal opens take
-/// milliseconds, the slowest one seen 1.2 s.
+/// Normal opens take milliseconds, the slowest one seen 1.2 s.
 const OPEN_STUCK_AFTER: Duration = Duration::from_secs(3);
 
-/// Makes a read on Windows return as soon as any bytes have arrived. mio-serial
-/// sets a 1 ms read-interval timeout, which Windows serial drivers count in
-/// about 15 ms steps: every ST3215 reply, about 0.3 ms on the wire, took 15 ms,
-/// near ST3215_TIMEOUT_MS. With both interval and multiplier at MAXDWORD a read
-/// returns the bytes it has at once and otherwise waits for the first one; the
-/// constant is MAXDWORD - 1, practically forever, so a read never returns 0
-/// bytes, which mio would take for the end of the stream. Replies are read with
-/// read_exact, and the protocol's own timeouts still apply.
+/// mio-serial's 1 ms read-interval timeout is counted in about 15 ms steps on
+/// Windows, so every reply took 15 ms, near ST3215_TIMEOUT_MS. With interval and
+/// multiplier at MAXDWORD a read returns once bytes have arrived. The constant,
+/// MAXDWORD - 1, is practically forever: a read of 0 bytes would look like the
+/// end of the stream to mio.
 #[cfg(windows)]
 fn return_reads_on_first_bytes(port: &tokio_serial::SerialStream) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
@@ -68,8 +64,7 @@ fn return_reads_on_first_bytes(port: &tokio_serial::SerialStream) -> std::io::Re
 }
 
 /// Opens the port on a thread of its own: the USB-serial driver may never
-/// return from it, and must not take a tokio worker along. If nobody waits for
-/// the result any more, the thread closes the port again.
+/// return, and must not take a tokio worker along.
 fn start_open(
     port_name: &str,
 ) -> std::io::Result<oneshot::Receiver<tokio_serial::Result<tokio_serial::SerialStream>>> {
@@ -87,7 +82,6 @@ fn start_open(
     Ok(opened_rx)
 }
 
-/// The names in `ports_in_use` besides `port_name`, sorted.
 async fn other_ports(ports_in_use: &RwLock<HashSet<String>>, port_name: &str) -> Vec<String> {
     let mut others: Vec<String> = ports_in_use.read().await.iter().cloned().collect();
     others.retain(|name| name != port_name);
@@ -95,8 +89,7 @@ async fn other_ports(ports_in_use: &RwLock<HashSet<String>>, port_name: &str) ->
     others
 }
 
-/// Waits for `work` however long it takes; runs `on_stuck` once if it has not
-/// ended within `limit`.
+/// Runs `on_stuck` once if `work` takes longer than `limit`, then waits on.
 async fn wait_reporting_stuck<T>(
     work: impl Future<Output = T>,
     limit: Duration,
@@ -121,7 +114,7 @@ pub struct St3215Port {
     command_waiting: Arc<AtomicBool>,
     meta: Arc<St3215PortMeta>,
     eeprom_cache: Arc<Mutex<HashMap<u8, Bytes>>>,
-    /// Set to true to end the port worker. Held here so the channel stays open.
+    /// True ends the port worker.
     stop: Arc<watch::Sender<bool>>,
 }
 
@@ -144,8 +137,7 @@ impl St3215Port {
         })
     }
 
-    /// Opens the port and runs it until it is done with. `ports_in_use` holds the
-    /// names of all ports the driver manages, for the report of a stuck open.
+    /// Opens the port and runs it until it is closed.
     pub async fn open(
         &mut self,
         ports_in_use: &Arc<RwLock<HashSet<String>>>,
@@ -238,8 +230,7 @@ impl St3215Port {
                 stop,
             )
             .await;
-            // On Windows the close is a call into the USB-serial driver that
-            // must not run on tokio's I/O thread, see port_close.
+            // Not on tokio's I/O thread, see port_close.
             #[cfg(windows)]
             match close_guard {
                 Some(guard) => {
@@ -255,7 +246,7 @@ impl St3215Port {
             }
             #[cfg(not(windows))]
             drop(port);
-            // Only now is the port done with: open() returns.
+            // Lets `open` return.
             drop(done_tx);
         });
 
@@ -297,8 +288,7 @@ impl St3215Port {
                 break;
             }
             tokio::select! {
-                // Wakes the loop, which then sees the stop above. `stop` holds
-                // the sender, so the channel is never closed here.
+                // Wakes the loop, which then sees the stop above.
                 _ = stop_rx.changed() => {}
                 Some(command) = cmd_rx.recv() => {
                     command_waiting.store(false, Ordering::SeqCst);
