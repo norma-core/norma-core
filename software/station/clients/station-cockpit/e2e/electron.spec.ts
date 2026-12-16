@@ -192,6 +192,21 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(shots, name), timeout: pictureMs });
 }
 
+/**
+ * Allows motion for a site in the open Motion panel, in its two steps. The second button is offered for eight seconds,
+ * which may pass before a click lands where software draws: then both steps are taken again.
+ */
+async function allowMotion(page: Page, site: string): Promise<void> {
+  const at = page.locator(`[data-site="${site}"]`);
+  const ask = at.getByRole('button', { name: 'Allow motion', exact: true });
+  await expect(async () => {
+    if (await ask.isVisible()) {
+      await ask.click({ timeout: 10_000 });
+    }
+    await at.getByRole('button', { name: 'Confirm allow motion' }).click({ timeout: 10_000 });
+  }).toPass({ timeout: pictureMs });
+}
+
 /** The console has drawn its first regions: what the tests read from `data-regions` is there before they read it. */
 async function regionsDrawn(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => document.querySelector('.console')?.hasAttribute('data-regions') ?? false), { timeout: 10_000 }).toBe(true);
@@ -1578,8 +1593,7 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     // Allowing it is two steps, so a stray click cannot arm anything.
     await page.getByRole('button', { name: 'Motion' }).click();
     await expect(page.getByRole('heading', { name: 'Allow agents to move servos' })).toBeVisible();
-    await page.locator(`[data-site="${site.id}"]`).getByRole('button', { name: 'Allow motion' }).click();
-    await page.locator(`[data-site="${site.id}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await allowMotion(page, site.id);
     await expect(page.locator(`[data-site="${site.id}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
 
     // The agent passes the permission gate now: a motor that is not on the bus is said so, and nothing is written.
@@ -1654,8 +1668,7 @@ test('an agent reads a Wi-Fi lamp, and sets its light once a person allows motio
     // The person allows it, in two steps, where they are told what the switch lets an agent do.
     await page.getByRole('button', { name: 'Motion' }).click();
     await expect(page.getByText("allowing motion also lets an agent set that lamp's light", { exact: false })).toBeVisible();
-    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Allow motion' }).click();
-    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await allowMotion(page, site);
     await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
 
     // The light goes off: the answer is the lamp's own, with what the light was, and the change has a receipt.
@@ -1747,8 +1760,7 @@ test('an agent reads a USB camera\'s formats, and sets, stops and starts its cap
 
     await page.getByRole('button', { name: 'Motion' }).click();
     await expect(page.getByText('It also lets an agent set the format a USB camera of the station captures with', { exact: false })).toBeVisible();
-    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Allow motion' }).click();
-    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await allowMotion(page, site);
     await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
 
     // Another format: the station answers on usbvideo/rx with the format it started in.
@@ -1859,8 +1871,7 @@ test('an agent reads a DOGZILLA Lite, sees it drawn, runs a built-in action to r
     // Enable Motion in the Motion panel (two-step confirmation) and check the DOGZILLA warning text.
     await page.getByRole('button', { name: 'Motion' }).click();
     await expect(page.getByText('allowing motion also lets an agent run its built-in actions', { exact: false })).toBeVisible();
-    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Allow motion' }).click();
-    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await allowMotion(page, site);
     await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
 
     // Run a built-in action: confirmed on rx and followed through scripted servo motion to rest.
@@ -1911,8 +1922,7 @@ test('a DOGZILLA action the robot never answers times out in words', async () =>
     const site = jsonOf(await call('dogzilla_list', FULL)).sites[0].id as string;
 
     await page.getByRole('button', { name: 'Motion' }).click();
-    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Allow motion' }).click();
-    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await allowMotion(page, site);
     await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
 
     const timedOut = await call('dogzilla_action', { site, action: 'stand_up' });
