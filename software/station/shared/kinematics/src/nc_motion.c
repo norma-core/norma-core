@@ -1539,6 +1539,15 @@ typedef struct motion_sample {
         budget_value_complete(m,v,s->link+1,&s->local,rotation,position));
 */
 
+/* The link clauses of a placement, each under one name: the assertions after nc_place_shape
+ * state them this way so that a strategy can clear them as a whole hypothesis. */
+/*@ predicate placed_compose_if(motion_sample v, integer link, nc_pose local, nc_pose world) =
+      link != -1 ==> fk_trace_compose(v.links[link],local,world);
+    predicate placed_budget_if{L}(nc_model *m, motion_sample v, integer link, nc_pose *local,
+                                  real rotation, real position) =
+      link != -1 ==> budget_value_complete(m,v,link+1,local,rotation,position);
+*/
+
 /* Copied from research/strategies/motion-sample-experiment.c with the definitions above: the
  * value of a sample read from the workspace and the q array that nc_fk was given. */
 /*@
@@ -2133,6 +2142,723 @@ typedef struct {
         \separated((double*)s->mesh.vertices[j]+i,&k->high.allowance[0]+(0..1));
 */
 
+/* motion_placed in parts. The shape part is stated cell by cell, every initialised cell and
+ * every shape parameter on its own, so that the stores and calls of one check_pair iteration
+ * can be peeled off each cell: none of them writes a shape. The convex vertices stay guarded by
+ * the kind, as in motion_shape_kept. placed_shape_whole gives back the forms of
+ * motion_shape_cases and \initialized(s). The pose quality is what nc_pose_valid checks after
+ * the placements, at the same memory state, so placed_from_parts closes motion_placed. */
+/*@ predicate placed_shape_parts{L}(nc_shape *s) =
+      \valid_read(s) && \separated(s,&__fc_errno) &&
+      \initialized(&s->kind) && \initialized(&s->link) && \initialized(&s->local.r[0]) &&
+      \initialized(&s->local.r[1]) && \initialized(&s->local.r[2]) && \initialized(&s->local.r[3]) &&
+      \initialized(&s->local.r[4]) && \initialized(&s->local.r[5]) && \initialized(&s->local.r[6]) &&
+      \initialized(&s->local.r[7]) && \initialized(&s->local.r[8]) && \initialized(&s->local.p[0]) &&
+      \initialized(&s->local.p[1]) && \initialized(&s->local.p[2]) && \initialized(&s->a[0]) &&
+      \initialized(&s->a[1]) && \initialized(&s->a[2]) && \initialized(&s->b[0]) &&
+      \initialized(&s->b[1]) && \initialized(&s->b[2]) && \initialized(&s->radius) &&
+      \initialized(&s->half_extents[0]) && \initialized(&s->half_extents[1]) && \initialized(&s->half_extents[2]) &&
+      \initialized(&s->mesh.vertices) && \initialized(&s->mesh.vertex_count) && \initialized(&s->mesh.triangles) &&
+      \initialized(&s->mesh.triangle_count) &&
+      (s->kind == NC_SPHERE || s->kind == NC_CAPSULE || s->kind == NC_BOX ||
+        s->kind == NC_CYLINDER || s->kind == NC_CONVEX) &&
+      (s->kind == NC_SPHERE || s->kind == NC_CAPSULE ==>
+          \is_finite(s->a[0]) && -1e6 <= s->a[0] <= 1e6 &&
+          \is_finite(s->a[1]) && -1e6 <= s->a[1] <= 1e6 &&
+          \is_finite(s->a[2]) && -1e6 <= s->a[2] <= 1e6 &&
+          \is_finite(s->b[0]) && -1e6 <= s->b[0] <= 1e6 &&
+          \is_finite(s->b[1]) && -1e6 <= s->b[1] <= 1e6 &&
+          \is_finite(s->b[2]) && -1e6 <= s->b[2] <= 1e6 &&
+          \is_finite(s->radius) && 0 <= s->radius <= 1e6) &&
+      (s->kind == NC_BOX ==>
+          \is_finite(s->half_extents[0]) && 0 <= s->half_extents[0] <= 1e6 &&
+          \is_finite(s->half_extents[1]) && 0 <= s->half_extents[1] <= 1e6 &&
+          \is_finite(s->half_extents[2]) && 0 <= s->half_extents[2] <= 1e6) &&
+      (s->kind == NC_CYLINDER ==> \is_finite(s->radius) && 0 <= s->radius <= 1e6 &&
+          \is_finite(s->half_extents[2]) && 0 <= s->half_extents[2] <= 1e6) &&
+      (s->kind == NC_CONVEX ==> s->mesh.vertices != \null && 1 <= s->mesh.vertex_count <= 65536 &&
+        \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \valid_read(s->mesh.vertices[j]+(0..2)) &&
+          \separated(s->mesh.vertices[j]+(0..2),&__fc_errno) &&
+          \initialized(&s->mesh.vertices[j][0]) && \initialized(&s->mesh.vertices[j][1]) &&
+          \initialized(&s->mesh.vertices[j][2]) &&
+          \is_finite(s->mesh.vertices[j][0]) && -1e6 <= s->mesh.vertices[j][0] <= 1e6 &&
+          \is_finite(s->mesh.vertices[j][1]) && -1e6 <= s->mesh.vertices[j][1] <= 1e6 &&
+          \is_finite(s->mesh.vertices[j][2]) && -1e6 <= s->mesh.vertices[j][2] <= 1e6);
+    predicate placed_shape_out{L}(nc_shape *s, double *out) =
+      \separated(out+(0..2),s) &&
+      (s->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(out+(0..2),s->mesh.vertices[j]+(0..2)));
+    lemma placed_shape_from_scene{L}: \forall nc_shape *s;
+      scene_local_pose(s) && shape_parameters_valid(s) && \separated(s,&__fc_errno) &&
+      (s->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(s->mesh.vertices[j]+(0..2),&__fc_errno)) ==>
+      placed_shape_parts(s);
+    lemma placed_shape_whole{L}: \forall nc_shape *s;
+      placed_shape_parts(s) ==> \initialized(s) && motion_shape_cases(s);
+    predicate placed_parts{L}(placed_shape *s) =
+      \valid_read(s) && \initialized(&s->shape) && \separated(&s->world,&__fc_errno) &&
+      \initialized(&s->world.r[0]) && \initialized(&s->world.r[1]) && \initialized(&s->world.r[2]) &&
+      \initialized(&s->world.r[3]) && \initialized(&s->world.r[4]) && \initialized(&s->world.r[5]) &&
+      \initialized(&s->world.r[6]) && \initialized(&s->world.r[7]) && \initialized(&s->world.r[8]) &&
+      \initialized(&s->world.p[0]) && \initialized(&s->world.p[1]) && \initialized(&s->world.p[2]) &&
+      placed_shape_parts((nc_shape*)s->shape);
+    lemma placed_from_parts{L}: \forall placed_shape *s;
+      placed_parts(s) && pose_quality(&s->world) ==> motion_placed(s);
+*/
+/* BEGIN shape_apart, generated by research/gen_shape_apart.py */
+/*@ predicate shape_apart{L}(nc_shape *s, double (*v)[3], pair_walk *k,
+                            nc_ik_workspace *w, nc_motion_result *out) =
+      \separated(&s->kind,k) &&
+      \separated(&s->kind,&k->pair.low) &&
+      \separated(&s->kind,&k->pair.high) &&
+      \separated(&s->kind,&k->low.shape) &&
+      \separated(&s->kind,&k->high.shape) &&
+      \separated(&s->kind,&k->low.world) &&
+      \separated(&s->kind,&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->kind,&k->high.world) &&
+      \separated(&s->kind,&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->kind,w) &&
+      \separated(&s->kind,w->links+(0..15)) &&
+      \separated(&s->kind,&w->end) &&
+      \separated(&s->kind,((double *)w->axes)+(0..47)) &&
+      \separated(&s->kind,((double *)w->origins)+(0..47)) &&
+      \separated(&s->kind,&out->fraction) &&
+      \separated(&s->kind,&out->samples) &&
+      \separated(&s->kind,&out->contacts) &&
+      \separated(&s->kind,&out->release) &&
+      \separated(&s->link,k) &&
+      \separated(&s->link,&k->pair.low) &&
+      \separated(&s->link,&k->pair.high) &&
+      \separated(&s->link,&k->low.shape) &&
+      \separated(&s->link,&k->high.shape) &&
+      \separated(&s->link,&k->low.world) &&
+      \separated(&s->link,&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->link,&k->high.world) &&
+      \separated(&s->link,&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->link,w) &&
+      \separated(&s->link,w->links+(0..15)) &&
+      \separated(&s->link,&w->end) &&
+      \separated(&s->link,((double *)w->axes)+(0..47)) &&
+      \separated(&s->link,((double *)w->origins)+(0..47)) &&
+      \separated(&s->link,&out->fraction) &&
+      \separated(&s->link,&out->samples) &&
+      \separated(&s->link,&out->contacts) &&
+      \separated(&s->link,&out->release) &&
+      \separated(&s->local.r[0],k) &&
+      \separated(&s->local.r[0],&k->pair.low) &&
+      \separated(&s->local.r[0],&k->pair.high) &&
+      \separated(&s->local.r[0],&k->low.shape) &&
+      \separated(&s->local.r[0],&k->high.shape) &&
+      \separated(&s->local.r[0],&k->low.world) &&
+      \separated(&s->local.r[0],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[0],&k->high.world) &&
+      \separated(&s->local.r[0],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[0],w) &&
+      \separated(&s->local.r[0],w->links+(0..15)) &&
+      \separated(&s->local.r[0],&w->end) &&
+      \separated(&s->local.r[0],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[0],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[0],&out->fraction) &&
+      \separated(&s->local.r[0],&out->samples) &&
+      \separated(&s->local.r[0],&out->contacts) &&
+      \separated(&s->local.r[0],&out->release) &&
+      \separated(&s->local.r[1],k) &&
+      \separated(&s->local.r[1],&k->pair.low) &&
+      \separated(&s->local.r[1],&k->pair.high) &&
+      \separated(&s->local.r[1],&k->low.shape) &&
+      \separated(&s->local.r[1],&k->high.shape) &&
+      \separated(&s->local.r[1],&k->low.world) &&
+      \separated(&s->local.r[1],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[1],&k->high.world) &&
+      \separated(&s->local.r[1],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[1],w) &&
+      \separated(&s->local.r[1],w->links+(0..15)) &&
+      \separated(&s->local.r[1],&w->end) &&
+      \separated(&s->local.r[1],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[1],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[1],&out->fraction) &&
+      \separated(&s->local.r[1],&out->samples) &&
+      \separated(&s->local.r[1],&out->contacts) &&
+      \separated(&s->local.r[1],&out->release) &&
+      \separated(&s->local.r[2],k) &&
+      \separated(&s->local.r[2],&k->pair.low) &&
+      \separated(&s->local.r[2],&k->pair.high) &&
+      \separated(&s->local.r[2],&k->low.shape) &&
+      \separated(&s->local.r[2],&k->high.shape) &&
+      \separated(&s->local.r[2],&k->low.world) &&
+      \separated(&s->local.r[2],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[2],&k->high.world) &&
+      \separated(&s->local.r[2],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[2],w) &&
+      \separated(&s->local.r[2],w->links+(0..15)) &&
+      \separated(&s->local.r[2],&w->end) &&
+      \separated(&s->local.r[2],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[2],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[2],&out->fraction) &&
+      \separated(&s->local.r[2],&out->samples) &&
+      \separated(&s->local.r[2],&out->contacts) &&
+      \separated(&s->local.r[2],&out->release) &&
+      \separated(&s->local.r[3],k) &&
+      \separated(&s->local.r[3],&k->pair.low) &&
+      \separated(&s->local.r[3],&k->pair.high) &&
+      \separated(&s->local.r[3],&k->low.shape) &&
+      \separated(&s->local.r[3],&k->high.shape) &&
+      \separated(&s->local.r[3],&k->low.world) &&
+      \separated(&s->local.r[3],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[3],&k->high.world) &&
+      \separated(&s->local.r[3],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[3],w) &&
+      \separated(&s->local.r[3],w->links+(0..15)) &&
+      \separated(&s->local.r[3],&w->end) &&
+      \separated(&s->local.r[3],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[3],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[3],&out->fraction) &&
+      \separated(&s->local.r[3],&out->samples) &&
+      \separated(&s->local.r[3],&out->contacts) &&
+      \separated(&s->local.r[3],&out->release) &&
+      \separated(&s->local.r[4],k) &&
+      \separated(&s->local.r[4],&k->pair.low) &&
+      \separated(&s->local.r[4],&k->pair.high) &&
+      \separated(&s->local.r[4],&k->low.shape) &&
+      \separated(&s->local.r[4],&k->high.shape) &&
+      \separated(&s->local.r[4],&k->low.world) &&
+      \separated(&s->local.r[4],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[4],&k->high.world) &&
+      \separated(&s->local.r[4],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[4],w) &&
+      \separated(&s->local.r[4],w->links+(0..15)) &&
+      \separated(&s->local.r[4],&w->end) &&
+      \separated(&s->local.r[4],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[4],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[4],&out->fraction) &&
+      \separated(&s->local.r[4],&out->samples) &&
+      \separated(&s->local.r[4],&out->contacts) &&
+      \separated(&s->local.r[4],&out->release) &&
+      \separated(&s->local.r[5],k) &&
+      \separated(&s->local.r[5],&k->pair.low) &&
+      \separated(&s->local.r[5],&k->pair.high) &&
+      \separated(&s->local.r[5],&k->low.shape) &&
+      \separated(&s->local.r[5],&k->high.shape) &&
+      \separated(&s->local.r[5],&k->low.world) &&
+      \separated(&s->local.r[5],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[5],&k->high.world) &&
+      \separated(&s->local.r[5],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[5],w) &&
+      \separated(&s->local.r[5],w->links+(0..15)) &&
+      \separated(&s->local.r[5],&w->end) &&
+      \separated(&s->local.r[5],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[5],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[5],&out->fraction) &&
+      \separated(&s->local.r[5],&out->samples) &&
+      \separated(&s->local.r[5],&out->contacts) &&
+      \separated(&s->local.r[5],&out->release) &&
+      \separated(&s->local.r[6],k) &&
+      \separated(&s->local.r[6],&k->pair.low) &&
+      \separated(&s->local.r[6],&k->pair.high) &&
+      \separated(&s->local.r[6],&k->low.shape) &&
+      \separated(&s->local.r[6],&k->high.shape) &&
+      \separated(&s->local.r[6],&k->low.world) &&
+      \separated(&s->local.r[6],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[6],&k->high.world) &&
+      \separated(&s->local.r[6],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[6],w) &&
+      \separated(&s->local.r[6],w->links+(0..15)) &&
+      \separated(&s->local.r[6],&w->end) &&
+      \separated(&s->local.r[6],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[6],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[6],&out->fraction) &&
+      \separated(&s->local.r[6],&out->samples) &&
+      \separated(&s->local.r[6],&out->contacts) &&
+      \separated(&s->local.r[6],&out->release) &&
+      \separated(&s->local.r[7],k) &&
+      \separated(&s->local.r[7],&k->pair.low) &&
+      \separated(&s->local.r[7],&k->pair.high) &&
+      \separated(&s->local.r[7],&k->low.shape) &&
+      \separated(&s->local.r[7],&k->high.shape) &&
+      \separated(&s->local.r[7],&k->low.world) &&
+      \separated(&s->local.r[7],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[7],&k->high.world) &&
+      \separated(&s->local.r[7],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[7],w) &&
+      \separated(&s->local.r[7],w->links+(0..15)) &&
+      \separated(&s->local.r[7],&w->end) &&
+      \separated(&s->local.r[7],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[7],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[7],&out->fraction) &&
+      \separated(&s->local.r[7],&out->samples) &&
+      \separated(&s->local.r[7],&out->contacts) &&
+      \separated(&s->local.r[7],&out->release) &&
+      \separated(&s->local.r[8],k) &&
+      \separated(&s->local.r[8],&k->pair.low) &&
+      \separated(&s->local.r[8],&k->pair.high) &&
+      \separated(&s->local.r[8],&k->low.shape) &&
+      \separated(&s->local.r[8],&k->high.shape) &&
+      \separated(&s->local.r[8],&k->low.world) &&
+      \separated(&s->local.r[8],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[8],&k->high.world) &&
+      \separated(&s->local.r[8],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.r[8],w) &&
+      \separated(&s->local.r[8],w->links+(0..15)) &&
+      \separated(&s->local.r[8],&w->end) &&
+      \separated(&s->local.r[8],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.r[8],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.r[8],&out->fraction) &&
+      \separated(&s->local.r[8],&out->samples) &&
+      \separated(&s->local.r[8],&out->contacts) &&
+      \separated(&s->local.r[8],&out->release) &&
+      \separated(&s->local.p[0],k) &&
+      \separated(&s->local.p[0],&k->pair.low) &&
+      \separated(&s->local.p[0],&k->pair.high) &&
+      \separated(&s->local.p[0],&k->low.shape) &&
+      \separated(&s->local.p[0],&k->high.shape) &&
+      \separated(&s->local.p[0],&k->low.world) &&
+      \separated(&s->local.p[0],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.p[0],&k->high.world) &&
+      \separated(&s->local.p[0],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.p[0],w) &&
+      \separated(&s->local.p[0],w->links+(0..15)) &&
+      \separated(&s->local.p[0],&w->end) &&
+      \separated(&s->local.p[0],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.p[0],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.p[0],&out->fraction) &&
+      \separated(&s->local.p[0],&out->samples) &&
+      \separated(&s->local.p[0],&out->contacts) &&
+      \separated(&s->local.p[0],&out->release) &&
+      \separated(&s->local.p[1],k) &&
+      \separated(&s->local.p[1],&k->pair.low) &&
+      \separated(&s->local.p[1],&k->pair.high) &&
+      \separated(&s->local.p[1],&k->low.shape) &&
+      \separated(&s->local.p[1],&k->high.shape) &&
+      \separated(&s->local.p[1],&k->low.world) &&
+      \separated(&s->local.p[1],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.p[1],&k->high.world) &&
+      \separated(&s->local.p[1],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.p[1],w) &&
+      \separated(&s->local.p[1],w->links+(0..15)) &&
+      \separated(&s->local.p[1],&w->end) &&
+      \separated(&s->local.p[1],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.p[1],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.p[1],&out->fraction) &&
+      \separated(&s->local.p[1],&out->samples) &&
+      \separated(&s->local.p[1],&out->contacts) &&
+      \separated(&s->local.p[1],&out->release) &&
+      \separated(&s->local.p[2],k) &&
+      \separated(&s->local.p[2],&k->pair.low) &&
+      \separated(&s->local.p[2],&k->pair.high) &&
+      \separated(&s->local.p[2],&k->low.shape) &&
+      \separated(&s->local.p[2],&k->high.shape) &&
+      \separated(&s->local.p[2],&k->low.world) &&
+      \separated(&s->local.p[2],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->local.p[2],&k->high.world) &&
+      \separated(&s->local.p[2],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->local.p[2],w) &&
+      \separated(&s->local.p[2],w->links+(0..15)) &&
+      \separated(&s->local.p[2],&w->end) &&
+      \separated(&s->local.p[2],((double *)w->axes)+(0..47)) &&
+      \separated(&s->local.p[2],((double *)w->origins)+(0..47)) &&
+      \separated(&s->local.p[2],&out->fraction) &&
+      \separated(&s->local.p[2],&out->samples) &&
+      \separated(&s->local.p[2],&out->contacts) &&
+      \separated(&s->local.p[2],&out->release) &&
+      \separated(&s->a[0],k) &&
+      \separated(&s->a[0],&k->pair.low) &&
+      \separated(&s->a[0],&k->pair.high) &&
+      \separated(&s->a[0],&k->low.shape) &&
+      \separated(&s->a[0],&k->high.shape) &&
+      \separated(&s->a[0],&k->low.world) &&
+      \separated(&s->a[0],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->a[0],&k->high.world) &&
+      \separated(&s->a[0],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->a[0],w) &&
+      \separated(&s->a[0],w->links+(0..15)) &&
+      \separated(&s->a[0],&w->end) &&
+      \separated(&s->a[0],((double *)w->axes)+(0..47)) &&
+      \separated(&s->a[0],((double *)w->origins)+(0..47)) &&
+      \separated(&s->a[0],&out->fraction) &&
+      \separated(&s->a[0],&out->samples) &&
+      \separated(&s->a[0],&out->contacts) &&
+      \separated(&s->a[0],&out->release) &&
+      \separated(&s->a[1],k) &&
+      \separated(&s->a[1],&k->pair.low) &&
+      \separated(&s->a[1],&k->pair.high) &&
+      \separated(&s->a[1],&k->low.shape) &&
+      \separated(&s->a[1],&k->high.shape) &&
+      \separated(&s->a[1],&k->low.world) &&
+      \separated(&s->a[1],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->a[1],&k->high.world) &&
+      \separated(&s->a[1],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->a[1],w) &&
+      \separated(&s->a[1],w->links+(0..15)) &&
+      \separated(&s->a[1],&w->end) &&
+      \separated(&s->a[1],((double *)w->axes)+(0..47)) &&
+      \separated(&s->a[1],((double *)w->origins)+(0..47)) &&
+      \separated(&s->a[1],&out->fraction) &&
+      \separated(&s->a[1],&out->samples) &&
+      \separated(&s->a[1],&out->contacts) &&
+      \separated(&s->a[1],&out->release) &&
+      \separated(&s->a[2],k) &&
+      \separated(&s->a[2],&k->pair.low) &&
+      \separated(&s->a[2],&k->pair.high) &&
+      \separated(&s->a[2],&k->low.shape) &&
+      \separated(&s->a[2],&k->high.shape) &&
+      \separated(&s->a[2],&k->low.world) &&
+      \separated(&s->a[2],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->a[2],&k->high.world) &&
+      \separated(&s->a[2],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->a[2],w) &&
+      \separated(&s->a[2],w->links+(0..15)) &&
+      \separated(&s->a[2],&w->end) &&
+      \separated(&s->a[2],((double *)w->axes)+(0..47)) &&
+      \separated(&s->a[2],((double *)w->origins)+(0..47)) &&
+      \separated(&s->a[2],&out->fraction) &&
+      \separated(&s->a[2],&out->samples) &&
+      \separated(&s->a[2],&out->contacts) &&
+      \separated(&s->a[2],&out->release) &&
+      \separated(&s->b[0],k) &&
+      \separated(&s->b[0],&k->pair.low) &&
+      \separated(&s->b[0],&k->pair.high) &&
+      \separated(&s->b[0],&k->low.shape) &&
+      \separated(&s->b[0],&k->high.shape) &&
+      \separated(&s->b[0],&k->low.world) &&
+      \separated(&s->b[0],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->b[0],&k->high.world) &&
+      \separated(&s->b[0],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->b[0],w) &&
+      \separated(&s->b[0],w->links+(0..15)) &&
+      \separated(&s->b[0],&w->end) &&
+      \separated(&s->b[0],((double *)w->axes)+(0..47)) &&
+      \separated(&s->b[0],((double *)w->origins)+(0..47)) &&
+      \separated(&s->b[0],&out->fraction) &&
+      \separated(&s->b[0],&out->samples) &&
+      \separated(&s->b[0],&out->contacts) &&
+      \separated(&s->b[0],&out->release) &&
+      \separated(&s->b[1],k) &&
+      \separated(&s->b[1],&k->pair.low) &&
+      \separated(&s->b[1],&k->pair.high) &&
+      \separated(&s->b[1],&k->low.shape) &&
+      \separated(&s->b[1],&k->high.shape) &&
+      \separated(&s->b[1],&k->low.world) &&
+      \separated(&s->b[1],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->b[1],&k->high.world) &&
+      \separated(&s->b[1],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->b[1],w) &&
+      \separated(&s->b[1],w->links+(0..15)) &&
+      \separated(&s->b[1],&w->end) &&
+      \separated(&s->b[1],((double *)w->axes)+(0..47)) &&
+      \separated(&s->b[1],((double *)w->origins)+(0..47)) &&
+      \separated(&s->b[1],&out->fraction) &&
+      \separated(&s->b[1],&out->samples) &&
+      \separated(&s->b[1],&out->contacts) &&
+      \separated(&s->b[1],&out->release) &&
+      \separated(&s->b[2],k) &&
+      \separated(&s->b[2],&k->pair.low) &&
+      \separated(&s->b[2],&k->pair.high) &&
+      \separated(&s->b[2],&k->low.shape) &&
+      \separated(&s->b[2],&k->high.shape) &&
+      \separated(&s->b[2],&k->low.world) &&
+      \separated(&s->b[2],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->b[2],&k->high.world) &&
+      \separated(&s->b[2],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->b[2],w) &&
+      \separated(&s->b[2],w->links+(0..15)) &&
+      \separated(&s->b[2],&w->end) &&
+      \separated(&s->b[2],((double *)w->axes)+(0..47)) &&
+      \separated(&s->b[2],((double *)w->origins)+(0..47)) &&
+      \separated(&s->b[2],&out->fraction) &&
+      \separated(&s->b[2],&out->samples) &&
+      \separated(&s->b[2],&out->contacts) &&
+      \separated(&s->b[2],&out->release) &&
+      \separated(&s->radius,k) &&
+      \separated(&s->radius,&k->pair.low) &&
+      \separated(&s->radius,&k->pair.high) &&
+      \separated(&s->radius,&k->low.shape) &&
+      \separated(&s->radius,&k->high.shape) &&
+      \separated(&s->radius,&k->low.world) &&
+      \separated(&s->radius,&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->radius,&k->high.world) &&
+      \separated(&s->radius,&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->radius,w) &&
+      \separated(&s->radius,w->links+(0..15)) &&
+      \separated(&s->radius,&w->end) &&
+      \separated(&s->radius,((double *)w->axes)+(0..47)) &&
+      \separated(&s->radius,((double *)w->origins)+(0..47)) &&
+      \separated(&s->radius,&out->fraction) &&
+      \separated(&s->radius,&out->samples) &&
+      \separated(&s->radius,&out->contacts) &&
+      \separated(&s->radius,&out->release) &&
+      \separated(&s->half_extents[0],k) &&
+      \separated(&s->half_extents[0],&k->pair.low) &&
+      \separated(&s->half_extents[0],&k->pair.high) &&
+      \separated(&s->half_extents[0],&k->low.shape) &&
+      \separated(&s->half_extents[0],&k->high.shape) &&
+      \separated(&s->half_extents[0],&k->low.world) &&
+      \separated(&s->half_extents[0],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->half_extents[0],&k->high.world) &&
+      \separated(&s->half_extents[0],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->half_extents[0],w) &&
+      \separated(&s->half_extents[0],w->links+(0..15)) &&
+      \separated(&s->half_extents[0],&w->end) &&
+      \separated(&s->half_extents[0],((double *)w->axes)+(0..47)) &&
+      \separated(&s->half_extents[0],((double *)w->origins)+(0..47)) &&
+      \separated(&s->half_extents[0],&out->fraction) &&
+      \separated(&s->half_extents[0],&out->samples) &&
+      \separated(&s->half_extents[0],&out->contacts) &&
+      \separated(&s->half_extents[0],&out->release) &&
+      \separated(&s->half_extents[1],k) &&
+      \separated(&s->half_extents[1],&k->pair.low) &&
+      \separated(&s->half_extents[1],&k->pair.high) &&
+      \separated(&s->half_extents[1],&k->low.shape) &&
+      \separated(&s->half_extents[1],&k->high.shape) &&
+      \separated(&s->half_extents[1],&k->low.world) &&
+      \separated(&s->half_extents[1],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->half_extents[1],&k->high.world) &&
+      \separated(&s->half_extents[1],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->half_extents[1],w) &&
+      \separated(&s->half_extents[1],w->links+(0..15)) &&
+      \separated(&s->half_extents[1],&w->end) &&
+      \separated(&s->half_extents[1],((double *)w->axes)+(0..47)) &&
+      \separated(&s->half_extents[1],((double *)w->origins)+(0..47)) &&
+      \separated(&s->half_extents[1],&out->fraction) &&
+      \separated(&s->half_extents[1],&out->samples) &&
+      \separated(&s->half_extents[1],&out->contacts) &&
+      \separated(&s->half_extents[1],&out->release) &&
+      \separated(&s->half_extents[2],k) &&
+      \separated(&s->half_extents[2],&k->pair.low) &&
+      \separated(&s->half_extents[2],&k->pair.high) &&
+      \separated(&s->half_extents[2],&k->low.shape) &&
+      \separated(&s->half_extents[2],&k->high.shape) &&
+      \separated(&s->half_extents[2],&k->low.world) &&
+      \separated(&s->half_extents[2],&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->half_extents[2],&k->high.world) &&
+      \separated(&s->half_extents[2],&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->half_extents[2],w) &&
+      \separated(&s->half_extents[2],w->links+(0..15)) &&
+      \separated(&s->half_extents[2],&w->end) &&
+      \separated(&s->half_extents[2],((double *)w->axes)+(0..47)) &&
+      \separated(&s->half_extents[2],((double *)w->origins)+(0..47)) &&
+      \separated(&s->half_extents[2],&out->fraction) &&
+      \separated(&s->half_extents[2],&out->samples) &&
+      \separated(&s->half_extents[2],&out->contacts) &&
+      \separated(&s->half_extents[2],&out->release) &&
+      \separated(&s->mesh.vertices,k) &&
+      \separated(&s->mesh.vertices,&k->pair.low) &&
+      \separated(&s->mesh.vertices,&k->pair.high) &&
+      \separated(&s->mesh.vertices,&k->low.shape) &&
+      \separated(&s->mesh.vertices,&k->high.shape) &&
+      \separated(&s->mesh.vertices,&k->low.world) &&
+      \separated(&s->mesh.vertices,&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->mesh.vertices,&k->high.world) &&
+      \separated(&s->mesh.vertices,&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->mesh.vertices,w) &&
+      \separated(&s->mesh.vertices,w->links+(0..15)) &&
+      \separated(&s->mesh.vertices,&w->end) &&
+      \separated(&s->mesh.vertices,((double *)w->axes)+(0..47)) &&
+      \separated(&s->mesh.vertices,((double *)w->origins)+(0..47)) &&
+      \separated(&s->mesh.vertices,&out->fraction) &&
+      \separated(&s->mesh.vertices,&out->samples) &&
+      \separated(&s->mesh.vertices,&out->contacts) &&
+      \separated(&s->mesh.vertices,&out->release) &&
+      \separated(&s->mesh.vertex_count,k) &&
+      \separated(&s->mesh.vertex_count,&k->pair.low) &&
+      \separated(&s->mesh.vertex_count,&k->pair.high) &&
+      \separated(&s->mesh.vertex_count,&k->low.shape) &&
+      \separated(&s->mesh.vertex_count,&k->high.shape) &&
+      \separated(&s->mesh.vertex_count,&k->low.world) &&
+      \separated(&s->mesh.vertex_count,&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->mesh.vertex_count,&k->high.world) &&
+      \separated(&s->mesh.vertex_count,&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->mesh.vertex_count,w) &&
+      \separated(&s->mesh.vertex_count,w->links+(0..15)) &&
+      \separated(&s->mesh.vertex_count,&w->end) &&
+      \separated(&s->mesh.vertex_count,((double *)w->axes)+(0..47)) &&
+      \separated(&s->mesh.vertex_count,((double *)w->origins)+(0..47)) &&
+      \separated(&s->mesh.vertex_count,&out->fraction) &&
+      \separated(&s->mesh.vertex_count,&out->samples) &&
+      \separated(&s->mesh.vertex_count,&out->contacts) &&
+      \separated(&s->mesh.vertex_count,&out->release) &&
+      \separated(&s->mesh.triangles,k) &&
+      \separated(&s->mesh.triangles,&k->pair.low) &&
+      \separated(&s->mesh.triangles,&k->pair.high) &&
+      \separated(&s->mesh.triangles,&k->low.shape) &&
+      \separated(&s->mesh.triangles,&k->high.shape) &&
+      \separated(&s->mesh.triangles,&k->low.world) &&
+      \separated(&s->mesh.triangles,&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->mesh.triangles,&k->high.world) &&
+      \separated(&s->mesh.triangles,&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->mesh.triangles,w) &&
+      \separated(&s->mesh.triangles,w->links+(0..15)) &&
+      \separated(&s->mesh.triangles,&w->end) &&
+      \separated(&s->mesh.triangles,((double *)w->axes)+(0..47)) &&
+      \separated(&s->mesh.triangles,((double *)w->origins)+(0..47)) &&
+      \separated(&s->mesh.triangles,&out->fraction) &&
+      \separated(&s->mesh.triangles,&out->samples) &&
+      \separated(&s->mesh.triangles,&out->contacts) &&
+      \separated(&s->mesh.triangles,&out->release) &&
+      \separated(&s->mesh.triangle_count,k) &&
+      \separated(&s->mesh.triangle_count,&k->pair.low) &&
+      \separated(&s->mesh.triangle_count,&k->pair.high) &&
+      \separated(&s->mesh.triangle_count,&k->low.shape) &&
+      \separated(&s->mesh.triangle_count,&k->high.shape) &&
+      \separated(&s->mesh.triangle_count,&k->low.world) &&
+      \separated(&s->mesh.triangle_count,&k->low.allowance[0]+(0..1)) &&
+      \separated(&s->mesh.triangle_count,&k->high.world) &&
+      \separated(&s->mesh.triangle_count,&k->high.allowance[0]+(0..1)) &&
+      \separated(&s->mesh.triangle_count,w) &&
+      \separated(&s->mesh.triangle_count,w->links+(0..15)) &&
+      \separated(&s->mesh.triangle_count,&w->end) &&
+      \separated(&s->mesh.triangle_count,((double *)w->axes)+(0..47)) &&
+      \separated(&s->mesh.triangle_count,((double *)w->origins)+(0..47)) &&
+      \separated(&s->mesh.triangle_count,&out->fraction) &&
+      \separated(&s->mesh.triangle_count,&out->samples) &&
+      \separated(&s->mesh.triangle_count,&out->contacts) &&
+      \separated(&s->mesh.triangle_count,&out->release) &&
+      (s->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(&v[j][0],k) &&
+        \separated(&v[j][0],&k->pair.low) &&
+        \separated(&v[j][0],&k->pair.high) &&
+        \separated(&v[j][0],&k->low.shape) &&
+        \separated(&v[j][0],&k->high.shape) &&
+        \separated(&v[j][0],&k->low.world) &&
+        \separated(&v[j][0],&k->low.allowance[0]+(0..1)) &&
+        \separated(&v[j][0],&k->high.world) &&
+        \separated(&v[j][0],&k->high.allowance[0]+(0..1)) &&
+        \separated(&v[j][0],w) &&
+        \separated(&v[j][0],w->links+(0..15)) &&
+        \separated(&v[j][0],&w->end) &&
+        \separated(&v[j][0],((double *)w->axes)+(0..47)) &&
+        \separated(&v[j][0],((double *)w->origins)+(0..47)) &&
+        \separated(&v[j][0],&out->fraction) &&
+        \separated(&v[j][0],&out->samples) &&
+        \separated(&v[j][0],&out->contacts) &&
+        \separated(&v[j][0],&out->release) &&
+        \separated(&v[j][1],k) &&
+        \separated(&v[j][1],&k->pair.low) &&
+        \separated(&v[j][1],&k->pair.high) &&
+        \separated(&v[j][1],&k->low.shape) &&
+        \separated(&v[j][1],&k->high.shape) &&
+        \separated(&v[j][1],&k->low.world) &&
+        \separated(&v[j][1],&k->low.allowance[0]+(0..1)) &&
+        \separated(&v[j][1],&k->high.world) &&
+        \separated(&v[j][1],&k->high.allowance[0]+(0..1)) &&
+        \separated(&v[j][1],w) &&
+        \separated(&v[j][1],w->links+(0..15)) &&
+        \separated(&v[j][1],&w->end) &&
+        \separated(&v[j][1],((double *)w->axes)+(0..47)) &&
+        \separated(&v[j][1],((double *)w->origins)+(0..47)) &&
+        \separated(&v[j][1],&out->fraction) &&
+        \separated(&v[j][1],&out->samples) &&
+        \separated(&v[j][1],&out->contacts) &&
+        \separated(&v[j][1],&out->release) &&
+        \separated(&v[j][2],k) &&
+        \separated(&v[j][2],&k->pair.low) &&
+        \separated(&v[j][2],&k->pair.high) &&
+        \separated(&v[j][2],&k->low.shape) &&
+        \separated(&v[j][2],&k->high.shape) &&
+        \separated(&v[j][2],&k->low.world) &&
+        \separated(&v[j][2],&k->low.allowance[0]+(0..1)) &&
+        \separated(&v[j][2],&k->high.world) &&
+        \separated(&v[j][2],&k->high.allowance[0]+(0..1)) &&
+        \separated(&v[j][2],w) &&
+        \separated(&v[j][2],w->links+(0..15)) &&
+        \separated(&v[j][2],&w->end) &&
+        \separated(&v[j][2],((double *)w->axes)+(0..47)) &&
+        \separated(&v[j][2],((double *)w->origins)+(0..47)) &&
+        \separated(&v[j][2],&out->fraction) &&
+        \separated(&v[j][2],&out->samples) &&
+        \separated(&v[j][2],&out->contacts) &&
+        \separated(&v[j][2],&out->release));
+*/
+/* END shape_apart */
+/* The shape parts of a and b with their vertex arrays v taken once at entry, so that no
+ * vertex address depends on the memory of a later step. */
+/*@
+    predicate shape_cells{L}(nc_shape *s, double (*v)[3]) =
+      s->mesh.vertices == v &&
+      \valid_read(s) && \separated(s,&__fc_errno) &&
+      \initialized(&s->kind) && \initialized(&s->link) && \initialized(&s->local.r[0]) &&
+      \initialized(&s->local.r[1]) && \initialized(&s->local.r[2]) && \initialized(&s->local.r[3]) &&
+      \initialized(&s->local.r[4]) && \initialized(&s->local.r[5]) && \initialized(&s->local.r[6]) &&
+      \initialized(&s->local.r[7]) && \initialized(&s->local.r[8]) && \initialized(&s->local.p[0]) &&
+      \initialized(&s->local.p[1]) && \initialized(&s->local.p[2]) && \initialized(&s->a[0]) &&
+      \initialized(&s->a[1]) && \initialized(&s->a[2]) && \initialized(&s->b[0]) &&
+      \initialized(&s->b[1]) && \initialized(&s->b[2]) && \initialized(&s->radius) &&
+      \initialized(&s->half_extents[0]) && \initialized(&s->half_extents[1]) && \initialized(&s->half_extents[2]) &&
+      \initialized(&s->mesh.vertices) && \initialized(&s->mesh.vertex_count) && \initialized(&s->mesh.triangles) &&
+      \initialized(&s->mesh.triangle_count) &&
+      (s->kind == NC_SPHERE || s->kind == NC_CAPSULE || s->kind == NC_BOX ||
+        s->kind == NC_CYLINDER || s->kind == NC_CONVEX) &&
+      (s->kind == NC_SPHERE || s->kind == NC_CAPSULE ==>
+          \is_finite(s->a[0]) && -1e6 <= s->a[0] <= 1e6 &&
+          \is_finite(s->a[1]) && -1e6 <= s->a[1] <= 1e6 &&
+          \is_finite(s->a[2]) && -1e6 <= s->a[2] <= 1e6 &&
+          \is_finite(s->b[0]) && -1e6 <= s->b[0] <= 1e6 &&
+          \is_finite(s->b[1]) && -1e6 <= s->b[1] <= 1e6 &&
+          \is_finite(s->b[2]) && -1e6 <= s->b[2] <= 1e6 &&
+          \is_finite(s->radius) && 0 <= s->radius <= 1e6) &&
+      (s->kind == NC_BOX ==>
+          \is_finite(s->half_extents[0]) && 0 <= s->half_extents[0] <= 1e6 &&
+          \is_finite(s->half_extents[1]) && 0 <= s->half_extents[1] <= 1e6 &&
+          \is_finite(s->half_extents[2]) && 0 <= s->half_extents[2] <= 1e6) &&
+      (s->kind == NC_CYLINDER ==> \is_finite(s->radius) && 0 <= s->radius <= 1e6 &&
+          \is_finite(s->half_extents[2]) && 0 <= s->half_extents[2] <= 1e6) &&
+      (s->kind == NC_CONVEX ==> s->mesh.vertices != \null && 1 <= s->mesh.vertex_count <= 65536 &&
+        \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \valid_read(v[j]+(0..2)) &&
+          \separated(v[j]+(0..2),&__fc_errno) &&
+          \initialized(&v[j][0]) && \initialized(&v[j][1]) &&
+          \initialized(&v[j][2]) &&
+          \is_finite(v[j][0]) && -1e6 <= v[j][0] <= 1e6 &&
+          \is_finite(v[j][1]) && -1e6 <= v[j][1] <= 1e6 &&
+          \is_finite(v[j][2]) && -1e6 <= v[j][2] <= 1e6);
+    predicate shape_out{L}(nc_shape *s, double (*v)[3], double *out) =
+      \separated(out+(0..2),s) &&
+      (s->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(out+(0..2),v[j]+(0..2)));
+    lemma shape_cells_parts{L}: \forall nc_shape *s, double (*v)[3];
+      shape_cells(s,v) ==> placed_shape_parts(s);
+    lemma shape_out_parts{L}: \forall nc_shape *s, double (*v)[3], double *out;
+      shape_cells(s,v) && shape_out(s,v,out) ==> placed_shape_out(s,out);
+*/
+/* The shape parts of the pair, restated after every step of an iteration under the name of
+ * that step: a strategy then opens the statement of the step before and no other. They are
+ * stated for a and b, which the apart facts name, and walk_shape_pick passes them to the walk's
+ * shapes: no step after the out stores writes a pointer, so the walk's shape pointers there
+ * are the same terms as at the out stores, where walk_shape_pick is stated. */
+/*@ predicate walk_shape_entry{L}(nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+                                  pair_walk *k) =
+      shape_cells(a,va) && shape_cells(b,vb) &&
+      shape_out(a,va,&k->direction[0]) && shape_out(b,vb,&k->direction[0]);
+    predicate walk_shape_cells{L}(nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+                                 pair_walk *k, double *d) =
+      walk_shape_entry(a,va,b,vb,k) && shape_out(a,va,d) && shape_out(b,vb,d);
+    predicate walk_shape_sample{L}(nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+                                 pair_walk *k, double *d) = walk_shape_cells(a,va,b,vb,k,d);
+    predicate walk_shape_q{L}(nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+                                 pair_walk *k, double *d) = walk_shape_cells(a,va,b,vb,k,d);
+    predicate walk_shape_fk{L}(nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+                                 pair_walk *k, double *d) = walk_shape_cells(a,va,b,vb,k,d);
+    predicate walk_shape_low{L}(nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+                                 pair_walk *k, double *d) = walk_shape_cells(a,va,b,vb,k,d);
+    predicate walk_shape_high{L}(nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+                                 pair_walk *k, double *d) = walk_shape_cells(a,va,b,vb,k,d);
+    predicate walk_shape_pick{L}(nc_shape *a, nc_shape *b, pair_walk *k) =
+      (k->low.shape == a && k->high.shape == b) || (k->low.shape == b && k->high.shape == a);
+    predicate walk_shape_placed{L}(pair_walk *k) =
+      placed_shape_parts((nc_shape*)k->low.shape) && placed_shape_parts((nc_shape*)k->high.shape) &&
+      placed_shape_out((nc_shape*)k->low.shape,&k->direction[0]) &&
+      placed_shape_out((nc_shape*)k->high.shape,&k->direction[0]);
+    predicate walk_shape_placed_d{L}(pair_walk *k, double *d) =
+      placed_shape_out((nc_shape*)k->low.shape,d) && placed_shape_out((nc_shape*)k->high.shape,d);
+    lemma walk_shape_picked{L}: \forall nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+        pair_walk *k;
+      walk_shape_entry(a,va,b,vb,k) && walk_shape_pick(a,b,k) ==> walk_shape_placed(k);
+    lemma walk_shape_picked_d{L}: \forall nc_shape *a, double (*va)[3], nc_shape *b, double (*vb)[3],
+        pair_walk *k, double *d;
+      a->mesh.vertices == va && b->mesh.vertices == vb && shape_out(a,va,d) && shape_out(b,vb,d) &&
+      walk_shape_pick(a,b,k) ==> walk_shape_placed_d(k,d);
+*/
+
 /*@ predicate walk_pair{L}(pair_walk *walk) =
       \initialized(&walk->pair.radius) && \initialized(&walk->pair.rate) &&
       \initialized(&walk->pair.drift) &&
@@ -2643,6 +3369,322 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
         (r == s || motion_cover(m,start,goal,low,high,0,r,s)));
 */
 
+/* One sample of check_pair's walk: the configuration at walk->s, its link poses and both
+ * shapes placed there, with the pose checks that nc_pair_projection needs. Returns 0 when a
+ * step fails, which check_pair reports as NC_MOTION_BLOCKED. A helper so that the shapes,
+ * which it does not write, cross one call in check_pair rather than every step here. */
+/*@ requires place_model: \valid_read(m) && \initialized(&m->count) && 1 <= m->count <= 16 &&
+      model_quality((nc_model*)m) && \initialized(&m->tip) &&
+      \initialized(m->joints+(0..m->count-1)) &&
+      (\forall integer j; 0 <= j < m->count ==> \initialized(m->joints[j].axis+(0..2))) &&
+      motion_model_ready((nc_model*)m) && motion_model_cells((nc_model*)m);
+    requires place_path: walk_path((nc_model*)m,(double*)start,(double*)goal);
+    requires place_apart: motion_fk_apart(w,(double*)start) && motion_fk_apart(w,(double*)goal) &&
+      motion_out_apart(out,(double*)start) && motion_out_apart(out,(double*)goal) &&
+      motion_model_apart((nc_model*)m,w,out) && motion_model_fk_apart((nc_model*)m,w);
+    requires place_operands: \valid(w) && \valid(out) &&
+      \separated(m,w) && \separated(m+(..),&__fc_errno) && \separated(w+(..),&__fc_errno) &&
+      \separated(start+(0..15),w) && \separated(goal+(0..15),w) &&
+      \separated(out,w) && \separated(out,m) && \separated(out,start+(0..15)) &&
+      \separated(out,goal+(0..15)) && \separated(out,&__fc_errno);
+    requires place_walk_apart: \valid(walk) && \separated(walk,out) &&
+      \separated(walk,start+(0..15)) && \separated(walk,goal+(0..15)) &&
+      \separated(walk,&__fc_errno) && \separated(walk,m) && \separated(walk,&m->tip) &&
+      (\forall integer i; 0 <= i < 16 ==> \separated(walk,&m->joints[i])) &&
+      motion_model_walk_apart((nc_model*)m,walk) && motion_links_walk_apart(w,walk) &&
+      walk_fk_apart(w,walk);
+    requires place_shapes: walk->low.shape->link < walk->high.shape->link &&
+      walk_shape((nc_shape*)walk->low.shape,(nc_model*)m,w,walk) &&
+      walk_shape((nc_shape*)walk->high.shape,(nc_model*)m,w,walk) &&
+      motion_shape_fk_apart((nc_shape*)walk->low.shape,w) &&
+      motion_shape_fk_apart((nc_shape*)walk->high.shape,w) &&
+      motion_shape_fields_walk_apart((nc_shape*)walk->low.shape,walk) &&
+      motion_shape_fields_walk_apart((nc_shape*)walk->high.shape,walk) &&
+      motion_shape_vertices_walk_apart((nc_shape*)walk->low.shape,walk) &&
+      motion_shape_vertices_walk_apart((nc_shape*)walk->high.shape,walk) &&
+      motion_shape_out_apart((nc_shape*)walk->low.shape,out) &&
+      motion_shape_out_apart((nc_shape*)walk->high.shape,out);
+    requires place_state: (first == 0 || first == 1) && walk_cells(walk,first) &&
+      walk_phase(walk) && motion_direction(&walk->direction[0],64) &&
+      motion_direction(&walk->fixed[0],12.2) && (first == 0 ==> walk_pair(walk));
+    requires place_result: \initialized(&out->samples) && out->samples <= NC_MOTION_MAX_SAMPLES;
+    terminates \true; exits \false;
+    assigns out->fraction, out->samples, w->links[0..15], w->end,
+      ((double *)w->axes)[0..47], ((double *)w->origins)[0..47],
+      walk->low.world, walk->low.allowance[0..1], walk->high.world, walk->high.allowance[0..1];
+    ensures place_status: \result == 0 || \result == 1;
+    ensures place_count: out->samples == \old(out->samples) + (\result == 1 ? 1 : 0) ||
+      (\result == 0 && out->samples <= \old(out->samples) + 1);
+    ensures place_fraction: \initialized(&out->fraction) && out->fraction == \old(walk->s);
+    ensures place_walk: \result == 1 ==> walk_fields_kept{Pre,Post}(walk) &&
+      walk_cells(walk,first) && walk_phase(walk) &&
+      motion_direction(&walk->direction[0],64) && motion_direction(&walk->fixed[0],12.2) &&
+      (first == 0 ==> walk_pair(walk));
+    ensures place_world: \result == 1 ==> \initialized(&walk->low.world) &&
+      \initialized(&walk->high.world) && \initialized(&walk->low.allowance[0]) &&
+      \initialized(&walk->low.allowance[1]) && \initialized(&walk->high.allowance[0]) &&
+      \initialized(&walk->high.allowance[1]) &&
+      pose_quality(&walk->low.world) && pose_quality(&walk->high.world);
+    ensures place_link: \result == 1 && walk->low.shape->link >= 0 ==>
+      pose_quality(&w->links[walk->low.shape->link]);
+    ensures place_sample: \result == 1 ==> \exists motion_sample v;
+      sample_trace{Pre}((nc_model*)m,v) && sample_model{Pre}((nc_model*)m,v) &&
+      motion_anchors{Pre}((double*)start,(double*)goal,v,walk->s,m->count) &&
+      sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk->low.shape,
+        walk->low.world,walk->low.allowance[0],walk->low.allowance[1]) &&
+      sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk->high.shape,
+        walk->high.world,walk->high.allowance[0],walk->high.allowance[1]);
+*/
+static int walk_place(const nc_model *m, const double *start, const double *goal,
+                      nc_ik_workspace *w, pair_walk *walk, nc_motion_result *out)
+/*@ ghost (int first) */ {
+    double q[NC_IK_MAX_DOF];
+    /*@ assert place_q_apart: \separated(q+(0..15),&walk->low.world) &&
+          \separated(q+(0..15),walk->low.allowance+(0..1)) &&
+          \separated(q+(0..15),&walk->high.world) &&
+          \separated(q+(0..15),walk->high.allowance+(0..1)) &&
+          \separated(q+(0..15),walk) && \separated(q+(0..15),out) &&
+          \separated(q+(0..15),w) && \separated(q+(0..15),m); */
+    /*@ assert place_walk_cells_apart:
+          \separated(&walk->contact,&out->fraction) &&
+          \separated(&walk->contact,&out->samples) && \separated(&walk->contact,q+(0..15)) &&
+          \separated(&walk->direction[0],&out->fraction) &&
+          \separated(&walk->direction[0],&out->samples) &&
+          \separated(&walk->direction[0],q+(0..15)) &&
+          \separated(&walk->direction[1],&out->fraction) &&
+          \separated(&walk->direction[1],&out->samples) &&
+          \separated(&walk->direction[1],q+(0..15)) &&
+          \separated(&walk->direction[2],&out->fraction) &&
+          \separated(&walk->direction[2],&out->samples) &&
+          \separated(&walk->direction[2],q+(0..15)) &&
+          \separated(&walk->fixed[0],&out->fraction) &&
+          \separated(&walk->fixed[0],&out->samples) && \separated(&walk->fixed[0],q+(0..15)) &&
+          \separated(&walk->fixed[1],&out->fraction) &&
+          \separated(&walk->fixed[1],&out->samples) && \separated(&walk->fixed[1],q+(0..15)) &&
+          \separated(&walk->fixed[2],&out->fraction) &&
+          \separated(&walk->fixed[2],&out->samples) && \separated(&walk->fixed[2],q+(0..15)) &&
+          \separated(&walk->high.shape,&out->fraction) &&
+          \separated(&walk->high.shape,&out->samples) &&
+          \separated(&walk->high.shape,q+(0..15)) && \separated(&walk->least,&out->fraction) &&
+          \separated(&walk->least,&out->samples) && \separated(&walk->least,q+(0..15)) &&
+          \separated(&walk->low.shape,&out->fraction) &&
+          \separated(&walk->low.shape,&out->samples) &&
+          \separated(&walk->low.shape,q+(0..15)) &&
+          \separated(&walk->pair.drift,&out->fraction) &&
+          \separated(&walk->pair.drift,&out->samples) &&
+          \separated(&walk->pair.drift,q+(0..15)) &&
+          \separated(&walk->pair.high,&out->fraction) &&
+          \separated(&walk->pair.high,&out->samples) &&
+          \separated(&walk->pair.high,q+(0..15)) &&
+          \separated(&walk->pair.low,&out->fraction) &&
+          \separated(&walk->pair.low,&out->samples) && \separated(&walk->pair.low,q+(0..15)) &&
+          \separated(&walk->pair.radius,&out->fraction) &&
+          \separated(&walk->pair.radius,&out->samples) &&
+          \separated(&walk->pair.radius,q+(0..15)) &&
+          \separated(&walk->pair.rate,&out->fraction) &&
+          \separated(&walk->pair.rate,&out->samples) &&
+          \separated(&walk->pair.rate,q+(0..15)) && \separated(&walk->s,&out->fraction) &&
+          \separated(&walk->s,&out->samples) && \separated(&walk->s,q+(0..15)); */
+    /*@ assert place_fraction_apart: \separated(&out->fraction,q+(0..15)) &&
+          \separated(&out->fraction,&walk->low.world) &&
+          \separated(&out->fraction,walk->low.allowance+(0..1)) &&
+          \separated(&out->fraction,&walk->high.world) &&
+          \separated(&out->fraction,walk->high.allowance+(0..1)) &&
+          \separated(&out->fraction,w->links+(0..15)) &&
+          \separated(&out->fraction,&w->end) &&
+          \separated(&out->fraction,((double *)w->axes)+(0..47)) &&
+          \separated(&out->fraction,((double *)w->origins)+(0..47)); */
+    out->fraction = walk->s;
+    if (out->samples == NC_MOTION_MAX_SAMPLES)
+        return 0;
+    out->samples++;
+    /*@ ghost Sample: ; */
+    /*@ assert seg_out_model: motion_model_kept{Here,Pre}((nc_model*)m); */
+    /*@ assert seg_out_shapes: motion_shape_kept{Here,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_kept{Here,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert out_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_layout_kept{Here,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert seg_out_walk: walk_fields_kept{Pre,Here}(walk); */
+    sample_path(m->count, start, goal, walk->s, q);
+    /*@ assert sample_count: m->count == \at(m->count,Pre); */
+    /*@ assert sample_fk_cells: motion_model_cells((nc_model*)m); */
+    /*@ assert sample_fk_ready: motion_model_ready((nc_model*)m); */
+    /*@ assert sample_path_at:
+          motion_path_sampled((double*)start,(double*)goal,&q[0],walk->s,m->count); */
+    /*@ assert fk_apart_walk: \separated(w->links+(0..15),walk) &&
+          \separated(&w->end,walk) &&
+          \separated(((double *)w->axes)+(0..47),walk) &&
+          \separated(((double *)w->origins)+(0..47),walk); */
+    /*@ assert fk_apart_start: \separated(w->links+(0..15),start+(0..15)) &&
+          \separated(&w->end,start+(0..15)) &&
+          \separated(((double *)w->axes)+(0..47),start+(0..15)) &&
+          \separated(((double *)w->origins)+(0..47),start+(0..15)); */
+    /*@ assert fk_apart_goal: \separated(w->links+(0..15),goal+(0..15)) &&
+          \separated(&w->end,goal+(0..15)) &&
+          \separated(((double *)w->axes)+(0..47),goal+(0..15)) &&
+          \separated(((double *)w->origins)+(0..47),goal+(0..15)); */
+    /*@ assert fk_apart_q: \separated(w->links+(0..15),q+(0..15)) &&
+          \separated(&w->end,q+(0..15)) &&
+          \separated(((double *)w->axes)+(0..47),q+(0..15)) &&
+          \separated(((double *)w->origins)+(0..47),q+(0..15)); */
+    /*@ assert fk_apart_s: \separated(w->links+(0..15),&walk->s) &&
+          \separated(&w->end,&walk->s) &&
+          \separated(((double *)w->axes)+(0..47),&walk->s) &&
+          \separated(((double *)w->origins)+(0..47),&walk->s); */
+    /*@ assert sample_path_pre: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
+    /*@ assert sample_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_layout_kept{Here,Pre}((nc_shape*)walk->high.shape); */
+    /*@ ghost Sampled: ; */
+    /*@ assert seg_q_model: motion_model_kept{Here,Sample}((nc_model*)m); */
+    /*@ assert seg_q_shape_fields: motion_shape_fields_kept{Here,Sample}((nc_shape*)walk->low.shape) &&
+          motion_shape_fields_kept{Here,Sample}((nc_shape*)walk->high.shape); */
+    /*@ assert seg_q_shape_vertices: motion_shape_vertices_kept_at{Here,Sample,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_vertices_kept_at{Here,Sample,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert seg_q_shapes: motion_shape_kept{Here,Sample}((nc_shape*)walk->low.shape) &&
+          motion_shape_kept{Here,Sample}((nc_shape*)walk->high.shape); */
+    /*@ assert seg_q_walk: walk_fields_kept{Sample,Here}(walk); */
+    if (!nc_fk(m, q, w))
+        return 0;
+    /*@ assert seg_fk_scalars: motion_model_scalars_kept{Here,Sampled}((nc_model*)m); */
+    /*@ assert seg_fk_origins: motion_model_origins_kept{Here,Sampled}((nc_model*)m); */
+    /*@ assert seg_fk_axes: motion_model_axes_kept{Here,Sampled}((nc_model*)m); */
+    /*@ assert seg_fk_model: motion_model_kept{Here,Sampled}((nc_model*)m); */
+    /*@ assert seg_fk_shape_fields: motion_shape_fields_kept{Here,Sampled}((nc_shape*)walk->low.shape) &&
+          motion_shape_fields_kept{Here,Sampled}((nc_shape*)walk->high.shape); */
+    /*@ assert seg_fk_shape_vertices: motion_shape_vertices_kept_at{Here,Sampled,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_vertices_kept_at{Here,Sampled,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert seg_fk_shapes: motion_shape_kept{Here,Sampled}((nc_shape*)walk->low.shape) &&
+          motion_shape_kept{Here,Sampled}((nc_shape*)walk->high.shape); */
+    /*@ assert seg_fk_walk: walk_fields_kept{Sampled,Here}(walk); */
+    /*@ assert step_walk: walk_fields_kept{Pre,Here}(walk); */
+    /*@ assert sample_q_kept: \forall integer j; 0 <= j < m->count ==>
+          \is_finite(q[j]) && q[j] == \at(q[j],Sampled); */
+    /*@ assert sample_ends_kept: walk->s == \at(walk->s,Sampled) &&
+          motion_sample_ends_kept{Sampled,Here}((double*)start,(double*)goal,&q[0],m->count); */
+    /*@ assert sample_path_fk_kept: motion_path_kept{Here,Sampled}((double*)start,(double*)goal); */
+    /*@ assert sample_path_fk:
+          motion_path_sampled((double*)start,(double*)goal,&q[0],walk->s,m->count); */
+    /*@ ghost motion_sample v = capture_sample(m, q, w, start, goal, walk->s); */
+    /*@ assert step_model: motion_model_kept{Here,Pre}((nc_model*)m); */
+    /*@ assert step_pair_shapes: motion_shape_kept{Here,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_kept{Here,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert step_shapes: walk->low.shape == \at(walk->low.shape,Pre) &&
+          walk->high.shape == \at(walk->high.shape,Pre) &&
+          motion_shape_kept{Here,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_kept{Here,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert sample_kept: motion_model_kept{Here,Pre}((nc_model*)m); */
+    /*@ assert sample_shapes_kept: motion_shape_kept{Here,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_kept{Here,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert sample_traced: sample_trace{Pre}((nc_model*)m,v) &&
+          sample_model{Pre}((nc_model*)m,v); */
+    /*@ assert sample_path_frame: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
+    /*@ assert sample_path_here: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
+    /*@ assert sample_anchor: motion_anchors{Pre}((double*)start,(double*)goal,v,walk->s,m->count); */
+    /*@ assert sample_anchor_cells: \forall integer j; 0 <= j < m->count ==>
+          motion_anchor_bound{Pre}((double*)start,(double*)goal,v,walk->s,j); */
+    /*@ assert low_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_layout_kept{Here,Pre}((nc_shape*)walk->high.shape); */
+    /*@ ghost LowCall: ; */
+    /*@ assert placed_apart: \separated(w->links+(0..15),walk); */
+    /*@ assert placed_high_range: -1 <= walk->high.shape->link < m->count; */
+    /*@ ghost int hl = walk->high.shape->link < 0 ? 0 : walk->high.shape->link; */
+    /*@ assert placed_copy_next: 0 <= hl < m->count &&
+          fk_trace_equal(w->links[hl],v.links[hl]); */
+    /*@ assert placed_inputs: budget_value_inputs{Here,Here}((nc_model*)m,&q[0],v); */
+    /*@ assert placed_local: fk_pose_numeric_equal{Here,Here}((nc_pose*)&walk->low.shape->local); */
+    /*@ assert placed_copy: 0 <= walk->low.shape->link < m->count ==>
+          fk_trace_equal(w->links[walk->low.shape->link],v.links[walk->low.shape->link]); */
+    if (!nc_place_shape(m, walk->low.shape, q, w, &walk->low.world, walk->low.allowance))
+        return 0;
+    /*@ assert low_world_cells: \initialized(&walk->low.world.r[0]) &&
+          \initialized(&walk->low.world.r[1]) && \initialized(&walk->low.world.r[2]) &&
+          \initialized(&walk->low.world.r[3]) && \initialized(&walk->low.world.r[4]) &&
+          \initialized(&walk->low.world.r[5]) && \initialized(&walk->low.world.r[6]) &&
+          \initialized(&walk->low.world.r[7]) && \initialized(&walk->low.world.r[8]) &&
+          \initialized(&walk->low.world.p[0]) && \initialized(&walk->low.world.p[1]) &&
+          \initialized(&walk->low.world.p[2]); */
+    /*@ assert placed_traced: scene_placement{LowCall}((nc_model*)m,&q[0],w,
+          (nc_shape*)walk->low.shape,walk->low.world,walk->low.allowance[0],
+          walk->low.allowance[1]); */
+    /*@ assert placed_world: \at(walk->low.shape->link,LowCall) == -1 ==>
+          fk_trace_equal(\at(walk->low.shape->local,LowCall),walk->low.world) &&
+          walk->low.allowance[0] == 0 && walk->low.allowance[1] == 0; */
+    /*@ assert placed_compose: placed_compose_if(v,\at(walk->low.shape->link,LowCall),
+          \at(walk->low.shape->local,LowCall),walk->low.world); */
+    /*@ assert placed_budget: placed_budget_if{LowCall}((nc_model*)m,v,\at(walk->low.shape->link,LowCall),
+          (nc_pose*)&walk->low.shape->local,walk->low.allowance[0],walk->low.allowance[1]); */
+    /*@ assert placed_value: sample_placement{LowCall}((nc_model*)m,v,(nc_shape*)walk->low.shape,
+          walk->low.world,walk->low.allowance[0],walk->low.allowance[1]); */
+    /*@ assert sample_low_inputs: motion_model_kept{LowCall,Pre}((nc_model*)m) &&
+          motion_shape_kept{LowCall,Pre}((nc_shape*)walk->low.shape); */
+    /*@ assert sample_low: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk->low.shape,
+          walk->low.world,walk->low.allowance[0],walk->low.allowance[1]); */
+    /*@ assert step_high_model: motion_model_kept{Here,LowCall}((nc_model*)m); */
+    /*@ assert step_high_fields: motion_shape_fields_kept{Here,LowCall}((nc_shape*)walk->low.shape) &&
+          motion_shape_fields_kept{Here,LowCall}((nc_shape*)walk->high.shape); */
+    /*@ assert step_high_vertices: motion_shape_vertices_kept_at{Here,LowCall,Pre}((nc_shape*)walk->low.shape) &&
+          motion_shape_vertices_kept_at{Here,LowCall,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert step_high_pair: motion_shape_kept{Here,LowCall}((nc_shape*)walk->low.shape) &&
+          motion_shape_kept{Here,LowCall}((nc_shape*)walk->high.shape); */
+    /*@ assert step_high: motion_model_kept{Here,LowCall}((nc_model*)m) &&
+          walk->high.shape == \at(walk->high.shape,LowCall) &&
+          motion_shape_kept{Here,LowCall}((nc_shape*)walk->high.shape); */
+    /*@ assert low_walk: walk_fields_kept{LowCall,Here}(walk); */
+    /*@ ghost HighCall: ; */
+    /*@ assert placed_inputs: budget_value_inputs{Here,Here}((nc_model*)m,&q[0],v); */
+    /*@ assert placed_local: fk_pose_numeric_equal{Here,Here}((nc_pose*)&walk->high.shape->local); */
+    /*@ assert placed_links: \forall integer k; 0 <= k < 16 ==>
+          fk_pose_numeric_equal{LowCall,Here}(&w->links[k]); */
+    /*@ assert placed_link_hl: fk_pose_numeric_equal{LowCall,Here}(&w->links[hl]); */
+    /*@ assert placed_copy_link: fk_trace_equal(w->links[hl],v.links[hl]); */
+    /*@ assert placed_index: walk->high.shape->link < 0 || hl == walk->high.shape->link; */
+    /*@ assert placed_copy: 0 <= walk->high.shape->link < m->count ==>
+          fk_trace_equal(w->links[walk->high.shape->link],v.links[walk->high.shape->link]); */
+    if (!nc_place_shape(m, walk->high.shape, q, w, &walk->high.world, walk->high.allowance))
+        return 0;
+    /*@ assert high_world_cells: \initialized(&walk->high.world.r[0]) &&
+          \initialized(&walk->high.world.r[1]) && \initialized(&walk->high.world.r[2]) &&
+          \initialized(&walk->high.world.r[3]) && \initialized(&walk->high.world.r[4]) &&
+          \initialized(&walk->high.world.r[5]) && \initialized(&walk->high.world.r[6]) &&
+          \initialized(&walk->high.world.r[7]) && \initialized(&walk->high.world.r[8]) &&
+          \initialized(&walk->high.world.p[0]) && \initialized(&walk->high.world.p[1]) &&
+          \initialized(&walk->high.world.p[2]); */
+    /*@ assert placed_traced: scene_placement{HighCall}((nc_model*)m,&q[0],w,
+          (nc_shape*)walk->high.shape,walk->high.world,walk->high.allowance[0],
+          walk->high.allowance[1]); */
+    /*@ assert placed_world: \at(walk->high.shape->link,HighCall) == -1 ==>
+          fk_trace_equal(\at(walk->high.shape->local,HighCall),walk->high.world) &&
+          walk->high.allowance[0] == 0 && walk->high.allowance[1] == 0; */
+    /*@ assert placed_compose: placed_compose_if(v,\at(walk->high.shape->link,HighCall),
+          \at(walk->high.shape->local,HighCall),walk->high.world); */
+    /*@ assert placed_budget: placed_budget_if{HighCall}((nc_model*)m,v,\at(walk->high.shape->link,HighCall),
+          (nc_pose*)&walk->high.shape->local,walk->high.allowance[0],walk->high.allowance[1]); */
+    /*@ assert placed_value: sample_placement{HighCall}((nc_model*)m,v,(nc_shape*)walk->high.shape,
+          walk->high.world,walk->high.allowance[0],walk->high.allowance[1]); */
+    /*@ assert sample_high_inputs: motion_model_kept{HighCall,Pre}((nc_model*)m) &&
+          motion_shape_kept{HighCall,Pre}((nc_shape*)walk->high.shape); */
+    /*@ assert sample_high: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk->high.shape,
+          walk->high.world,walk->high.allowance[0],walk->high.allowance[1]); */
+    /*@ assert sample_low_world: fk_pose_numeric_equal{HighCall,Here}(&walk->low.world) &&
+          \at((real)walk->low.allowance[0],HighCall) == walk->low.allowance[0] &&
+          \at((real)walk->low.allowance[1],HighCall) == walk->low.allowance[1]; */
+    /*@ assert sample_low_kept: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk->low.shape,
+          walk->low.world,walk->low.allowance[0],walk->low.allowance[1]); */
+    /*@ assert high_walk: walk_fields_kept{HighCall,Here}(walk); */
+    /*@ assert walk_iter_kept: walk_fields_kept{Pre,Here}(walk); */
+    /*@ assert walk_iter_cells: walk_cells(walk,first); */
+    /*@ assert walk_iter_state: walk_phase(walk) &&
+          motion_direction(&walk->direction[0],64) && motion_direction(&walk->fixed[0],12.2) &&
+          (first == 0 ==> walk_pair(walk)); */
+    /* nc_pair_projection needs pose quality, which placement does not prove: checked as
+     * nc_scene_check does. A world-fixed shape has no link pose to check. */
+    if (!nc_pose_valid(&walk->low.world) || !nc_pose_valid(&walk->high.world))
+        return 0;
+    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))
+        return 0;
+    return 1;
+}
+
 /* CLEAR and BLOCKED only. The goal check has validated the model and both shapes.
  * CLEAR: the pair is certified over the path as motion_pair_certified states, with a release
  * at most out->release. BLOCKED: out->fraction is the path fraction of the last sample. */
@@ -2671,6 +3713,7 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
       (b->kind == NC_CONVEX ==> \forall integer j; 0 <= j < b->mesh.vertex_count ==>
         \separated(b->mesh.vertices[j]+(0..2),&__fc_errno) &&
         \separated(b->mesh.vertices[j]+(0..2),w) && \separated(b->mesh.vertices[j]+(0..2),out));
+    requires pair_vertices: a->mesh.vertices == va && b->mesh.vertices == vb;
     requires pair_result: \initialized(&out->fraction) && \is_finite(out->fraction) &&
       0 <= out->fraction <= 1 && \initialized(&out->samples) &&
       out->samples <= NC_MOTION_MAX_SAMPLES && \initialized(&out->contacts) &&
@@ -2690,8 +3733,16 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
 */
 static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const nc_shape *b,
                                    const double *start, const double *goal, nc_ik_workspace *w,
-                                   nc_motion_result *out) {
+                                   nc_motion_result *out)
+/*@ ghost (double (*va)[3], double (*vb)[3]) */ {
     pair_walk walk = {.pair = {a, b, 0.0, 0.0, 0.0}, .direction = {0.0, 0.0, 1.0}};
+    /*@ assert pick_start: walk.pair.low == a && walk.pair.high == b; */
+    /*@ assert pair_shape_start: placed_shape_parts{Pre}((nc_shape*)a) &&
+          placed_shape_parts{Pre}((nc_shape*)b); */
+    /*@ assert pair_shape_cells_start: shape_cells{Pre}((nc_shape*)a,va) &&
+          shape_cells{Pre}((nc_shape*)b,vb); */
+    /*@ assert pair_shape_apart: shape_apart((nc_shape*)a,va,&walk,w,out) &&
+          shape_apart((nc_shape*)b,vb,&walk,w,out); */
     /*@ ghost double r = 0.0; */
     if (a->link > b->link) {
         walk.pair.low = b;
@@ -2707,6 +3758,9 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
     }
     walk.low.shape = walk.pair.low;
     walk.high.shape = walk.pair.high;
+    /*@ assert pick_shapes: (walk.pair.low == a && walk.pair.high == b &&
+          walk.low.shape == a && walk.high.shape == b) ||
+        (walk.pair.low == b && walk.pair.high == a && walk.low.shape == b && walk.high.shape == a); */
     /*@ assert pair_ready: motion_model_ready{Pre}((nc_model*)m); */
     /*@ assert pair_cells: motion_model_cells{Pre}((nc_model*)m); */
     /*@ assert pair_fk_apart: motion_model_fk_apart((nc_model*)m,w); */
@@ -2752,9 +3806,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         loop variant NC_MOTION_MAX_SAMPLES - out->samples;
     */
     for (int first = 1; walk.s < 1.0; first = 0) {
-        double q[NC_IK_MAX_DOF], d[3], sum = 0.0, radius = 0.0;
+        double d[3], sum = 0.0, radius = 0.0;
         const double *base;
-        /*@ ghost Iter: ; */
         /*@ assert iter_cells: walk_cells(&walk,first); */
         /*@ assert sample_path_iter: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
         /*@ assert iter_inputs: motion_model_kept{Here,Pre}((nc_model*)m) &&
@@ -2772,183 +3825,44 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert sample_init_iter: motion_model_cells((nc_model*)m); */
         /*@ assert iter_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
               motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
-        out->fraction = walk.s;
-        if (out->samples == NC_MOTION_MAX_SAMPLES)
+        /*@ assert iter_distinct: a != b; */
+        /*@ assert iter_pick: (walk.pair.low == a && walk.pair.high == b &&
+              walk.low.shape == a && walk.high.shape == b) ||
+            (walk.pair.low == b && walk.pair.high == a && walk.low.shape == b && walk.high.shape == a); */
+        /*@ assert iter_rows_valid: (a->kind == NC_CONVEX ==> \forall integer j; 0 <= j < a->mesh.vertex_count ==>
+                \valid_read(va[j]+(0..2))) &&
+              (b->kind == NC_CONVEX ==> \forall integer j; 0 <= j < b->mesh.vertex_count ==>
+                \valid_read(vb[j]+(0..2))); */
+        /*@ assert iter_rows_apart: (a->kind == NC_CONVEX ==> \forall integer j; 0 <= j < a->mesh.vertex_count ==>
+                \separated(va[j]+(0..2),&d[0]+(0..2)) && \separated(va[j]+(0..2),&sum) &&
+                \separated(va[j]+(0..2),&radius)) &&
+              (b->kind == NC_CONVEX ==> \forall integer j; 0 <= j < b->mesh.vertex_count ==>
+                \separated(vb[j]+(0..2),&d[0]+(0..2)) && \separated(vb[j]+(0..2),&sum) &&
+                \separated(vb[j]+(0..2),&radius)); */
+        /*@ ghost Iter: ; */
+        if (!walk_place(m, start, goal, w, &walk, out) /*@ ghost (first) */)
             return NC_MOTION_BLOCKED;
-        out->samples++;
-        /*@ ghost Sample: ; */
-        /*@ assert seg_out_model: motion_model_kept{Here,Iter}((nc_model*)m); */
-        /*@ assert seg_out_shapes: motion_shape_kept{Here,Iter}((nc_shape*)a) &&
-              motion_shape_kept{Here,Iter}((nc_shape*)b); */
-        /*@ assert out_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
-              motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
-        /*@ assert seg_out_walk: walk_fields_kept{Iter,Here}(&walk); */
-        sample_path(m->count, start, goal, walk.s, q);
-        /*@ assert sample_count: m->count == \at(m->count,Iter); */
-        /*@ assert sample_fk_cells: motion_model_cells((nc_model*)m); */
-        /*@ assert sample_fk_ready: motion_model_ready((nc_model*)m); */
-        /*@ assert sample_path_at:
-              motion_path_sampled((double*)start,(double*)goal,&q[0],walk.s,m->count); */
-        /*@ assert fk_apart_walk: \separated(w->links+(0..15),&walk) &&
-              \separated(&w->end,&walk) &&
-              \separated(((double *)w->axes)+(0..47),&walk) &&
-              \separated(((double *)w->origins)+(0..47),&walk); */
-        /*@ assert fk_apart_start: \separated(w->links+(0..15),start+(0..15)) &&
-              \separated(&w->end,start+(0..15)) &&
-              \separated(((double *)w->axes)+(0..47),start+(0..15)) &&
-              \separated(((double *)w->origins)+(0..47),start+(0..15)); */
-        /*@ assert fk_apart_goal: \separated(w->links+(0..15),goal+(0..15)) &&
-              \separated(&w->end,goal+(0..15)) &&
-              \separated(((double *)w->axes)+(0..47),goal+(0..15)) &&
-              \separated(((double *)w->origins)+(0..47),goal+(0..15)); */
-        /*@ assert fk_apart_q: \separated(w->links+(0..15),q+(0..15)) &&
-              \separated(&w->end,q+(0..15)) &&
-              \separated(((double *)w->axes)+(0..47),q+(0..15)) &&
-              \separated(((double *)w->origins)+(0..47),q+(0..15)); */
-        /*@ assert fk_apart_s: \separated(w->links+(0..15),&walk.s) &&
-              \separated(&w->end,&walk.s) &&
-              \separated(((double *)w->axes)+(0..47),&walk.s) &&
-              \separated(((double *)w->origins)+(0..47),&walk.s); */
-        /*@ assert sample_path_pre: motion_path_kept{Here,Iter}((double*)start,(double*)goal); */
-        /*@ assert sample_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
-              motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
-        /*@ ghost Sampled: ; */
-        /*@ assert seg_q_model: motion_model_kept{Here,Sample}((nc_model*)m); */
-        /*@ assert seg_q_shape_fields: motion_shape_fields_kept{Here,Sample}((nc_shape*)a) &&
-              motion_shape_fields_kept{Here,Sample}((nc_shape*)b); */
-        /*@ assert seg_q_shape_vertices: motion_shape_vertices_kept_at{Here,Sample,Pre}((nc_shape*)a) &&
-              motion_shape_vertices_kept_at{Here,Sample,Pre}((nc_shape*)b); */
-        /*@ assert seg_q_shapes: motion_shape_kept{Here,Sample}((nc_shape*)a) &&
-              motion_shape_kept{Here,Sample}((nc_shape*)b); */
-        /*@ assert seg_q_walk: walk_fields_kept{Sample,Here}(&walk); */
-        if (!nc_fk(m, q, w))
-            return NC_MOTION_BLOCKED;
-        /*@ assert seg_fk_scalars: motion_model_scalars_kept{Here,Sampled}((nc_model*)m); */
-        /*@ assert seg_fk_origins: motion_model_origins_kept{Here,Sampled}((nc_model*)m); */
-        /*@ assert seg_fk_axes: motion_model_axes_kept{Here,Sampled}((nc_model*)m); */
-        /*@ assert seg_fk_model: motion_model_kept{Here,Sampled}((nc_model*)m); */
-        /*@ assert seg_fk_shape_fields: motion_shape_fields_kept{Here,Sampled}((nc_shape*)a) &&
-              motion_shape_fields_kept{Here,Sampled}((nc_shape*)b); */
-        /*@ assert seg_fk_shape_vertices: motion_shape_vertices_kept_at{Here,Sampled,Pre}((nc_shape*)a) &&
-              motion_shape_vertices_kept_at{Here,Sampled,Pre}((nc_shape*)b); */
-        /*@ assert seg_fk_shapes: motion_shape_kept{Here,Sampled}((nc_shape*)a) &&
-              motion_shape_kept{Here,Sampled}((nc_shape*)b); */
-        /*@ assert seg_fk_walk: walk_fields_kept{Sampled,Here}(&walk); */
-        /*@ assert step_walk: walk_fields_kept{Iter,Here}(&walk); */
-        /*@ assert sample_q_kept: \forall integer j; 0 <= j < m->count ==>
-              \is_finite(q[j]) && q[j] == \at(q[j],Sampled); */
-        /*@ assert sample_ends_kept: walk.s == \at(walk.s,Sampled) &&
-              motion_sample_ends_kept{Sampled,Here}((double*)start,(double*)goal,&q[0],m->count); */
-        /*@ assert sample_path_fk_kept: motion_path_kept{Here,Sampled}((double*)start,(double*)goal); */
-        /*@ assert sample_path_fk:
-              motion_path_sampled((double*)start,(double*)goal,&q[0],walk.s,m->count); */
-        /*@ ghost motion_sample v = capture_sample(m, q, w, start, goal, walk.s); */
-        /*@ assert step_model: motion_model_kept{Here,Iter}((nc_model*)m); */
-        /*@ assert step_pair_shapes: motion_shape_kept{Here,Iter}((nc_shape*)a) &&
-              motion_shape_kept{Here,Iter}((nc_shape*)b); */
-        /*@ assert step_shapes: walk.low.shape == \at(walk.low.shape,Iter) &&
-              walk.high.shape == \at(walk.high.shape,Iter) &&
-              motion_shape_kept{Here,Iter}((nc_shape*)walk.low.shape) &&
-              motion_shape_kept{Here,Iter}((nc_shape*)walk.high.shape); */
-        /*@ assert sample_kept: motion_model_kept{Here,Pre}((nc_model*)m); */
-        /*@ assert sample_shapes_kept: motion_shape_kept{Here,Pre}((nc_shape*)walk.low.shape) &&
-              motion_shape_kept{Here,Pre}((nc_shape*)walk.high.shape); */
-        /*@ assert sample_traced: sample_trace{Pre}((nc_model*)m,v) &&
-              sample_model{Pre}((nc_model*)m,v); */
-        /*@ assert sample_path_frame: motion_path_kept{Here,Iter}((double*)start,(double*)goal); */
-        /*@ assert sample_path_here: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
-        /*@ assert sample_anchor: motion_anchors{Pre}((double*)start,(double*)goal,v,walk.s,m->count); */
-        /*@ assert sample_anchor_cells: \forall integer j; 0 <= j < m->count ==>
-              motion_anchor_bound{Pre}((double*)start,(double*)goal,v,walk.s,j); */
-        /*@ assert low_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
-              motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
-        /*@ ghost LowCall: ; */
-        /*@ assert placed_apart: \separated(w->links+(0..15),&walk); */
-        /*@ assert placed_high_range: -1 <= walk.high.shape->link < m->count; */
-        /*@ ghost int hl = walk.high.shape->link < 0 ? 0 : walk.high.shape->link; */
-        /*@ assert placed_copy_next: 0 <= hl < m->count &&
-              fk_trace_equal(w->links[hl],v.links[hl]); */
-        /*@ assert placed_inputs: budget_value_inputs{Here,Here}((nc_model*)m,&q[0],v); */
-        /*@ assert placed_local: fk_pose_numeric_equal{Here,Here}((nc_pose*)&walk.low.shape->local); */
-        /*@ assert placed_copy: 0 <= walk.low.shape->link < m->count ==>
-              fk_trace_equal(w->links[walk.low.shape->link],v.links[walk.low.shape->link]); */
-        if (!nc_place_shape(m, walk.low.shape, q, w, &walk.low.world, walk.low.allowance))
-            return NC_MOTION_BLOCKED;
-        /*@ assert placed_traced: scene_placement{LowCall}((nc_model*)m,&q[0],w,
-              (nc_shape*)walk.low.shape,walk.low.world,walk.low.allowance[0],
-              walk.low.allowance[1]); */
-        /*@ assert placed_world: \at(walk.low.shape->link,LowCall) == -1 ==>
-              fk_trace_equal(\at(walk.low.shape->local,LowCall),walk.low.world) &&
-              walk.low.allowance[0] == 0 && walk.low.allowance[1] == 0; */
-        /*@ assert placed_compose: \at(walk.low.shape->link,LowCall) != -1 ==>
-              fk_trace_compose(v.links[\at(walk.low.shape->link,LowCall)],
-                \at(walk.low.shape->local,LowCall),walk.low.world); */
-        /*@ assert placed_budget: \at(walk.low.shape->link,LowCall) != -1 ==>
-              budget_value_complete{LowCall}((nc_model*)m,v,\at(walk.low.shape->link,LowCall)+1,
-                (nc_pose*)&walk.low.shape->local,walk.low.allowance[0],walk.low.allowance[1]); */
-        /*@ assert placed_value: sample_placement{LowCall}((nc_model*)m,v,(nc_shape*)walk.low.shape,
-              walk.low.world,walk.low.allowance[0],walk.low.allowance[1]); */
-        /*@ assert sample_low_inputs: motion_model_kept{LowCall,Pre}((nc_model*)m) &&
-              motion_shape_kept{LowCall,Pre}((nc_shape*)walk.low.shape); */
-        /*@ assert sample_low: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk.low.shape,
-              walk.low.world,walk.low.allowance[0],walk.low.allowance[1]); */
-        /*@ assert step_high_model: motion_model_kept{Here,LowCall}((nc_model*)m); */
-        /*@ assert step_high_fields: motion_shape_fields_kept{Here,LowCall}((nc_shape*)a) &&
-              motion_shape_fields_kept{Here,LowCall}((nc_shape*)b); */
-        /*@ assert step_high_vertices: motion_shape_vertices_kept_at{Here,LowCall,Pre}((nc_shape*)a) &&
-              motion_shape_vertices_kept_at{Here,LowCall,Pre}((nc_shape*)b); */
-        /*@ assert step_high_pair: motion_shape_kept{Here,LowCall}((nc_shape*)a) &&
-              motion_shape_kept{Here,LowCall}((nc_shape*)b); */
-        /*@ assert step_high: motion_model_kept{Here,LowCall}((nc_model*)m) &&
-              walk.high.shape == \at(walk.high.shape,LowCall) &&
-              motion_shape_kept{Here,LowCall}((nc_shape*)walk.high.shape); */
-        /*@ assert low_walk: walk_fields_kept{LowCall,Here}(&walk); */
-        /*@ ghost HighCall: ; */
-        /*@ assert placed_inputs: budget_value_inputs{Here,Here}((nc_model*)m,&q[0],v); */
-        /*@ assert placed_local: fk_pose_numeric_equal{Here,Here}((nc_pose*)&walk.high.shape->local); */
-        /*@ assert placed_links: \forall integer k; 0 <= k < 16 ==>
-              fk_pose_numeric_equal{LowCall,Here}(&w->links[k]); */
-        /*@ assert placed_link_hl: fk_pose_numeric_equal{LowCall,Here}(&w->links[hl]); */
-        /*@ assert placed_copy_link: fk_trace_equal(w->links[hl],v.links[hl]); */
-        /*@ assert placed_index: walk.high.shape->link < 0 || hl == walk.high.shape->link; */
-        /*@ assert placed_copy: 0 <= walk.high.shape->link < m->count ==>
-              fk_trace_equal(w->links[walk.high.shape->link],v.links[walk.high.shape->link]); */
-        if (!nc_place_shape(m, walk.high.shape, q, w, &walk.high.world, walk.high.allowance))
-            return NC_MOTION_BLOCKED;
-        /*@ assert placed_traced: scene_placement{HighCall}((nc_model*)m,&q[0],w,
-              (nc_shape*)walk.high.shape,walk.high.world,walk.high.allowance[0],
-              walk.high.allowance[1]); */
-        /*@ assert placed_world: \at(walk.high.shape->link,HighCall) == -1 ==>
-              fk_trace_equal(\at(walk.high.shape->local,HighCall),walk.high.world) &&
-              walk.high.allowance[0] == 0 && walk.high.allowance[1] == 0; */
-        /*@ assert placed_compose: \at(walk.high.shape->link,HighCall) != -1 ==>
-              fk_trace_compose(v.links[\at(walk.high.shape->link,HighCall)],
-                \at(walk.high.shape->local,HighCall),walk.high.world); */
-        /*@ assert placed_budget: \at(walk.high.shape->link,HighCall) != -1 ==>
-              budget_value_complete{HighCall}((nc_model*)m,v,\at(walk.high.shape->link,HighCall)+1,
-                (nc_pose*)&walk.high.shape->local,walk.high.allowance[0],walk.high.allowance[1]); */
-        /*@ assert placed_value: sample_placement{HighCall}((nc_model*)m,v,(nc_shape*)walk.high.shape,
-              walk.high.world,walk.high.allowance[0],walk.high.allowance[1]); */
-        /*@ assert sample_high_inputs: motion_model_kept{HighCall,Pre}((nc_model*)m) &&
-              motion_shape_kept{HighCall,Pre}((nc_shape*)walk.high.shape); */
-        /*@ assert sample_high: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk.high.shape,
-              walk.high.world,walk.high.allowance[0],walk.high.allowance[1]); */
-        /*@ assert sample_low_world: fk_pose_numeric_equal{HighCall,Here}(&walk.low.world) &&
-              \at((real)walk.low.allowance[0],HighCall) == walk.low.allowance[0] &&
-              \at((real)walk.low.allowance[1],HighCall) == walk.low.allowance[1]; */
-        /*@ assert sample_low_kept: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk.low.shape,
-              walk.low.world,walk.low.allowance[0],walk.low.allowance[1]); */
-        /*@ assert high_walk: walk_fields_kept{HighCall,Here}(&walk); */
-        /*@ assert walk_iter_kept: walk_fields_kept{Iter,Here}(&walk); */
-        /*@ assert walk_iter_cells: walk_cells(&walk,first); */
-        /*@ assert walk_iter_state: walk_phase(&walk) &&
-              motion_direction(&walk.direction[0],64) && motion_direction(&walk.fixed[0],12.2) &&
-              (first == 0 ==> walk_pair(&walk)); */
-        /* nc_pair_projection needs pose quality, which placement does not prove: checked as
-         * nc_scene_check does. A world-fixed shape has no link pose to check. */
-        if (!nc_pose_valid(&walk.low.world) || !nc_pose_valid(&walk.high.world) ||
-            (walk.low.shape->link >= 0 && !nc_pose_valid(&w->links[walk.low.shape->link])))
-            return NC_MOTION_BLOCKED;
+        /*@ assert place_shape_a: shape_cells((nc_shape*)a,va); */
+        /*@ assert place_shape_b: shape_cells((nc_shape*)b,vb); */
+        /*@ assert place_pick: (walk.low.shape == a && walk.high.shape == b) ||
+            (walk.low.shape == b && walk.high.shape == a); */
+        /*@ assert place_vertices: a->mesh.vertices == va && b->mesh.vertices == vb; */
+        /*@ assert place_parts_ab: placed_shape_parts((nc_shape*)a) && placed_shape_parts((nc_shape*)b); */
+        /*@ assert place_ab: walk.low.shape == a && walk.high.shape == b && \at(a->link,Pre) <= \at(b->link,Pre) ==>
+              motion_placed(&walk.low) && motion_placed(&walk.high) &&
+              motion_output(&walk.low,&walk.direction[0]) && motion_output(&walk.high,&walk.direction[0]) &&
+              motion_apart(&walk.low,&d[0]) && motion_apart(&walk.high,&d[0]); */
+        /*@ assert place_ba: walk.low.shape == b && walk.high.shape == a && \at(a->link,Pre) > \at(b->link,Pre) ==>
+              motion_placed(&walk.low) && motion_placed(&walk.high) &&
+              motion_output(&walk.low,&walk.direction[0]) && motion_output(&walk.high,&walk.direction[0]) &&
+              motion_apart(&walk.low,&d[0]) && motion_apart(&walk.high,&d[0]); */
+        /*@ assert walk_low_placed: motion_placed(&walk.low); */
+        /*@ assert walk_high_placed: motion_placed(&walk.high); */
+        /*@ assert walk_contact_state: \initialized(&walk.contact) &&
+              (walk.contact == 0 || walk.contact == 1); */
+        /*@ assert walk_output: motion_output(&walk.low,&walk.direction[0]) &&
+              motion_output(&walk.high,&walk.direction[0]); */
+        /*@ assert walk_d_apart: motion_apart(&walk.low,&d[0]) && motion_apart(&walk.high,&d[0]); */
         base = walk.low.shape->link < 0 ? NULL : w->links[walk.low.shape->link].r;
         walk_direction(&walk, base, first, d);
         if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius))
@@ -3016,8 +3930,10 @@ nc_motion_status nc_motion_check(const nc_model *m, const nc_scene *scene,
         return out->collision == NC_COLLISION_INVALID ? NC_MOTION_INVALID : NC_MOTION_BLOCKED;
     for (uint32_t i = 0; i < scene->pair_count; i++) {
         const nc_collision_pair pair = scene->pairs[i];
-        if (check_pair(m, &scene->shapes[pair.a], &scene->shapes[pair.b], start, goal, k, out) !=
-            NC_MOTION_CLEAR) {
+        if (check_pair(m, &scene->shapes[pair.a], &scene->shapes[pair.b], start, goal, k, out)
+            /*@ ghost ((double (*)[3])scene->shapes[pair.a].mesh.vertices,
+                       (double (*)[3])scene->shapes[pair.b].mesh.vertices) */
+            != NC_MOTION_CLEAR) {
             out->pair = i;
             out->collision = NC_COLLISION_INDETERMINATE;
             return NC_MOTION_BLOCKED;
