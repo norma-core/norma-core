@@ -1251,6 +1251,8 @@ test('the agent link is on by default, and off where the app is started with COC
 test('closing the window keeps the console for its agents, in the tray, and quitting ends it', async () => {
   const station = await startStation();
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' }, ['--station', station.url]);
+  // Taken while the app runs: once it has ended, Playwright no longer answers `app.process()`.
+  const running = app.process();
   try {
     // The tray's pictures as the main process gets them from the page.
     await app.evaluate(({ ipcMain }) => {
@@ -1296,7 +1298,7 @@ test('closing the window keeps the console for its agents, in the tray, and quit
 
     if (process.platform === 'linux') {
       // On Linux, where an app cannot tell whether its tray is shown, closing the window quits, as it always did.
-      const gone = new Promise<void>((resolve) => app.process().once('exit', () => resolve()));
+      const gone = new Promise<void>((resolve) => running.once('exit', () => resolve()));
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
       await gone;
       // Its server went with the app.
@@ -1315,7 +1317,7 @@ test('closing the window keeps the console for its agents, in the tray, and quit
     await client.close();
   } finally {
     // Playwright quits the app as its menu does: a hidden window is closed then, not hidden again, and the app ends. An app that ended already is not asked.
-    if (app.process().exitCode === null && app.process().signalCode === null) {
+    if (running.exitCode === null && running.signalCode === null) {
       await app.close();
     }
     station.stop();
@@ -1831,8 +1833,17 @@ test('an agent reads a DOGZILLA Lite, sees it drawn, runs a built-in action to r
       { timeout: pictureMs },
     ).toBe(false);
     await call('console_wait', { timeout: drawS });
-    const pictured = await call('screenshot');
-    expect(pictured.isError, says(pictured)).toBeFalsy();
+    // The console gives up on a picture after five seconds, which one frame of these meshes may take where software draws: then it is asked again.
+    let pictured!: Answer;
+    await expect
+      .poll(
+        async () => {
+          pictured = await call('screenshot');
+          return pictured.isError ? says(pictured) : 'a picture';
+        },
+        { timeout: pictureMs },
+      )
+      .toBe('a picture');
     const image = pictured.content.find((item) => item.type === 'image');
     expect(image?.data?.length ?? 0).toBeGreaterThan(5_000);
     await shot(page, '17c-agent-dogzilla.png');
