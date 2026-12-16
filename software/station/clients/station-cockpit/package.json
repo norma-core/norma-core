@@ -20,7 +20,6 @@
     "lint": "oxlint",
     "package:dir": "npm run build && electron-builder --dir -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false",
     "package:win": "npm run build && electron-builder --win portable --x64",
-    "package:linux": "npm run build && electron-builder --linux AppImage --x64",
     "build:e2e": "vite build --config e2e/vite.mock.config.mts",
     "make:ghosts": "node scripts/make-ghosts.mjs",
     "board": "npm run build:e2e && npm run build:electron && node scripts/board.mjs",

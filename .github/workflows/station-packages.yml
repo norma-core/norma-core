@@ -1,9 +1,9 @@
 name: Station Packages
 
-# The files that need no installation: Station for Windows, and the Station and
-# Cockpit desktop apps for Windows and Linux. The Station Release workflow calls
-# this one and attaches its artifacts to the release; a pull request that touches
-# the packaging runs it too, and its artifacts are there to download and try.
+# The files that need no installation: Station, and the Station and Cockpit
+# desktop apps, for Windows. The Station Release workflow calls this one and
+# attaches its artifacts to the release; a pull request that touches the
+# packaging runs it too, and its artifacts are there to download and try.
 #
 # The apps for macOS are not built here: they are signed and notarised with a
 # certificate this workflow does not have.
@@ -49,25 +49,9 @@ env:
 
 jobs:
   package:
-    name: Package (${{ matrix.os }} amd64)
-    runs-on: ${{ matrix.runner }}
+    name: Package (windows amd64)
+    runs-on: windows-latest
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows
-            runner: windows-latest
-            script: package:win
-            binary: station.exe
-            extension: exe
-          - os: linux
-            # The oldest that builds: 22.04 has no AV1 and HEVC controls in its videodev2.h, which v4l2r needs. Not the
-            # latest: station inside the AppImage needs the glibc it was built with, or a newer one.
-            runner: ubuntu-24.04
-            script: package:linux
-            binary: station
-            extension: AppImage
     defaults:
       run:
         shell: bash
@@ -95,14 +79,9 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.99.0
 
-      - name: Install native build dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev
-
       # The runner comes with LLVM, whose libclang bindgen loads. NASM is not
-      # needed on Windows (see the station README).
-      - name: Install native build dependencies (Windows)
-        if: runner.os == 'Windows'
+      # needed (see the station README).
+      - name: Find libclang
         run: |
           test -f '/c/Program Files/LLVM/bin/libclang.dll'
           echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
@@ -127,11 +106,11 @@ jobs:
           done
 
       - name: Package the Station app (viewer + station + app)
-        run: npm run ${{ matrix.script }} -- --publish never
+        run: npm run package:win -- --publish never
         working-directory: software/station/clients/station-app
 
       - name: Package the Cockpit app
-        run: npm run ${{ matrix.script }} -- --publish never
+        run: npm run package:win -- --publish never
         working-directory: software/station/clients/station-cockpit
 
       # Started with no devices, station has to serve the Web UI, and to end by
@@ -139,7 +118,7 @@ jobs:
       - name: Start and stop station
         working-directory: ${{ runner.temp }}
         env:
-          STATION: ${{ github.workspace }}/target/release/${{ matrix.binary }}
+          STATION: ${{ github.workspace }}/target/release/station.exe
         run: |
           mkdir station-start && cd station-start
           printf 'drivers:\n  system-info: false\n  usb-video:\n    enabled: false\n  st3215:\n    enabled: false\ninference: []\n' > station.yaml
@@ -153,17 +132,15 @@ jobs:
         run: |
           out="$GITHUB_WORKSPACE/dist-out"
           mkdir -p "$out"
-          cp station-app/release/*.${{ matrix.extension }} "$out/station-app-${{ matrix.os }}-amd64.${{ matrix.extension }}"
-          cp station-cockpit/release/*.${{ matrix.extension }} "$out/cockpit-app-${{ matrix.os }}-amd64.${{ matrix.extension }}"
-          if [ "$RUNNER_OS" = Windows ]; then
-            (cd "$GITHUB_WORKSPACE/target/release" && 7z a "$out/station-windows-amd64.zip" station.exe)
-          fi
+          cp station-app/release/*.exe "$out/station-app-windows-amd64.exe"
+          cp station-cockpit/release/*.exe "$out/cockpit-app-windows-amd64.exe"
+          (cd "$GITHUB_WORKSPACE/target/release" && 7z a "$out/station-windows-amd64.zip" station.exe)
           ls -l "$out"
 
       - name: Upload the files
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: station-packages-${{ matrix.os }}
+          name: station-packages-windows
           path: dist-out/*
           if-no-files-found: error
           retention-days: 14

@@ -25,7 +25,6 @@
     "package:mac:presigned": "npm run clean:release && npm run build:viewer && npm run build:station:mac && npm run build && electron-builder --mac --arm64 --x64 --config electron-builder.yml",
     "package:mac:unsigned": "npm run clean:release && npm run build:viewer && npm run build:station:mac && npm run build && electron-builder --mac --arm64 --x64 --config electron-builder.yml -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false",
     "package:win": "npm run clean:release && npm run build:viewer && npm run build:station x64 && npm run build && electron-builder --win portable --x64 --config electron-builder.yml",
-    "package:linux": "npm run clean:release && npm run build:viewer && npm run build:station x64 && npm run build && electron-builder --linux AppImage --x64 --config electron-builder.yml",
     "lint": "oxlint src/",
     "type-check": "node scripts/generate-version.mjs && tsc --noEmit"
   },

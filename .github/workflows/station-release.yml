@@ -307,7 +307,7 @@ jobs:
           name: station-macos-binary-${{ matrix.arch }}
           path: dist-out/*.zip
 
-  # Station for Windows, and the desktop apps for Windows and Linux.
+  # Station and the desktop apps for Windows.
   build-packages:
     name: Build packages
     needs: setup
@@ -352,7 +352,7 @@ jobs:
           fi
 
           gh release create "$TAG" \
-            release-assets/*.tar.gz release-assets/*.zip release-assets/*.exe release-assets/*.AppImage \
+            release-assets/*.tar.gz release-assets/*.zip release-assets/*.exe \
             --repo "${{ github.repository }}" \
             --title "$TAG" \
             --target "${{ github.sha }}" \

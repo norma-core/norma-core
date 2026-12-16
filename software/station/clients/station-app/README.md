@@ -30,7 +30,6 @@ npm run build:viewer   # builds ../station-viewer → ../station-viewer/dist
 npm run build:station  # cargo build --release --package=station → build/station/<arch>/station
 npm run package:mac    # builds viewer + station (arm64 and x64) + app, then electron-builder → release/
 npm run package:win    # on Windows: the same for x64 → one portable .exe in release/ (not signed)
-npm run package:linux  # on x64 Linux: the same → one .AppImage in release/
 ```
 
 ## Architecture
