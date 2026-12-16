@@ -13,6 +13,7 @@ from pathlib import Path
 from target.gen_python.protobuf.normfs.normfs_connections import EventReader, Kind, Service, Transport
 
 from .client import Client, new_station_client
+from .kinematics import MODELS_QUEUE, read_models
 
 STATION = os.getenv("STATION_PY_BINARY")
 HAS_MESH = importlib.util.find_spec("ncmesh") is not None
@@ -96,6 +97,34 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bytes(first.ID.ID), start)
         self.assertEqual(EventReader(first.Data).get_kind(), Kind.CK_STARTED)
         return event
+
+    async def test_memory_only_restart_republishes_the_model_catalogue(self):
+        process = await self.start()
+        async with await new_station_client(self.tcp, LOG) as tcp:
+            original = set(await read_models(tcp, idle=5))
+            self.assertTrue(original)
+        await self.stop(process)
+
+        await self.start()
+        async with await new_station_client(self.tcp, LOG) as tcp:
+            tail = tcp.read_from_tail(MODELS_QUEUE, b"\0", 1, 1, 2)
+            entry = await asyncio.wait_for(tail.data.get(), 5)
+            self.assertIsNotNone(entry, str(tail.err))
+            self.assertGreaterEqual(int.from_bytes(entry.ID.ID, "little"), len(original))
+            self.assertEqual(set(await read_models(tcp, idle=5)), original)
+            from target.gen_python.protobuf.station.kinematics import Model, ModelEvent, ModelEventType
+
+            # Replay changes in queue order after the missing prefix.
+            removed = sorted(original)[0]
+            await tcp.enqueue_pack(MODELS_QUEUE, [
+                ModelEvent(type=ModelEventType.MET_ADD, model=Model(id="added")).encode(),
+                ModelEvent(type=ModelEventType.MET_REMOVE, model=Model(id=removed)).encode(),
+            ])
+            expected = (original - {removed}) | {"added"}
+            self.assertEqual(set(await read_models(tcp, idle=5)), expected)
+        if HAS_MESH:
+            async with await new_station_client(self.address, LOG, direct_addrs=[self.direct]) as direct:
+                self.assertEqual(set(await read_models(direct, idle=5)), expected)
 
     async def test_tcp(self):
         await self.start()

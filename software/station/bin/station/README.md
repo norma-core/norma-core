@@ -101,11 +101,12 @@ hardware URDFs.
 | `so101-leader` | `base` | `gripperframe` |
 | `so101-pgripper-follower` | `base` | `gripperframe` |
 
-- **Models:** replay `kinematics/models` from its first entry to get the current
-  catalogue. `MET_ADD` adds a model or replaces the one with the same `id`;
-  `MET_REMOVE` removes it. A `Model` holds the selected frames, the ordered joint
-  names, types and limits, and the URDF used to prepare it. At start, Station adds
-  entries only for models that changed, appeared or disappeared since the last run.
+- Replay `kinematics/models` from its first available entry to get the current
+  catalogue. `MET_ADD` adds or replaces a model by `id`. `MET_REMOVE` removes it.
+  Each model includes its frames, joint order, types, limits and URDF. At startup
+  Station records only changes when the catalogue is available. If just the
+  queue position survived a volatile run, Station republishes all models.
+  In that case the first available ID can be greater than zero.
 - **Commands:** a `Command` names a `model_id` and gives `position_m` as three metres
   for the selected tip in the model's base frame. Add a unit `quaternion_xyzw` for
   orientation, or leave it empty for position-only IK. An optional `seed` has one value

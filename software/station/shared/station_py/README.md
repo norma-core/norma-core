@@ -118,7 +118,11 @@ wait at the same time; each gets its own result.
 
 ### Models
 
-`read_models` returns the catalogue. It takes about a second.
+`read_models` replays the catalogue through the latest entry at the time of
+the call. After a memory-only restart or a cloud-only run without a bucket,
+it finds the first available entry even when queue IDs continue from a
+previous run. The optional `idle` argument limits how long the client waits
+for each entry in seconds.
 
 | Model ID | Joints | Tip link (the solved frame) | Collision check |
 | --- | --- | --- | --- |
