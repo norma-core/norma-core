@@ -62,8 +62,9 @@ jobs:
             binary: station.exe
             extension: exe
           - os: linux
-            # Not the latest: station inside the AppImage needs the glibc it was built with, or a newer one.
-            runner: ubuntu-22.04
+            # The oldest that builds: 22.04 has no AV1 and HEVC controls in its videodev2.h, which v4l2r needs. Not the
+            # latest: station inside the AppImage needs the glibc it was built with, or a newer one.
+            runner: ubuntu-24.04
             script: package:linux
             binary: station
             extension: AppImage

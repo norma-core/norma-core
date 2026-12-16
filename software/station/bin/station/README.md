@@ -12,7 +12,7 @@ Download pre-built binaries from the [latest release page](https://github.com/no
 - **macOS ARM64** (Apple Silicon): `station-macos-arm64.zip` - Command-line binaries archive
 - **Linux ARM64** (Raspberry Pi): `station-linux-arm64.tar.gz`
 - **Linux AMD64** (Intel/AMD): `station-linux-amd64.tar.gz`
-- **Linux AMD64** desktop apps: `station-app-linux-amd64.AppImage`, `cockpit-app-linux-amd64.AppImage` - one file each, station inside the first; for Ubuntu 22.04, Debian 12 or newer
+- **Linux AMD64** desktop apps: `station-app-linux-amd64.AppImage`, `cockpit-app-linux-amd64.AppImage` - one file each, station inside the first; for Ubuntu 24.04, Debian 13 or newer
 - **Windows x64**: `station-windows-amd64.zip` - Command-line binary
 - **Windows x64** desktop apps: `station-app-windows-amd64.exe`, `cockpit-app-windows-amd64.exe` - one file each, station inside the first; not signed, so Windows may warn about an unknown publisher
 
