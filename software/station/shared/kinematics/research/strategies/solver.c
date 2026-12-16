@@ -331,11 +331,11 @@
       \tactic("Wp.filter", \children(solver_leaf));
 */
 /*@ proof solve_cut_result: step_boxed, evaluate_traced_q, evaluate_traced_end, evaluate_traced,
-      converged_copied_q, converged_out_q; */
+      converged_copied_q, converged_out_q, converge_copied_q, converge_out_q; */
 /* solve_converged's frame from the bound call to its stores is a phase
  * frame: the callees write only the result and the bound locals. */
 /*@ proof solve_phase: converged_out_kept, evaluate_rotated_model, evaluate_errors_call, evaluate_errors_model,
-      evaluate_traced_model, evaluate_traced_ints; */
+      evaluate_traced_model, evaluate_traced_ints, converge_out_kept, accept_current_kept; */
 /* A trace's inputs kept across a phase step: the model frame lemma with its
  * operands named from the goal, its premises from the unfolded solve_kept. */
 /*@ strategy trace_inputs_apply:
@@ -356,6 +356,7 @@
       solver_leaf;
 */
 /*@ proof trace_inputs_apply: converged_bound_inputs, converged_out_inputs,
+      converge_out_inputs, accept_current_inputs,
       evaluate_traced_inputs, record_trace_inputs, finish_trace_inputs, model_trace_inputs,
       decide_taken_inputs, decide_switched_inputs, step_boxed_trace_inputs,
       step_retry_trace_inputs, solve_mark_inputs; */
@@ -416,3 +417,41 @@
       \tactic("Wp.split", \goal(g), \children(accept_frame_unfold)),
       \prover("alt-ergo","z3","cvc5",30);
 */
+/* fast_converge's result from its parts: the stores, the copied limits and
+ * the held fact, one conjunct at a time without the frame's hypotheses. */
+/*@ strategy converge_result:
+      \tactic("Wp.unfold", \ingoal(P_solve_converged_result((..))),
+        \children(converge_result_parts)),
+      solver_leaf;
+*/
+/*@ strategy converge_result_parts:
+      \tactic("Wp.split", \goal(g), \children(converge_result_parts)),
+      \prover("alt-ergo","cvc5","z3",10),
+      \tactic("Wp.filter", \children(solver_leaf)),
+      solver_leaf;
+*/
+/*@ proof converge_result: converge_result; */
+/* A result past solve_evaluate: block frames, one cell predicate at a time
+ * without the trace hypotheses. */
+/*@ strategy accept_out_frame:
+      \tactic("Wp.unfold", \ingoal(P_control_out_init((..))), \children(accept_out_frame)),
+      \tactic("Wp.unfold", \ingoal(P_control_q_limits((..))), \children(accept_out_frame)),
+      \tactic("Wp.unfold", \ingoal(P_control_q_domain((..))), \children(accept_out_frame)),
+      \tactic("Wp.split", \goal(g), \children(accept_out_frame)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \tactic("Wp.filter", \children(solver_leaf)),
+      solver_leaf;
+*/
+/*@ proof accept_out_frame: evaluate_result_frame, fast_evaluate_result_frame,
+      advance_result_frame, advance_out_kept, advance_stepped_out, fail_out, open_out, fast_keep_out; */
+/*@ proof solver_frame: accept_model_init, accept_tip_init; */
+/* nc_ik_solve_fast's step: its frames across each call, with the wrappers'
+ * strategy; the rest of the step needs only the provers, and the frame
+ * strategies' unfolding of its large context does not finish. */
+/*@ strategy fast_plain:
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof solve_wrap: fast_counted_kept, fast_failed_kept, fast_evaluated_kept,
+      fast_recorded_kept, fast_accepted_kept, fast_open_kept, fast_stuck_kept,
+      fast_advanced_kept, advance_kept, advance_stepped_kept, advance_loop_kept,
+      fast_checked_kept, fast_seeded_kept, fast_kept, fast_stepped_kept; */
