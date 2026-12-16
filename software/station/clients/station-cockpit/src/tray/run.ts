@@ -4,6 +4,7 @@
  * to the main process only when what the tray says has changed.
  */
 import type { AgentCaller } from '../../shared/callers.ts';
+import { dogzillaRunning, onDogzillaRunning } from '../agent/dogzilla.ts';
 import { movesRunning, onMovesRunning } from '../agent/servos.ts';
 import type { ConsoleModel } from '../console/model.svelte.ts';
 import { siteFacts } from './facts.ts';
@@ -34,7 +35,7 @@ export function runTray(model: ConsoleModel, link: () => ViewInput['link'], brid
     if (stopped || painter === null) {
       return;
     }
-    const running = movesRunning();
+    const running = new Set([...movesRunning(), ...dogzillaRunning()]);
     const view = trayView({ sites: model.sites.map((site) => siteFacts(site, running)), callers, link: link(), nowMs: Date.now() });
     const key = `${dark.matches}:${JSON.stringify(view)}`;
     if (key === published) {
@@ -61,6 +62,7 @@ export function runTray(model: ConsoleModel, link: () => ViewInput['link'], brid
     look();
   });
   const stopMoves = onMovesRunning(look);
+  const stopDogzilla = onDogzillaRunning(look);
   dark.addEventListener('change', look);
   const timer = setInterval(look, LOOK_MS);
   void loadMarks()
@@ -74,6 +76,7 @@ export function runTray(model: ConsoleModel, link: () => ViewInput['link'], brid
     stopped = true;
     clearInterval(timer);
     dark.removeEventListener('change', look);
+    stopDogzilla();
     stopMoves();
     stopCallers();
   };

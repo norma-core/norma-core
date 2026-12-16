@@ -22,7 +22,7 @@
  */
 
 import { busesOf } from '../bench/motion.ts';
-import { robotKey } from '../bench/document.ts';
+import { isDogzillaKey, robotKey } from '../bench/document.ts';
 import { angleEnds } from '../bench/degrees.ts';
 import { directionSaid, linksAtPose, type PosedRobot } from '../bench/frames.ts';
 import { againstEnd, offWayOn, plan as planFor, pointAt, SETTLE_TICKS, wayThrough, type Angles, type Goal, type Planned, type Reach, type ReachJoint } from '../bench/reach.ts';
@@ -80,7 +80,7 @@ const pointSaid = (p: Vec3): string => `x ${fmt(p[0])}, y ${fmt(p[1])}, z ${fmt(
 const pointOf = (p: Vec3): { x: number; y: number; z: number } => ({ x: Number(fmt(p[0], 4)), y: Number(fmt(p[1], 4)), z: Number(fmt(p[2], 4)) });
 
 /** A robot's servos as the latest frame reads them: each joint's ticks, by motor id; null where its bus is not in the frame. */
-function ticksOf(at: SiteWorld, robot: NamedRobot): Map<number, number> | null {
+export function ticksOf(at: SiteWorld, robot: NamedRobot): Map<number, number> | null {
   const bus = busesOf(at.servos().facts()).find((one) => robotKey(one) === robot.key);
   if (!bus) {
     return null;
@@ -245,6 +245,9 @@ export function planServos(world: World, params: unknown, site?: string): AgentA
     return fail(named.problem);
   }
   const robot = named.robot;
+  if (isDogzillaKey(robot.key)) {
+    return fail(`${robot.label} is a DOGZILLA, whose servos are not ST3215 servos on a bus and cannot be planned one joint at a time; read it with dogzilla.list, or use dogzilla.action and dogzilla.stop`);
+  }
   const found = planning(at, robot);
   if ('problem' in found) {
     return fail(found.problem);

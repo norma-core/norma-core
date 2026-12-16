@@ -10,10 +10,10 @@
  * operation of the bench's own engine (`bench/document.ts`), which makes it.
  */
 
-import { ROBOT_PREFIX, type ResolvedBench, type ResolvedCamera, type ResolvedRobot } from '../bench/document.ts';
+import { isDogzillaKey, type ResolvedBench, type ResolvedCamera, type ResolvedRobot } from '../bench/document.ts';
 import { streamOf, type CameraStream } from '../bench/facts.ts';
 import type { PosedRobot } from '../bench/frames.ts';
-import { ON_BENCH, type Place } from '../bench/place.ts';
+import { isRobotKey, ON_BENCH, type Place } from '../bench/place.ts';
 import { fieldProblems, painted, partsOf, unshown, type MaterialsSaid } from '../bench/materials.ts';
 import { LINK_PARTS, MATERIAL_FIELDS, ROBOT_PARTS, type DrawnStyle } from '../../shared/materials.ts';
 import { besideSaid } from '../../shared/agent-methods.ts';
@@ -143,12 +143,14 @@ export function benchForAgent(resolved: ResolvedBench, words: string, problems: 
       materials: robot.materials,
       parts: [...partsOf('robot')],
       jointMotors: robot.jointMotors,
-      motors: robot.bus.motors.map((motor) => ({
-        id: motor.id,
-        position: motor.live ? motor.live.position : null,
-        range: [motor.range.min, motor.range.max],
-        voltageDecivolts: motor.live ? motor.live.voltageDecivolts : null,
-      })),
+      motors: robot.bus
+        ? robot.bus.motors.map((motor) => ({
+            id: motor.id,
+            position: motor.live ? motor.live.position : null,
+            range: [motor.range.min, motor.range.max],
+            voltageDecivolts: motor.live ? motor.live.voltageDecivolts : null,
+          }))
+        : [],
       confidence: robot.confidence,
       because: robot.because,
       origins: { model: robot.origins.model, role: robot.origins.role, label: robot.origins.label, place: robot.origins.place, materials: robot.origins.materials },
@@ -175,7 +177,7 @@ const quoted = (names: readonly string[]): string => names.map((name) => `"${nam
 /** What was said, where anything was: a field left out and one said as null are both nothing said. */
 const given = (value: unknown): boolean => value !== undefined && value !== null;
 /** Whether what was said is written as a robot's key: the bench takes one as it is, on the bench yet or not. */
-const writtenAsKey = (said: unknown): said is string => typeof said === 'string' && said.startsWith(ROBOT_PREFIX) && said.length > ROBOT_PREFIX.length;
+const writtenAsKey = (said: unknown): said is string => isRobotKey(said);
 
 /** The verbs that change a bench, each with the fields it takes, in the order they are said. */
 export const BENCH_VERBS: Readonly<Record<string, readonly string[]>> = {
@@ -269,6 +271,9 @@ export function operationOf(method: string, params: unknown, bench: Pick<BenchFo
     if (from.key === to.key) {
       return { problem: `a link goes from one robot to another: "from" and "to" both name ${from.key}` };
     }
+    if (isDogzillaKey(from.key) || isDogzillaKey(to.key)) {
+      return { problem: 'a DOGZILLA is a standalone robot and cannot be linked to another robot' };
+    }
     return { operation: { op: method === 'bench.link' ? 'link' : 'unlink', from: from.key, to: to.key } };
   }
   const found = thingNamed(asked.thing, bench.robots, bench.cameras, site);
@@ -289,6 +294,9 @@ export function operationOf(method: string, params: unknown, bench: Pick<BenchFo
       const robots = OF_A_ROBOT.filter((field) => field in change);
       if (thing === 'camera' && robots.length > 0) {
         return { problem: `${quoted(robots)} ${robots.length === 1 ? 'is' : 'are'} said of a robot; ${label} is a station camera, of which "label" and "hidden" are said` };
+      }
+      if (thing === 'robot' && isDogzillaKey(key) && robots.length > 0) {
+        return { problem: `${quoted(robots)} cannot be set on ${label}: a DOGZILLA's model, role and joints come from its driver; only "label" and "hidden" may be said of it with bench.set` };
       }
       return { operation: { op: set, key, change } };
     }

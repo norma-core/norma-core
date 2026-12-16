@@ -1,4 +1,4 @@
-import { modelByServos, MODELS, roleByVoltage, type RobotModel, type Role } from './models.ts';
+import { modelByServos, modelLabel, MODELS, roleByVoltage, type BusRobotModel, type RobotModel, type Role } from './models.ts';
 import type { BusFacts } from './facts.ts';
 import type { Point } from './place.ts';
 
@@ -10,7 +10,7 @@ import type { Point } from './place.ts';
  */
 
 export interface Guess {
-  model: RobotModel | 'unknown';
+  model: BusRobotModel | 'unknown';
   role: Role | null;
   /** High where every servo of the model answers now; low where the bus shows fewer than the model has, or shows no known model. */
   confidence: 'high' | 'low';
@@ -47,16 +47,16 @@ export function article(word: string): string {
 }
 
 /** A name for a thing nobody has named: what it is taken to be, and a number where there is more than one. */
-export function defaultLabel(guess: { model: Guess['model'] | 'none'; role: Role | null }, ofKind: number, index: number): string {
+export function defaultLabel(guess: { model: RobotModel | 'unknown' | 'none'; role: Role | null }, ofKind: number, index: number): string {
   if (guess.model === 'none') {
     return `Thing ${index + 1}`;
   }
   if (guess.model === 'unknown') {
     return `Arm ${index + 1}`;
   }
-  const base = MODELS[guess.model].label;
-  if (guess.model === 'lamp') {
-    return ofKind > 1 ? `Lamp ${index + 1}` : 'Lamp';
+  const base = modelLabel(guess.model);
+  if (guess.model === 'lamp' || guess.model.startsWith('dogzilla-')) {
+    return ofKind > 1 ? `${base} ${index + 1}` : base;
   }
   const role = guess.role === 'leader' || guess.role === 'follower' ? ` ${guess.role}` : '';
   return ofKind > 1 ? `${base}${role} ${index + 1}` : `${base}${role}`;

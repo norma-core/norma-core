@@ -35,6 +35,7 @@ export interface Frame {
   wifiLampRx?: FrameEntry<wifi_lamp.IRxEnvelope>[];
   wifiLampTx?: FrameEntry<wifi_lamp.ITxEnvelope>;
   usbVideoTx?: FrameEntry<usbvideo.ITxEnvelope>;
+  usbVideoRx?: FrameEntry<usbvideo.IRxEnvelope>;
   videoQueues?: FrameEntry<usbvideo.IRxEnvelope>[];
   hikmicroThermal?: FrameEntry<hikmicro.IRxEnvelope>[];
   mirroring?: FrameEntry<motors_mirroring.IRxEnvelope>;
@@ -177,6 +178,14 @@ function findPreviousEntry(
     const prevPtr = previousFrame.usbVideoTx.ptr;
     if (prevPtr.length === ptr.length && prevPtr.every((b, i) => b === ptr[i])) {
       return { decoded: previousFrame.usbVideoTx.data, rawData: previousFrame.usbVideoTx.rawData ?? null };
+    }
+  }
+
+  // Check usbVideoRx
+  if (previousFrame.usbVideoRx?.queueId === queue) {
+    const prevPtr = previousFrame.usbVideoRx.ptr;
+    if (prevPtr.length === ptr.length && prevPtr.every((b, i) => b === ptr[i])) {
+      return { decoded: previousFrame.usbVideoRx.data, rawData: previousFrame.usbVideoRx.rawData ?? null };
     }
   }
 
@@ -460,6 +469,13 @@ export async function parseFrame(
                 decoded = usbvideo.TxEnvelope.decode(streamEntry.data);
               } catch (error) {
                 console.error("Failed to decode usbvideo.TxEnvelope:", error);
+              }
+              break;
+            case drivers.QueueDataType.QDT_USB_VIDEO_RX:
+              try {
+                decoded = usbvideo.RxEnvelope.decode(streamEntry.data);
+              } catch (error) {
+                console.error("Failed to decode usbvideo.RxEnvelope:", error);
               }
               break;
             case drivers.QueueDataType.QDT_HIKMICRO_THERMAL:
@@ -849,6 +865,15 @@ export async function parseFrame(
               queueId: result.queue,
               ptr: result.ptr,
               data: result.decoded as usbvideo.ITxEnvelope,
+              rawData: retainRawData ? result.rawData ?? null : null,
+              queueType: result.type
+            };
+            break;
+          case drivers.QueueDataType.QDT_USB_VIDEO_RX:
+            frame.usbVideoRx = {
+              queueId: result.queue,
+              ptr: result.ptr,
+              data: result.decoded as usbvideo.IRxEnvelope,
               rawData: retainRawData ? result.rawData ?? null : null,
               queueType: result.type
             };

@@ -10,13 +10,24 @@ const recorded = JSON.parse(readFileSync(new URL('../bench/fixtures/five-buses.j
   entries: Array<{ queue: string; type: string; skipped: boolean; error: string | null; data: unknown }>;
 };
 
-/** A session that has had the recorded frame, as from its station. */
-function sessionWithFrame(): StationSession {
+type Entry = { queueId: string; queueType: string; skipped: boolean; error: string | null; data: unknown };
+
+/** A queue of six joints, as a model's inference writes one. */
+const INFERRED: Entry = {
+  queueId: '/dev/inference/normvla',
+  queueType: 'QDT_NORMVLA_RX',
+  skipped: false,
+  error: null,
+  data: { joints: Array.from({ length: 6 }, () => ({ positionNorm: 0.5, position: 2048, rangeMin: 0, rangeMax: 4095 })) },
+};
+
+/** A session that has had the recorded frame, as from its station, with `extra` among its entries. */
+function sessionWithFrame(extra: Entry[] = []): StationSession {
   const session = new StationSession();
   const frame = {
     id: BigInt(recorded.frameId),
     localStampNs: 1795977431749430149n,
-    entries: structuredClone(recorded.entries).map((entry) => ({ queueId: entry.queue, queueType: entry.type, skipped: entry.skipped, error: entry.error, data: entry.data })),
+    entries: [...structuredClone(recorded.entries).map((entry) => ({ queueId: entry.queue, queueType: entry.type, skipped: entry.skipped, error: entry.error, data: entry.data })), ...extra],
   };
   // The frame arrives as the station's client hands it on.
   (session as unknown as { onFrame(frame: unknown): void }).onFrame(frame);
@@ -62,6 +73,32 @@ describe('the robots a session draws', () => {
     session.bench.put(unsaid);
     session.benchEdited();
     expect(session.robots.has(hidden)).toBe(true);
+  });
+
+  it('leave out a queue of joints beside servo buses that are read: it is what a model infers, not an arm', () => {
+    const session = sessionWithFrame([INFERRED]);
+    expect(session.robots.has(INFERRED.queueId)).toBe(false);
+    // The arms on the buses are drawn all the same.
+    expect([...session.robots.keys()]).toEqual([...sessionWithFrame().robots.keys()]);
+    // A frame that happens to carry no reading does not bring it back.
+    (session as unknown as { onFrame(frame: unknown): void }).onFrame({ id: 2n, localStampNs: 1795977431799430149n, entries: [INFERRED] });
+    expect(session.robots.has(INFERRED.queueId)).toBe(false);
+  });
+
+  it('draw a queue of joints where no servo is read off a bus, as the sample station reports its arm', () => {
+    // The sample station's bus gives each motor's calibrated range, and no registers.
+    const ranges: Entry = {
+      queueId: '/dev/st3215/inference',
+      queueType: 'QDT_ST3215_INFERENCE',
+      skipped: false,
+      error: null,
+      data: { buses: [{ bus: { portName: '/dev/ttyACM0', serialNumber: 'MOCK0001' }, motors: Array.from({ length: 6 }, (_, index) => ({ id: index + 1, rangeMin: 0, rangeMax: 4095 })) }] },
+    };
+    const session = new StationSession();
+    (session as unknown as { onFrame(frame: unknown): void }).onFrame({ id: 1n, localStampNs: 1795977431749430149n, entries: [ranges, INFERRED] });
+    expect(session.bench.facts.servoDevices).toHaveLength(1);
+    expect(session.robots.has(INFERRED.queueId)).toBe(true);
+    expect(session.robots.get(INFERRED.queueId)!.joints).toHaveLength(6);
   });
 });
 

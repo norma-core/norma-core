@@ -2,377 +2,591 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use normfs::NormFS;
+use parking_lot::Mutex;
 use station_iface::StationEngine;
-use tokio::task::JoinHandle;
+use usbvideo::{
+    CameraFormatPreference, FormatControlMode, FormatSelection, FourCCFormat, StateTracker,
+    USBVideoConfig, VideoControlHub,
+    pipeline::{CaptureResult, USBCameraDriver, USBVideoManager},
+    usbvideo_proto::{
+        frame::FrameStamp,
+        usbvideo::{Camera, CameraFormat},
+    },
+};
 
 use crate::buffer::PixelFormat;
 use crate::camera::Ov5647Camera;
+use crate::capture::CapturedImage;
 use crate::config::{CaptureConfig, Quality};
 use crate::error::Ov5647Error;
-use crate::frame2tensor;
-use crate::state::StateTracker;
-use bytes::Bytes;
-use usbvideo::codec::VideoCodec;
-use usbvideo::usbvideo_proto::{
-    frame::FrameStamp,
-    usbvideo::{Camera, CameraFormat},
-};
 
-pub struct Ov5647Handle {
-    stopped: Arc<AtomicBool>,
-    task_handle: JoinHandle<()>,
-}
+pub struct Ov5647Handle(USBVideoManager<Ov5647Driver>);
 
 impl Ov5647Handle {
     pub async fn stop(&self) {
-        self.stopped.store(true, Ordering::Release);
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        self.0.stop().await;
     }
 }
 
-impl Drop for Ov5647Handle {
+struct ActiveCamera {
+    camera: Arc<Ov5647Camera>,
+    info: Camera,
+    formats: Vec<CameraFormat>,
+}
+
+struct CapturingGuard<'a>(&'a AtomicBool);
+
+impl Drop for CapturingGuard<'_> {
     fn drop(&mut self) {
-        self.stopped.store(true, Ordering::Release);
-        self.task_handle.abort();
+        self.0.store(false, Ordering::Release);
     }
 }
 
-pub(crate) struct Ov5647Manager<K: StationEngine + Send + Sync + 'static>(
-    std::marker::PhantomData<K>,
-);
-
-impl<K: StationEngine + Send + Sync + 'static> Ov5647Manager<K> {
-    pub async fn new(
-        normfs: Arc<NormFS>,
-        engine: Arc<K>,
-        width: u32,
-        height: u32,
-        fps: u32,
-        queue_id: String,
-        codec: VideoCodec,
-        keyframe_interval: Duration,
-    ) -> Result<Ov5647Handle, Ov5647Error> {
-        let vp8 = (codec == VideoCodec::Vp8).then(|| {
-            Arc::new(usbvideo::StateTracker::new(
-                normfs.clone(),
-                engine.clone(),
-                usbvideo::USBVideoConfig {
-                    resize_target: 0,
-                    codec,
-                    keyframe_interval,
-                    ..Default::default()
-                },
-            ))
-        });
-        let tracker = Arc::new(StateTracker::new(engine.clone(), normfs.clone(), queue_id));
-        tracker.start_queue().await;
-
-        let stopped = Arc::new(AtomicBool::new(false));
-        let worker_stopped = stopped.clone();
-        let tracker_task = tracker.clone();
-
-        let task_handle = tokio::task::spawn_blocking(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    log::error!("Failed to create runtime for OV5647 worker: {}", e);
-                    return;
-                }
-            };
-
-            rt.block_on(async move {
-                watch_camera(tracker_task, vp8, width, height, fps, worker_stopped).await;
-            });
-        });
-
-        let task_handle = tokio::spawn(async move {
-            let _ = task_handle.await;
-        });
-
-        Ok(Ov5647Handle {
-            stopped,
-            task_handle,
-        })
-    }
+struct Ov5647Driver {
+    queue_id: String,
+    config_width: u32,
+    config_height: u32,
+    config_fps: u32,
+    stopped: AtomicBool,
+    capturing: AtomicBool,
+    active: Mutex<Option<ActiveCamera>>,
 }
 
-async fn watch_camera<K: StationEngine + Send + Sync + 'static>(
-    tracker: Arc<StateTracker<K>>,
-    vp8: Option<Arc<usbvideo::StateTracker<K>>>,
-    width: u32,
-    height: u32,
-    fps: u32,
-    stopped: Arc<AtomicBool>,
-) {
-    let poll_interval = Duration::from_secs(1);
-    let mut registered = true;
-
-    loop {
-        if stopped.load(Ordering::Acquire) {
-            log::info!("OV5647 driver stopping");
-            break;
-        }
-
-        match Ov5647Camera::open().await {
-            Ok(camera) => {
-                let camera_id = camera.id().await;
-                log::info!("OV5647 camera connected (id={})", camera_id);
-                if !registered {
-                    tracker.register();
-                    registered = true;
-                }
-
-                let camera_info = Camera {
-                    manufacturer: "Raspberry Pi".to_string(),
-                    product: "OV5647".to_string(),
-                    serial_number: camera_id.clone(),
-                    unique_id: format!("ov5647:{}", camera_id),
-                    ..Default::default()
-                };
-
-                let session_camera_info = run_capture_session(
-                    &camera,
-                    &tracker,
-                    vp8.as_deref(),
-                    &camera_info,
-                    width,
-                    height,
-                    fps,
-                    &stopped,
-                )
-                .await;
-
-                tracker
-                    .enqueue_device_disconnected(&session_camera_info)
-                    .await;
-                // The queue stays open, but its last entry is the disconnect, not a frame.
-                tracker.unregister();
-                registered = false;
-
-                log::info!("OV5647 camera disconnected (id={})", camera_id);
-            }
-            Err(e) => {
-                log::debug!("OV5647 not available: {}", e);
-            }
-        }
-
-        tokio::time::sleep(poll_interval).await;
-    }
-}
-
-async fn run_capture_session<K: StationEngine + Send + Sync + 'static>(
-    camera: &Ov5647Camera,
-    tracker: &Arc<StateTracker<K>>,
-    vp8: Option<&usbvideo::StateTracker<K>>,
-    camera_info: &Camera,
-    width: u32,
-    height: u32,
-    fps: u32,
-    stopped: &Arc<AtomicBool>,
-) -> Camera {
-    let config = CaptureConfig {
-        width,
-        height,
-        quality: Quality::HIGH,
-        raw_output_path: None,
-    };
-
-    let mut session = match camera.create_session(config).await {
-        Ok(s) => s,
-        Err(e) => {
-            log::error!("OV5647 failed to create capture session: {}", e);
-            tracker
-                .enqueue_error(
-                    camera_info,
-                    format!("Failed to create capture session: {}", e),
-                )
-                .await;
-            return camera_info.clone();
-        }
-    };
-
-    let actual_width = session.width();
-    let actual_height = session.height();
-    let actual_format = session.pixel_format();
-    let actual_fourcc = pixel_format_to_fourcc(actual_format);
-    let actual_camera_info = camera_info.clone();
-
-    let active_format = CameraFormat {
-        fourcc: fourcc_to_u32(actual_fourcc),
-        index: 0,
-        width: actual_width,
-        height: actual_height,
-        frames_per_second: fps as f32,
-        ..Default::default()
-    };
-
-    let available_formats = session.available_formats();
-    let mut supported_formats: Vec<CameraFormat> = available_formats
-        .iter()
-        .enumerate()
-        .map(|(index, fmt)| CameraFormat {
-            fourcc: fourcc_to_u32(&fmt.fourcc),
-            index: index as u32,
-            width: fmt.width,
-            height: fmt.height,
-            frames_per_second: fmt.estimated_fps as f32,
-            ..Default::default()
-        })
-        .collect();
-
-    if supported_formats.is_empty() {
-        supported_formats.push(active_format.clone());
-    } else if let Some(pos) = available_formats.iter().position(|fmt| {
-        fmt.width == actual_width
-            && fmt.height == actual_height
-            && fmt.pixel_format == actual_format
-    }) {
-        let active = supported_formats.remove(pos);
-        supported_formats.insert(0, active);
-    } else {
-        supported_formats.insert(0, active_format.clone());
-    }
-
-    log::info!(
-        "OV5647 capture session started (id={}, width={}, height={}, fps={}, format={})",
-        actual_camera_info.unique_id,
-        actual_width,
-        actual_height,
-        fps,
-        actual_fourcc
-    );
-
-    if let Some(vp8) = vp8 {
-        vp8.set_camera_formats(
-            actual_camera_info.unique_id.clone(),
-            supported_formats.clone(),
-        );
-        vp8.reset_encoder(&actual_camera_info.unique_id);
-        if actual_format != PixelFormat::Yuv420 {
-            log::warn!("OV5647 VP8 needs I420, got {}; writing JPEG", actual_fourcc);
+impl Ov5647Driver {
+    fn new(queue_id: String, config_width: u32, config_height: u32, config_fps: u32) -> Self {
+        Self {
+            queue_id,
+            config_width,
+            config_height,
+            config_fps: config_fps.max(1),
+            stopped: AtomicBool::new(false),
+            capturing: AtomicBool::new(false),
+            active: Mutex::new(None),
         }
     }
 
-    tracker
-        .enqueue_device_connected(&actual_camera_info, supported_formats)
-        .await;
-    tracker
-        .enqueue_recording_start(&actual_camera_info, &active_format)
-        .await;
-
-    let frame_interval = Duration::from_secs_f64(1.0 / fps as f64);
-    let capture_timeout = Duration::from_secs(5);
-    let mut end_reason = "stopped";
-    let mut frame_index: u64 = 0;
-
-    loop {
-        let frame_start = Instant::now();
-
-        if stopped.load(Ordering::Acquire) {
-            break;
+    fn release_camera(&self, unique_id: &str) {
+        let removed = self
+            .active
+            .lock()
+            .take_if(|active| active.info.unique_id == unique_id);
+        if let Some(active) = removed {
+            // CameraInner::drop sleeps briefly while stopping libcamera; keep it off async workers.
+            tokio::task::spawn_blocking(move || drop(active));
         }
+    }
 
-        let captured = if vp8.is_some() {
-            session.capture_raw_with_timeout(capture_timeout).await
-        } else {
-            session.capture_with_timeout(capture_timeout).await
-        };
-        match captured {
-            Ok(image) => {
-                log::trace!(
-                    "OV5647 captured frame (sequence={}, timestamp_ns={}, bytes={})",
-                    image.sequence,
-                    image.timestamp_ns,
-                    image.data.len()
-                );
-
-                let stamp = FrameStamp {
-                    monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
-                    local_stamp_ns: normfs_time::local_stamp_ns(),
-                    app_start_id: normfs_time::app_start_id(),
-                    index: frame_index,
-                };
-
-                if let Some(vp8) = vp8.filter(|_| image.format == PixelFormat::Yuv420) {
-                    vp8.enqueue_frame(
-                        tracker.queue_id(),
-                        usbvideo::FourCCFormat::Yuv420,
-                        &actual_camera_info,
-                        stamp,
-                        vp8.format_revision(&actual_camera_info.unique_id),
-                        image.width,
-                        image.height,
-                        packed_i420(&image.data, image.width, image.height, image.stride),
-                    );
-                    frame_index += 1;
-                } else {
-                    let frame_data = crate::buffer::FrameData {
-                        buffer: image.data.clone(),
-                        format: image.format,
-                        width: image.width,
-                        height: image.height,
-                        stride: image.stride,
-                        timestamp_ns: image.timestamp_ns,
-                        sequence: image.sequence,
-                    };
-
-                    match frame2tensor::convert_frame(&frame_data, Quality::HIGH) {
-                        Ok(converted) => {
-                            tracker.enqueue_frame(
-                                &actual_camera_info,
-                                stamp,
-                                image.width,
-                                image.height,
-                                converted.jpeg,
-                            );
-
-                            frame_index += 1;
-                        }
-                        Err(e) => {
-                            log::warn!("OV5647 frame conversion failed: {}", e);
-                        }
-                    }
-                }
-            }
-            Err(Ov5647Error::CaptureTimeout(_)) => {
-                log::warn!("OV5647 capture timeout");
+    fn build_offered_formats(raw: &[crate::format::CameraFormat]) -> Vec<CameraFormat> {
+        let mut out: Vec<CameraFormat> = Vec::new();
+        for fmt in raw {
+            if pixel_format_to_fourcc_format(fmt.pixel_format).is_none() {
                 continue;
             }
+            let fourcc = fourcc_to_u32(&fmt.fourcc);
+            let fps = fmt.estimated_fps as f32;
+            let duplicate = out.iter().any(|existing| {
+                existing.fourcc == fourcc
+                    && existing.width == fmt.width
+                    && existing.height == fmt.height
+                    && (existing.frames_per_second - fps).abs() <= 0.05
+            });
+            if duplicate {
+                continue;
+            }
+            out.push(CameraFormat {
+                fourcc,
+                index: out.len() as u32,
+                width: fmt.width,
+                height: fmt.height,
+                frames_per_second: fps,
+                ..Default::default()
+            });
+        }
+        out
+    }
+}
+
+impl USBCameraDriver for Ov5647Driver {
+    async fn get_available_cameras(&self) -> Vec<Camera> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+
+        let cached = self
+            .active
+            .lock()
+            .as_ref()
+            .map(|a| (a.camera.clone(), a.info.clone()));
+        if let Some((cam, info)) = cached {
+            if self.capturing.load(Ordering::Acquire) || cam.is_connected().await {
+                return vec![info];
+            }
+            log::info!(
+                "OV5647 camera no longer connected during discovery (id={})",
+                info.unique_id
+            );
+            drop(cam);
+            self.release_camera(&info.unique_id);
+            return Vec::new();
+        }
+
+        let camera = match Ov5647Camera::open().await {
+            Ok(camera) => Arc::new(camera),
             Err(e) => {
-                log::error!("OV5647 capture error: {}", e);
-                tracker
-                    .enqueue_error(&actual_camera_info, format!("Capture error: {}", e))
-                    .await;
-                end_reason = "capture_error";
-                break;
+                log::debug!("OV5647 not available: {}", e);
+                return Vec::new();
+            }
+        };
+
+        let camera_id = camera.id().await;
+        let raw_formats = match camera.enumerate_formats().await {
+            Ok(formats) => formats,
+            Err(e) => {
+                log::warn!("OV5647 failed to enumerate formats: {}", e);
+                Vec::new()
+            }
+        };
+        let formats = Self::build_offered_formats(&raw_formats);
+        let info = Camera {
+            manufacturer: "Raspberry Pi".to_string(),
+            product: "OV5647".to_string(),
+            serial_number: camera_id.clone(),
+            unique_id: format!("ov5647:{}", camera_id),
+            ..Default::default()
+        };
+
+        if self.stopped.load(Ordering::Acquire) {
+            tokio::task::spawn_blocking(move || drop(camera));
+            return Vec::new();
+        }
+
+        log::info!(
+            "OV5647 camera connected (id={}, formats={})",
+            info.unique_id,
+            formats.len()
+        );
+        *self.active.lock() = Some(ActiveCamera {
+            camera,
+            info: info.clone(),
+            formats,
+        });
+        vec![info]
+    }
+
+    async fn get_camera_formats(&self, camera: &Camera) -> Vec<CameraFormat> {
+        self.active
+            .lock()
+            .as_ref()
+            .filter(|a| a.info.unique_id == camera.unique_id)
+            .map(|a| a.formats.clone())
+            .unwrap_or_default()
+    }
+
+    fn queue_id(&self, _camera: &Camera) -> String {
+        self.queue_id.clone()
+    }
+
+    fn select_auto_formats(
+        &self,
+        _camera: &Camera,
+        src_formats: &[CameraFormat],
+        _configured: &[CameraFormatPreference],
+    ) -> FormatSelection {
+        // Discovery has already filtered out formats we cannot encode. Prefer planar capture
+        // whenever offered, then the configured size, then the smallest available size.
+        let i420 = u32::from_be_bytes(*b"I420");
+        let has_i420 = src_formats.iter().any(|fmt| fmt.fourcc == i420);
+        let mut candidates: Vec<_> = src_formats
+            .iter()
+            .filter(|fmt| !has_i420 || fmt.fourcc == i420)
+            .cloned()
+            .collect();
+        candidates.sort_by_key(|fmt| {
+            (
+                (fmt.width, fmt.height) != (self.config_width, self.config_height),
+                u64::from(fmt.width) * u64::from(fmt.height),
+                fmt.width,
+                fmt.height,
+                fmt.index,
+            )
+        });
+
+        // AUTO mode paces capture at the configured frames-per-second rather than
+        // libcamera's per-resolution sensor estimate.
+        for candidate in &mut candidates {
+            candidate.frames_per_second = self.config_fps as f32;
+        }
+
+        FormatSelection {
+            formats: candidates,
+            requested_formats_unavailable: false,
+        }
+    }
+
+    fn defers_recording_start(&self) -> bool {
+        true
+    }
+
+    async fn run_capture<K: StationEngine + Send + Sync>(
+        &self,
+        tracker: Arc<StateTracker<K>>,
+        camera: &Camera,
+        format: &CameraFormat,
+        format_revision: u64,
+        queue_id: &normfs::QueueId,
+    ) -> CaptureResult {
+        let (mode, revision) = tracker.format_control_snapshot(&camera.unique_id);
+        if self.stopped.load(Ordering::Acquire)
+            || revision != format_revision
+            || matches!(mode, FormatControlMode::None)
+        {
+            return CaptureResult {
+                has_frames: false,
+                error_message: None,
+            };
+        }
+
+        let cam = self
+            .active
+            .lock()
+            .as_ref()
+            .filter(|a| a.info.unique_id == camera.unique_id)
+            .map(|a| a.camera.clone());
+        let Some(cam) = cam else {
+            return CaptureResult {
+                has_frames: false,
+                error_message: Some("OV5647 camera is not open".to_string()),
+            };
+        };
+
+        let Some(pixel_format) = fourcc_to_pixel_format(format.fourcc) else {
+            return CaptureResult {
+                has_frames: false,
+                error_message: Some(format!("unsupported OV5647 fourcc 0x{:08x}", format.fourcc)),
+            };
+        };
+
+        let pacing_fps = f64::from(format.frames_per_second);
+
+        self.capturing.store(true, Ordering::Release);
+        let _capturing_guard = CapturingGuard(&self.capturing);
+
+        let config = CaptureConfig {
+            width: format.width,
+            height: format.height,
+            pixel_format: Some(pixel_format),
+            quality: Quality::HIGH,
+            raw_output_path: None,
+        };
+
+        let mut session = match cam.create_session(config).await {
+            Ok(session) => session,
+            Err(e) => {
+                log::error!("OV5647 failed to create capture session: {}", e);
+                return CaptureResult {
+                    has_frames: false,
+                    error_message: Some(format!("Failed to create capture session: {}", e)),
+                };
+            }
+        };
+
+        let negotiated_width = session.width();
+        let negotiated_height = session.height();
+        let negotiated_pixel_format = session.pixel_format();
+        let format_changed = negotiated_width != format.width
+            || negotiated_height != format.height
+            || negotiated_pixel_format != pixel_format;
+
+        if format_changed {
+            if matches!(mode, FormatControlMode::Manual { .. }) {
+                let msg = format!(
+                    "camera negotiated {}x{} {:?} instead of requested {}x{} {:?}",
+                    negotiated_width,
+                    negotiated_height,
+                    negotiated_pixel_format,
+                    format.width,
+                    format.height,
+                    pixel_format
+                );
+                log::warn!("OV5647 rejecting manual format adjustment: {}", msg);
+                let _ = session.stop().await;
+                return CaptureResult {
+                    has_frames: false,
+                    error_message: Some(msg),
+                };
+            }
+
+            if pixel_format_to_fourcc_format(negotiated_pixel_format).is_none() {
+                let msg = format!(
+                    "camera negotiated unsupported pixel format {:?}",
+                    negotiated_pixel_format
+                );
+                log::warn!("OV5647 {}", msg);
+                let _ = session.stop().await;
+                return CaptureResult {
+                    has_frames: false,
+                    error_message: Some(msg),
+                };
             }
         }
 
-        let elapsed = frame_start.elapsed();
-        if elapsed < frame_interval {
-            tokio::time::sleep(frame_interval - elapsed).await;
+        let active_format = if format_changed {
+            CameraFormat {
+                fourcc: fourcc_to_u32(crate::format::pixel_format_to_fourcc(
+                    negotiated_pixel_format.to_ffi() as _,
+                )),
+                index: format.index,
+                width: negotiated_width,
+                height: negotiated_height,
+                frames_per_second: pacing_fps as f32,
+                ..Default::default()
+            }
+        } else {
+            format.clone()
+        };
+        tracker
+            .announce_recording_start(queue_id, camera, format_revision, active_format)
+            .await;
+
+        log::info!(
+            "OV5647 capture session started (id={}, width={}, height={}, pacing_fps={:.1}, format={:?})",
+            camera.unique_id,
+            negotiated_width,
+            negotiated_height,
+            pacing_fps,
+            negotiated_pixel_format
+        );
+
+        let frame_interval = Duration::from_secs_f64(1.0 / pacing_fps);
+        const POLL_TIMEOUT: Duration = Duration::from_millis(200);
+        const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+        let stall_timeout = FRAME_TIMEOUT.max(frame_interval.saturating_mul(3));
+        let mut last_frame_at = Instant::now();
+        let mut frame_index: u64 = 0;
+        let mut has_frames = false;
+        let mut error_message: Option<String> = None;
+
+        loop {
+            if self.stopped.load(Ordering::Acquire)
+                || tracker.format_revision(&camera.unique_id) != format_revision
+            {
+                break;
+            }
+
+            let frame_start = Instant::now();
+            match session.capture_raw_with_timeout(POLL_TIMEOUT).await {
+                Ok(image) => {
+                    last_frame_at = Instant::now();
+                    if self.stopped.load(Ordering::Acquire)
+                        || tracker.format_revision(&camera.unique_id) != format_revision
+                    {
+                        break;
+                    }
+                    log::trace!(
+                        "OV5647 captured frame (sequence={}, timestamp_ns={}, bytes={})",
+                        image.sequence,
+                        image.timestamp_ns,
+                        image.data.len()
+                    );
+
+                    match pack_raw_frame(&image) {
+                        Some((fourcc_fmt, packed)) => {
+                            let stamp = FrameStamp {
+                                monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+                                local_stamp_ns: normfs_time::local_stamp_ns(),
+                                app_start_id: normfs_time::app_start_id(),
+                                index: frame_index,
+                            };
+                            tracker.enqueue_frame(
+                                queue_id,
+                                fourcc_fmt,
+                                camera,
+                                stamp,
+                                format_revision,
+                                image.width,
+                                image.height,
+                                packed,
+                            );
+                            frame_index += 1;
+                            has_frames = true;
+                        }
+                        None => {
+                            log::warn!(
+                                "OV5647 unsupported captured pixel format {:?}",
+                                image.format
+                            );
+                        }
+                    }
+
+                    while let Some(remaining) = frame_interval.checked_sub(frame_start.elapsed()) {
+                        if remaining.is_zero()
+                            || self.stopped.load(Ordering::Acquire)
+                            || tracker.format_revision(&camera.unique_id) != format_revision
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(remaining.min(Duration::from_millis(50))).await;
+                    }
+                }
+                Err(Ov5647Error::CaptureTimeout(_)) => {
+                    let limit = if has_frames {
+                        stall_timeout
+                    } else {
+                        FRAME_TIMEOUT
+                    };
+                    if last_frame_at.elapsed() >= limit {
+                        let msg = if has_frames {
+                            format!(
+                                "capture stalled: no frames received for {}s",
+                                limit.as_secs()
+                            )
+                        } else {
+                            format!(
+                                "timed out waiting for first frame after {}s",
+                                limit.as_secs()
+                            )
+                        };
+                        log::error!("OV5647 {}", msg);
+                        error_message = Some(msg);
+                        break;
+                    }
+                }
+                Err(e) => {
+                    log::error!("OV5647 capture error: {}", e);
+                    error_message = Some(format!("Capture error: {}", e));
+                    break;
+                }
+            }
+        }
+
+        if let Err(e) = session.stop().await {
+            log::warn!("OV5647 error stopping session: {}", e);
+        }
+
+        log::info!(
+            "OV5647 capture session ended (id={}, frames={}, error={:?})",
+            camera.unique_id,
+            frame_index,
+            error_message
+        );
+
+        CaptureResult {
+            has_frames,
+            error_message,
         }
     }
 
-    if let Err(e) = session.stop().await {
-        log::warn!("OV5647 error stopping session: {}", e);
-        end_reason = "stop_error";
+    fn finish_camera<T: StationEngine>(&self, camera: &Camera, _tracker: &StateTracker<T>) {
+        self.release_camera(&camera.unique_id);
     }
 
-    tracker.enqueue_recording_end(&actual_camera_info).await;
+    async fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+}
 
+pub(super) async fn start<K: StationEngine>(
+    normfs: Arc<NormFS>,
+    engine: Arc<K>,
+    size: (u32, u32),
+    fps: u32,
+    queue_id: &str,
+    config: USBVideoConfig,
+    hub: Option<Arc<VideoControlHub>>,
+) -> crate::Result<Ov5647Handle> {
     log::info!(
-        "OV5647 capture session ended (id={}, reason={}, frames={})",
-        actual_camera_info.unique_id,
-        end_reason,
-        frame_index
+        "Starting OV5647 on {queue_id} at {}x{} and {fps} fps with {config:?}",
+        size.0,
+        size.1
     );
+    let driver = Ov5647Driver::new(queue_id.to_owned(), size.0, size.1, fps);
+    let manager = USBVideoManager::new_with_hub(driver, normfs, engine, None, config, hub).await;
+    Ok(Ov5647Handle(manager))
+}
 
-    actual_camera_info
+fn pack_raw_frame(image: &CapturedImage) -> Option<(FourCCFormat, Bytes)> {
+    let fourcc = pixel_format_to_fourcc_format(image.format)?;
+    let packed = match image.format {
+        PixelFormat::Yuv420 => packed_i420(&image.data, image.width, image.height, image.stride),
+        PixelFormat::Nv12 | PixelFormat::Nv21 => {
+            packed_semi_planar(&image.data, image.width, image.height, image.stride)
+        }
+        PixelFormat::Yuyv => packed_rows(&image.data, image.width, image.height, image.stride, 2),
+        PixelFormat::Rgb888 | PixelFormat::Bgr888 => {
+            packed_rows(&image.data, image.width, image.height, image.stride, 3)
+        }
+        PixelFormat::Mjpeg => Bytes::copy_from_slice(&image.data),
+        _ => return None,
+    };
+    Some((fourcc, packed))
+}
+
+/// Maps libcamera's pixel format to the memory-order `FourCCFormat` expected by
+/// `usbvideo::converters`. Note that libcamera follows DRM little-endian naming,
+/// so `formats::RGB888` stores `[B, G, R]` bytes in memory and `formats::BGR888`
+/// stores `[R, G, B]` bytes in memory.
+fn pixel_format_to_fourcc_format(format: PixelFormat) -> Option<FourCCFormat> {
+    match format {
+        PixelFormat::Yuv420 => Some(FourCCFormat::Yuv420),
+        PixelFormat::Nv12 => Some(FourCCFormat::Yuv420v),
+        PixelFormat::Nv21 => Some(FourCCFormat::Nv21),
+        PixelFormat::Yuyv => Some(FourCCFormat::Yuv2),
+        PixelFormat::Rgb888 => Some(FourCCFormat::Bgr),
+        PixelFormat::Bgr888 => Some(FourCCFormat::Rgb),
+        PixelFormat::Mjpeg => Some(FourCCFormat::Mjpeg),
+        _ => None,
+    }
+}
+
+fn fourcc_to_pixel_format(fourcc: u32) -> Option<PixelFormat> {
+    match &fourcc.to_be_bytes() {
+        b"I420" => Some(PixelFormat::Yuv420),
+        b"NV12" => Some(PixelFormat::Nv12),
+        b"NV21" => Some(PixelFormat::Nv21),
+        b"YUYV" | b"YUY2" => Some(PixelFormat::Yuyv),
+        b"RGB3" | b"RGB " => Some(PixelFormat::Rgb888),
+        b"BGR3" | b"BGR " => Some(PixelFormat::Bgr888),
+        b"MJPG" | b"JPEG" => Some(PixelFormat::Mjpeg),
+        _ => None,
+    }
+}
+
+fn packed_rows(data: &[u8], width: u32, height: u32, stride: u32, bpp: usize) -> Bytes {
+    let row_bytes = width as usize * bpp;
+    let h = height as usize;
+    let stride = stride as usize;
+    if stride <= row_bytes || data.len() < stride * h {
+        let len = data.len().min(row_bytes * h);
+        return Bytes::copy_from_slice(&data[..len]);
+    }
+    let mut out = Vec::with_capacity(row_bytes * h);
+    for row in 0..h {
+        out.extend_from_slice(&data[row * stride..][..row_bytes]);
+    }
+    Bytes::from(out)
+}
+
+/// Semi-planar NV12/NV21 without the row padding libcamera adds.
+fn packed_semi_planar(data: &[u8], width: u32, height: u32, stride: u32) -> Bytes {
+    let (w, h, stride) = (width as usize, height as usize, stride as usize);
+    let uv_h = h.div_ceil(2);
+    let uv_row_bytes = w.div_ceil(2) * 2;
+    let packed_size = w * h + uv_row_bytes * uv_h;
+    let y_plane_size = stride * h;
+    let total_size = y_plane_size + stride * uv_h;
+    if stride <= w || data.len() < total_size {
+        return Bytes::copy_from_slice(&data[..data.len().min(packed_size)]);
+    }
+    let mut out = Vec::with_capacity(packed_size);
+    for row in 0..h {
+        out.extend_from_slice(&data[row * stride..][..w]);
+    }
+    for row in 0..uv_h {
+        out.extend_from_slice(&data[y_plane_size + row * stride..][..uv_row_bytes]);
+    }
+    Bytes::from(out)
 }
 
 /// I420 without the row padding libcamera adds.
@@ -404,17 +618,105 @@ fn fourcc_to_u32(value: &str) -> u32 {
     u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
 
-fn pixel_format_to_fourcc(format: PixelFormat) -> &'static str {
-    match format {
-        PixelFormat::Rgb888 => "RGB3",
-        PixelFormat::Bgr888 => "BGR3",
-        PixelFormat::Yuyv => "YUYV",
-        PixelFormat::Yvyu => "YVYU",
-        PixelFormat::Uyvy => "UYVY",
-        PixelFormat::Nv12 => "NV12",
-        PixelFormat::Nv21 => "NV21",
-        PixelFormat::Yuv420 => "I420",
-        PixelFormat::Mjpeg => "MJPG",
-        PixelFormat::Unknown => "UNKNOWN",
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgb888_and_bgr888_preserve_red_pixel() {
+        // libcamera formats::RGB888 stores [B, G, R] bytes in memory (red = [0, 0, 255]).
+        let lc_rgb888 = CapturedImage {
+            data: vec![0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255],
+            width: 2,
+            height: 2,
+            format: PixelFormat::Rgb888,
+            stride: 6,
+            timestamp_ns: 0,
+            sequence: 0,
+        };
+        let (fmt, bytes) = pack_raw_frame(&lc_rgb888).expect("RGB888 supported");
+        let converted = usbvideo::convert_frame_to_rgb(2, 2, fmt, bytes, 0).unwrap();
+        assert_eq!(&converted.rgb[..3], &[255, 0, 0]);
+
+        // libcamera formats::BGR888 stores [R, G, B] bytes in memory (red = [255, 0, 0]).
+        let lc_bgr888 = CapturedImage {
+            data: vec![255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0],
+            width: 2,
+            height: 2,
+            format: PixelFormat::Bgr888,
+            stride: 6,
+            timestamp_ns: 0,
+            sequence: 0,
+        };
+        let (fmt, bytes) = pack_raw_frame(&lc_bgr888).expect("BGR888 supported");
+        let converted = usbvideo::convert_frame_to_rgb(2, 2, fmt, bytes, 0).unwrap();
+        assert_eq!(&converted.rgb[..3], &[255, 0, 0]);
+    }
+
+    #[test]
+    fn nv12_and_nv21_pack_with_stride_and_preserve_red() {
+        // 4x2 frame with stride 8 (4 bytes padding per row), pure red (Y=81, U=90, V=240).
+        let mut nv12_data = Vec::new();
+        for _ in 0..2 {
+            nv12_data.extend_from_slice(&[81, 81, 81, 81, 0, 0, 0, 0]);
+        }
+        nv12_data.extend_from_slice(&[90, 240, 90, 240, 0, 0, 0, 0]);
+        let nv12 = CapturedImage {
+            data: nv12_data,
+            width: 4,
+            height: 2,
+            format: PixelFormat::Nv12,
+            stride: 8,
+            timestamp_ns: 0,
+            sequence: 0,
+        };
+        let (fmt, bytes) = pack_raw_frame(&nv12).expect("NV12 supported");
+        let rgb = usbvideo::convert_frame_to_rgb(4, 2, fmt, bytes, 0).unwrap();
+        assert!(rgb.rgb[0] > 200 && rgb.rgb[2] < 50);
+
+        let mut nv21_data = Vec::new();
+        for _ in 0..2 {
+            nv21_data.extend_from_slice(&[81, 81, 81, 81, 0, 0, 0, 0]);
+        }
+        nv21_data.extend_from_slice(&[240, 90, 240, 90, 0, 0, 0, 0]);
+        let nv21 = CapturedImage {
+            data: nv21_data,
+            width: 4,
+            height: 2,
+            format: PixelFormat::Nv21,
+            stride: 8,
+            timestamp_ns: 0,
+            sequence: 0,
+        };
+        let (fmt, bytes) = pack_raw_frame(&nv21).expect("NV21 supported");
+        let rgb = usbvideo::convert_frame_to_rgb(4, 2, fmt, bytes, 0).unwrap();
+        assert!(rgb.rgb[0] > 200 && rgb.rgb[2] < 50);
+    }
+
+    #[test]
+    fn auto_selection_uses_configured_fps() {
+        let driver = Ov5647Driver::new("video/ov5647".to_string(), 320, 240, 30);
+        let offered = Ov5647Driver::build_offered_formats(&[
+            crate::format::CameraFormat {
+                pixel_format: PixelFormat::Yuv420,
+                width: 320,
+                height: 240,
+                estimated_fps: 90,
+                fourcc: "I420".to_string(),
+            },
+            crate::format::CameraFormat {
+                pixel_format: PixelFormat::Nv12,
+                width: 640,
+                height: 480,
+                estimated_fps: 90,
+                fourcc: "NV12".to_string(),
+            },
+        ]);
+        assert_eq!(offered.len(), 2);
+        let selected = driver.select_auto_formats(&Camera::default(), &offered, &[]);
+        assert_eq!(selected.formats.len(), 1);
+        assert_eq!(selected.formats[0].width, 320);
+        assert_eq!(selected.formats[0].height, 240);
+        assert_eq!(selected.formats[0].frames_per_second, 30.0);
     }
 }

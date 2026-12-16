@@ -68,8 +68,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Whether a key names a robot: the key of a bus. */
-export const isRobotKey = (value: unknown): value is string => typeof value === 'string' && value.startsWith('bus:') && value.length > 'bus:'.length;
+/** Whether a key names a robot: a servo bus (`bus:…`) or a DOGZILLA (`dogzilla:…`). */
+export const isRobotKey = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  ((value.startsWith('bus:') && value.length > 'bus:'.length) || (value.startsWith('dogzilla:') && value.length > 'dogzilla:'.length));
 
 /**
  * Up and front as they are drawn. What is said is kept; what is not is turned
@@ -188,7 +190,7 @@ export function readPlace(value: unknown, problems: string[], camera = false): P
       if (content === ON_BENCH || isRobotKey(content)) {
         said.on = content as string;
       } else {
-        problems.push(`"on" is "bench", or the key of a robot on the bench ("bus:…"): a thing is on the bench, or on a robot`);
+        problems.push(`"on" is "bench", or the key of a robot on the bench ("bus:…", "dogzilla:…"): a thing is on the bench, or on a robot`);
       }
     } else if (field === 'link') {
       if (typeof content === 'string' && content.trim() !== '' && content.length <= MAX_NAME) {

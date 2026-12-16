@@ -33,10 +33,14 @@ pub mod station_proto {
     pub mod inference_tags {
         include!("proto/inference_tags.rs");
     }
+    pub mod kinematics {
+        include!("proto/kinematics.rs");
+    }
 }
 
 mod cloud;
 mod inference;
+mod kinematics;
 mod queues;
 mod size;
 mod tags;
@@ -210,6 +214,8 @@ struct Station {
     engine: Arc<Engine>,
     flush_to_cloud: bool,
     cloud_flush: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
+
+    video_control_hub: tokio::sync::Mutex<Option<Arc<usbvideo::VideoControlHub>>>,
 
     #[cfg(target_os = "macos")]
     usbvideo_instances: parking_lot::Mutex<
@@ -396,8 +402,9 @@ fn queue_rules() -> &'static [QueueRule] {
     // First match wins on the full queue ID, including the instance prefix.
     &[
         // (pattern, pool, compression, fsync, frames)
-        // Before `*video/*`, which would match it.
+        // Before `*video/*`, which would match them.
         ("*/usbvideo/tx", Passive, Zstd, true, false),
+        ("*/usbvideo/rx", Passive, Zstd, true, false),
         // Before `*/hikmicro-thermal/*`. Frames refer to these per-session records, so they
         // keep their own pages and are still uploaded when the frames rule is excluded.
         (
@@ -416,6 +423,8 @@ fn queue_rules() -> &'static [QueueRule] {
         ("*/*/inference", Active, Raw, false, false),
         ("*/system/rx", Active, Zstd, true, false),
         ("*/st3215/meta", Active, Zstd, true, false),
+        // One record holds every built-in URDF.
+        ("*/kinematics/models", Active, Zstd, true, false),
         // Streams.
         ("*/st3215/rx", Active, Zstd, true, false),
         ("*/st3215/tx", Active, Zstd, true, false),
@@ -426,6 +435,7 @@ fn queue_rules() -> &'static [QueueRule] {
         ("*/pwm-output/rx", Active, Zstd, true, false),
         ("*/pwm-output/tx", Active, Zstd, true, false),
         ("*/commands", Active, Zstd, true, false),
+        ("*/kinematics/results", Active, Zstd, true, false),
         // 1 Hz sensors.
         ("*/arduino-nicla-sense-env/rx", Active, Zstd, true, false),
         ("*/ina226/*/rx", Active, Zstd, true, false),
@@ -570,6 +580,7 @@ impl Station {
             }),
             flush_to_cloud,
             cloud_flush: parking_lot::Mutex::new(None),
+            video_control_hub: tokio::sync::Mutex::new(None),
             usbvideo_instances: parking_lot::Mutex::new(Vec::new()),
             #[cfg(target_os = "linux")]
             hikmicro_thermal_handle: Mutex::new(None),
@@ -957,7 +968,8 @@ impl Station {
                                 usbvideo::codec::KEYFRAME_INTERVAL_MAX
                             );
                         }
-                        let usb_instance = usbvideo::start_usbvideo(
+                        let hub = self.ensure_video_control_hub().await;
+                        let usb_instance = usbvideo::start_usbvideo_with_hub(
                             self.normfs.clone(),
                             self.engine.clone(),
                             self.base_path.clone(),
@@ -965,16 +977,10 @@ impl Station {
                                 resize_target: usb_video.resize_target,
                                 formats,
                                 frame_skip: usb_video.frame_skip,
-                                codec: match usb_video.codec {
-                                    station_iface::config::UsbVideoCodec::Jpeg => {
-                                        usbvideo::codec::VideoCodec::Jpeg
-                                    }
-                                    station_iface::config::UsbVideoCodec::Vp8 => {
-                                        usbvideo::codec::VideoCodec::Vp8
-                                    }
-                                },
+                                codec: usb_video.codec.into(),
                                 keyframe_interval: usb_video.keyframe_interval,
                             },
+                            hub,
                         )
                         .await;
                         self.usbvideo_instances.lock().push(usb_instance);
@@ -1079,38 +1085,13 @@ impl Station {
         #[cfg(feature = "ov5647")]
         if let Some(ov5647_config) = &self.config.drivers.ov5647 {
             if ov5647_config.enabled {
-                let (width, height) =
-                    match station_iface::config::parse_ov5647_dimension(&ov5647_config.dimension) {
-                        Some((w, h)) => (w, h),
-                        None => {
-                            if !ov5647_config.dimension.trim().is_empty() {
-                                log::warn!(
-                                    "Invalid OV5647 dimension '{}', using default {}x{}",
-                                    ov5647_config.dimension,
-                                    ov5647::DEFAULT_WIDTH,
-                                    ov5647::DEFAULT_HEIGHT,
-                                );
-                            }
-                            (ov5647::DEFAULT_WIDTH, ov5647::DEFAULT_HEIGHT)
-                        }
-                    };
-
-                match ov5647::start_ov5647(
+                let hub = self.ensure_video_control_hub().await;
+                match ov5647::start_ov5647_with_hub(
                     self.normfs.clone(),
                     self.engine.clone(),
-                    width,
-                    height,
-                    ov5647_config.frames_per_second as u32,
+                    ov5647_config,
                     "video/ov5647",
-                    match ov5647_config.codec {
-                        station_iface::config::UsbVideoCodec::Jpeg => {
-                            usbvideo::codec::VideoCodec::Jpeg
-                        }
-                        station_iface::config::UsbVideoCodec::Vp8 => {
-                            usbvideo::codec::VideoCodec::Vp8
-                        }
-                    },
-                    ov5647_config.keyframe_interval,
+                    hub,
                 )
                 .await
                 {
@@ -1182,6 +1163,16 @@ impl Station {
         }))
     }
 
+    async fn ensure_video_control_hub(&self) -> Arc<usbvideo::VideoControlHub> {
+        let mut slot = self.video_control_hub.lock().await;
+        if let Some(hub) = slot.as_ref() {
+            return hub.clone();
+        }
+        let hub = usbvideo::VideoControlHub::new(self.normfs.clone(), self.engine.clone()).await;
+        *slot = Some(hub.clone());
+        hub
+    }
+
     async fn shutdown(&self) -> Result<(), Box<dyn std::error::Error>> {
         log::info!("Stopping USB video instances...");
         let instances_to_stop = {
@@ -1201,10 +1192,17 @@ impl Station {
         }
 
         #[cfg(feature = "ov5647")]
-        if let Some(handle) = self.ov5647_handle.lock().take() {
+        let ov5647_handle = self.ov5647_handle.lock().take();
+        #[cfg(feature = "ov5647")]
+        if let Some(handle) = ov5647_handle {
             log::info!("Stopping OV5647 driver...");
             handle.stop().await;
             log::info!("OV5647 driver stopped");
+        }
+
+        let hub = self.video_control_hub.lock().await.take();
+        if let Some(hub) = hub {
+            hub.stop().await;
         }
 
         if let Some(flush) = self.cloud_flush.lock().take() {
@@ -1434,6 +1432,9 @@ async fn start_station(
 
     tags::start(station.normfs.clone()).await?;
 
+    kinematics::start(&station.normfs, station.engine.as_ref()).await?;
+    log::info!("Kinematics queues started");
+
     let inference =
         inference::Inference::start(station.normfs.clone(), station.engine.snapshot_gate.clone())
             .await;
@@ -1652,6 +1653,7 @@ mod tests {
         }
         for queue in [
             "/inst123/usbvideo/tx",
+            "/inst123/usbvideo/rx",
             "/inst123/hikmicro-thermal/device-info/E12345",
             "/inst123/st3215/rx",
             "/inst123/new-driver/rx",
@@ -1760,6 +1762,7 @@ mod tests {
             "/inst123/dmesg/rx",
             "/inst123/system/rx",
             "/inst123/st3215/meta",
+            "/inst123/kinematics/models",
             "/inst123/inference-states",
             "/inst123/inference/normvla",
             "/inst123/inference/mirroring",
@@ -1775,6 +1778,7 @@ mod tests {
             "/inst123/pwm-output/rx",
             "/inst123/pwm-output/tx",
             "/inst123/commands",
+            "/inst123/kinematics/results",
             "/inst123/arduino-nicla-sense-env/rx",
             "/inst123/ina226/i2c-1-0x40/rx",
             "/inst123/airgradient-open-air-o-1pst/usb-1-2/rx",
@@ -1794,6 +1798,7 @@ mod tests {
             "/inst123/wifi-lamp/192.168.0.56/rx",
             "/inst123/wifi-lamp/tx",
             "/inst123/usbvideo/tx",
+            "/inst123/usbvideo/rx",
             "/inst123/hikmicro-thermal/device-info/E12345",
         ] {
             assert_eq!(pool_for(queue), PoolKind::Passive, "{queue}");
@@ -1805,6 +1810,7 @@ mod tests {
         let filter = upload_filter(&["*video/*".into(), "*/hikmicro-thermal/*".into()]).unwrap();
         let position = |pattern: &str| filter.iter().position(|rule| rule == pattern).unwrap();
         assert!(position("!*/usbvideo/tx") < position("*video/*"));
+        assert!(position("!*/usbvideo/rx") < position("*video/*"));
         assert!(position("!*/hikmicro-thermal/device-info/*") < position("*/hikmicro-thermal/*"));
         assert!(upload_filter(&[]).unwrap().is_empty());
     }

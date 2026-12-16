@@ -24,7 +24,7 @@
  */
 
 import { linkFrameOf, linkFrames, placedFacing, type Facing, type RobotFrames } from '../bench/frames.ts';
-import { MODELS, type RobotModel } from '../bench/models.ts';
+import { DOGZILLA_LABELS, MODELS, type BusRobotModel } from '../bench/models.ts';
 import { busesOf } from '../bench/motion.ts';
 import { placeWords, type Place, type Point } from '../bench/place.ts';
 import { clockOf } from '../console/changes.ts';
@@ -192,6 +192,7 @@ function seenOf(at: SiteWorld): SiteSeen {
       };
     }),
     lamps: facts.lamps,
+    dogzillas: facts.dogzillas,
     notes: said.notes,
     configProblems: said.problems,
     viewCameras: at.views().cameras(),
@@ -247,7 +248,10 @@ export function readingsSaid(servos: Pick<ServoWorld, 'frameAgeMs' | 'fresh'>): 
 
 /** What a robot is, in a word or two: its model, and its role where it is one of a pair. */
 function whatSaid(robot: { model: string; role: string | null }): string {
-  const model = MODELS[robot.model as RobotModel] as (typeof MODELS)[RobotModel] | undefined;
+  if (robot.model in DOGZILLA_LABELS) {
+    return DOGZILLA_LABELS[robot.model as keyof typeof DOGZILLA_LABELS];
+  }
+  const model = MODELS[robot.model as BusRobotModel] as (typeof MODELS)[BusRobotModel] | undefined;
   if (!model) {
     return robot.model === 'none' ? 'no robot' : 'unknown model';
   }

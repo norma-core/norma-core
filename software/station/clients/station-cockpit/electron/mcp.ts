@@ -150,6 +150,11 @@ export const SITED: readonly string[] = [
   'servos.release',
   'lamps.list',
   'lamps.light',
+  'cameras.list',
+  'cameras.format',
+  'dogzilla.list',
+  'dogzilla.action',
+  'dogzilla.stop',
   'views.list',
   'views.camera',
   'views.view',
@@ -166,15 +171,19 @@ function placeOf(word: string, what: string): Record<string, Record<string, unkn
   return Object.fromEntries(names.map((name, i) => [name, { type: 'number', description: `${what}: its ${axes[i]} in metres in the bench's frame; all three of "${names.join('", "')}", or none` }]));
 }
 /** A robot, as the tools that take one name it: by what the screen calls it, or by its key. */
-const ROBOT: Record<string, unknown> = { type: 'string', description: 'the robot, by its label on the screen ("Lamp") or its key ("bus:…"), as `servos_list` gives both' };
+const ROBOT: Record<string, unknown> = { type: 'string', description: 'the robot, by its label on the screen ("Lamp", "DOGZILLA Lite") or its key ("bus:…", "dogzilla:…")' };
 /** A joint of a robot, as the tools that take one name it: by its name, or by its number. */
 const JOINT: Record<string, unknown> = {
   type: ['string', 'integer'],
   minimum: 1,
   description: 'the robot\'s joint, by its name in the robot\'s description ("shoulder") or its number counted from 1 at the base, as `servos_list` gives both',
 };
+/** A station camera, as the tools that read or set its capture format name it. */
+const CAPTURE_CAMERA: Record<string, unknown> = { type: 'string', description: 'the station camera, by its label on the screen, its key ("camera:…") or its unique id, as `cameras_list` gives all three' };
 /** A Wi-Fi lamp of a site's station, as the tools that take one name it: by its address. */
 const LAMP: Record<string, unknown> = { type: 'string', description: 'the Wi-Fi lamp, by its address, as `lamps_list` gives it' };
+/** A DOGZILLA of a site's station, as the tools that take one name it: by its label or key. */
+const DOGZILLA: Record<string, unknown> = { type: 'string', description: 'the DOGZILLA, by its label on the screen ("DOGZILLA Lite") or its key ("dogzilla:…"), as `dogzilla_list` gives both' };
 const FIELD: Record<string, unknown> = { type: 'string', description: 'position, place, goal, speed, current, voltage or temperature; position by default' };
 /** A signal, as the tools that take one name it: its id, the name its lane shows, or a servo's reading. The console checks the rest, and says in words what is wrong. */
 const SIGNAL: Record<string, unknown> = {
@@ -242,7 +251,7 @@ const weight = (what: string): Record<string, unknown> => ({ type: 'number', min
 /** What a kind takes by way of options: a flat map, a name to a value, which `library_list` in full says for each kind. */
 const options = (what: string): Record<string, unknown> => ({ type: 'object', description: `${what}: { name: value, ... }, as \`library_list\` in full says the kind takes them` });
 /** A thing of a site's bench, as the verbs of the bench name one. */
-const THING: Record<string, unknown> = { type: 'string', description: 'the robot or the station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…"), as `bench_describe` lists them' };
+const THING: Record<string, unknown> = { type: 'string', description: 'the robot or the station camera, by its label on the screen ("Lamp", "DOGZILLA Lite", "Camera 1") or its key ("bus:…", "dogzilla:…", "camera:…"), as `bench_describe` lists them' };
 /** A point or a direction in the frame of what a thing is on. */
 const xyz = (what: string): Record<string, unknown> => ({
   type: 'object',
@@ -608,6 +617,56 @@ function schemaOf(method: string, methods: Methods): Schema {
           mode: { type: 'string', description: '"off" turns the light off; another of the lamp\'s modes turns it on: "solid" is a steady light in its colour, and `lamps_list` gives them all' },
           color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', description: 'the light\'s colour, as "#rrggbb"' },
           brightness: { type: 'integer', minimum: 0, maximum: 255, description: 'the light\'s brightness, 0 to 255' },
+        },
+        additionalProperties: false,
+      };
+    case 'cameras.list':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: { site: SITE_OR_EVERY, camera: { ...CAPTURE_CAMERA, description: `to read of one camera: ${CAPTURE_CAMERA.description as string}` }, detail: DETAIL },
+        additionalProperties: false,
+      };
+    case 'cameras.format':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          camera: { ...CAPTURE_CAMERA, description: `${CAPTURE_CAMERA.description as string}; may be left out where the site has one camera` },
+          format: { type: 'string', description: 'one of the camera\'s formats by its name, as `cameras_list` gives them ("MJPG 1280x720 30 fps"); "automatic" restores the station\'s configured format, resize target and frame skip; "none" stops the camera\'s capture until it is set again' },
+          frameSkip: { type: 'integer', minimum: 0, maximum: 0xffff_ffff, description: 'manual format only: frames to skip between kept frames (0 keeps every frame, default 0, overriding the station config)' },
+          resizeTarget: { type: 'integer', minimum: 0, maximum: 0xffff_ffff, description: 'manual format only: short-edge resize target in pixels (0 disables resizing, default 0, overriding the station config)' },
+        },
+        required: ['format'],
+        additionalProperties: false,
+      };
+    case 'dogzilla.list':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: { site: SITE_OR_EVERY, dogzilla: { ...DOGZILLA, description: `to read of one DOGZILLA: ${DOGZILLA.description as string}` }, detail: DETAIL },
+        additionalProperties: false,
+      };
+    case 'dogzilla.action':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          dogzilla: { ...DOGZILLA, description: `${DOGZILLA.description as string}; may be left out where the site has one DOGZILLA` },
+          action: { type: 'string', description: 'the built-in action name in lower case ("stand_up", "lie_down", "wave", "restore_default", …); an unknown name is refused with the full list' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      };
+    case 'dogzilla.stop':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          dogzilla: { ...DOGZILLA, description: `${DOGZILLA.description as string}; may be left out where the site has one DOGZILLA` },
         },
         additionalProperties: false,
       };
@@ -984,6 +1043,7 @@ export const INSTRUCTIONS = [
   'Name things as the screen does: a robot by its label ("Lamp"), a joint by its name in the robot\'s description ("shoulder"), a station camera by its label, a servo\'s reading by its robot, joint and field. The keys and numbers a read gives go on working (a robot\'s "bus:…", a joint\'s number counted from 1 at the base, a camera\'s "camera:…"), and a label two things of a site share is refused with their keys. Answers give ticks and degrees together: a step\'s degrees are the servo\'s own, and an angle is "by the description", the angle the joint is drawn at and never a measurement.',
   'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range, and `servos_pose` moves several of one bus together through a short chain of small poses; both leave the joints holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',
   'A station may have Wi-Fi lamps: lamps with a controller of their own, named by their addresses, and no robots of the bench whatever a robot there is called. `lamps_list` says each one\'s light, and `lamps_light` turns it off or on or gives it a look, a colour or a brightness. That is a command to a station, so it stands behind Motion as a move does; it sets the light and moves nothing.',
+  'A station\'s USB cameras each capture with one of the formats they offer. `cameras_list` says what each offers and does now, and `cameras_format` sets it: one of its formats, "automatic", or "none", which disables the camera until it is set again. That is a command to a station too, behind Motion; the station writes no answer to it, so the console reports what the camera\'s queue showed afterwards, and a format change restarts the camera (on an older station, every camera of that station) for a moment.',
 ].join('\n\n');
 
 function error(id: Json, code: number, message: string, data?: unknown): RpcError {

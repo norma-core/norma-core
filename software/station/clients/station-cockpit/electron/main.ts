@@ -4,11 +4,13 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_PORT, startAgentLink, type AgentLink } from './agent';
 import type { AgentAnswer, AgentLinkInfo } from '../shared/bridge';
+import { buildLabel, buildVersion, commitOf, stampOf, type BuildStamp } from '../shared/build';
 import type { AgentCaller } from '../shared/callers';
 import { BUTTONS_AT, buttonsInPage } from '../shared/window-frame';
 import type { Capture } from './mcp';
 import { stationsIn } from './stations';
 import { CockpitTray } from './tray';
+import { trayHosted } from './tray-host';
 import type { TrayAction, TrayOwnAction } from '../shared/tray';
 import { loadWindowState, saveWindowState, type WindowState } from './window-state';
 
@@ -67,12 +69,45 @@ const drawsUnseen = (): boolean => agentInfo.state === 'starting' || agentInfo.s
 /**
  * The tray, with the link: it says what the console does while its window is hidden, and is the way back to it and
  * out. While the link is on, closing the window hides it, and only quitting ends the console, so an agent keeps it;
- * on Linux, where the app cannot tell whether a tray is shown at all, closing still quits.
+ * on Linux that holds only while a panel is known to show tray icons (`tray-host.ts`), and closing quits otherwise.
  */
 let tray: CockpitTray | null = null;
 /** Whether the app is quitting: a window closed then is closed, not hidden. */
 let quitting = false;
-const hidesOnClose = (): boolean => agentInfo.state === 'on' && process.platform !== 'linux';
+/** Whether the tray can be seen: taken for granted but on Linux, where it is asked of the desktop again and again. */
+let trayShown = process.platform !== 'linux';
+/** How often Linux is asked whether its panel still shows tray icons. */
+const TRAY_HOST_MS = 5000;
+const hidesOnClose = (): boolean => agentInfo.state === 'on' && trayShown;
+
+/**
+ * Keeps `trayShown` true to the desktop, on Linux. A panel may stop showing tray icons while the console runs (an
+ * extension turned off, a panel restarted): a window hidden behind a tray that went is shown again, since nothing
+ * else leads back to it.
+ */
+function watchTrayHost(): void {
+  if (process.platform !== 'linux') {
+    return;
+  }
+  let told = false;
+  const ask = (): void => {
+    void trayHosted().then((hosted) => {
+      if (!hosted && !told) {
+        told = true;
+        // Only GNOME is told of its extension: on another desktop it is the panel or the bar that lacks a tray.
+        const gnome = /gnome/i.test(process.env.XDG_CURRENT_DESKTOP ?? '');
+        console.warn(`[tray] no panel shows tray icons, so closing the window quits; ${gnome ? 'on GNOME that takes the AppIndicator extension' : 'that takes a panel or a bar with a tray'} (see "The tray on Linux" in the README)`);
+      }
+      const went = trayShown && !hosted;
+      trayShown = hosted;
+      if (went && !quitting && BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && !window.isVisible())) {
+        showWindow();
+      }
+    });
+  };
+  ask();
+  setInterval(ask, TRAY_HOST_MS).unref();
+}
 
 /** The console's window, shown and in front: made again where there is none. */
 function showWindow(): BrowserWindow {
@@ -205,6 +240,19 @@ function consoleVersion(): string {
 }
 
 /**
+ * What this console was built from: `scripts/build-stamp.mjs` writes it beside this code at every build, and the page
+ * was built with the same. It is what the console says it is wherever it says so: the first line it prints, the About
+ * panel, the tray's menu, the MCP server and the agent guide. A build without the file says its commit is not known.
+ */
+const BUILD: BuildStamp = (() => {
+  try {
+    return stampOf(JSON.parse(readFileSync(path.join(__dirname, '..', 'build.json'), 'utf8')), consoleVersion());
+  } catch {
+    return stampOf(null, consoleVersion());
+  }
+})();
+
+/**
  * A picture of the console's window for the agent link: the page as it
  * stands, whole, taken by the compositor at the screen's own density, and
  * only the copy is brought to the size asked for. Nothing about the window
@@ -258,7 +306,7 @@ function startTheAgentLink(): void {
       tellCallers(window, callers);
     }
   };
-  startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: consoleVersion() }, capture: captureScreen, onCallers })
+  startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: buildVersion(BUILD) }, capture: captureScreen, onCallers })
     .then((link) => {
       agentLink = link;
       agentInfo = { state: 'on', url: link.url, guide: link.guide, start: link.start, mcp: link.mcp };
@@ -504,6 +552,13 @@ if (gotLock) {
   });
 
   app.whenReady().then(() => {
+    console.info(`[cockpit] NormaCore Cockpit ${buildVersion(BUILD)}${BUILD.commit === null ? '' : `, commit ${BUILD.commit}`}${BUILD.builtAt === null ? '' : `, built ${BUILD.builtAt}`}`);
+    app.setAboutPanelOptions({
+      applicationName: 'NormaCore Cockpit',
+      applicationVersion: BUILD.version,
+      version: commitOf(BUILD) ?? 'commit unknown',
+      ...(BUILD.commit === null ? {} : { credits: `Built from ${BUILD.commit}${BUILD.dirty ? ' with uncommitted changes' : ''}${BUILD.builtAt === null ? '' : `, ${BUILD.builtAt}`}` }),
+    });
     // The console does not use the camera, microphone, geolocation or notifications.
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
       callback(false);
@@ -514,13 +569,19 @@ if (gotLock) {
 
     createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT));
     if (agentWanted) {
-      // Windows shows the window for a click on the tray, as its tray icons do; elsewhere a click opens the menu.
-      tray = new CockpitTray(trayAct, () => {
-        if (process.platform === 'win32') {
-          showWindow();
-        }
-      });
+      // Windows shows the window for a click on the tray, as its tray icons do, and so do the Linux panels that tell
+      // of a click at all; on macOS a click opens the menu.
+      tray = new CockpitTray(
+        trayAct,
+        () => {
+          if (process.platform !== 'darwin') {
+            showWindow();
+          }
+        },
+        { label: buildLabel(BUILD), text: buildVersion(BUILD) },
+      );
       tray.plain(undefined);
+      watchTrayHost();
       startTheAgentLink();
     }
 

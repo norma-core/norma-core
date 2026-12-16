@@ -263,6 +263,16 @@ export class History {
     return this.normfs.readRange(queueId, idToBytes(from), Number(last.id - from + 1n));
   }
 
+  /** The newest `most` entries of a queue, oldest first, as the station recorded them. */
+  tail(queueId: string, most: number): Promise<ReadEntry[]> {
+    return this.normfs.readTail(queueId, Math.max(1, Math.trunc(most)));
+  }
+
+  /** One entry of a queue, by its id. */
+  entry(queueId: string, id: bigint): Promise<ReadEntry> {
+    return this.normfs.readEntry(queueId, idToBytes(id));
+  }
+
   /** The most recent station starts, oldest first. */
   async startupMarkers(limit = 1000): Promise<StartupMarker[]> {
     const entries = await this.normfs.readTail(STARTUPS_QUEUE, limit).catch((error: unknown) => {

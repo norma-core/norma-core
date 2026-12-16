@@ -13,6 +13,7 @@
 import so101 from './ghosts/so101.json';
 import elrobot from './ghosts/elrobot.json';
 import lamp from './ghosts/lamp.json';
+import yahboomDogzillaLite from './ghosts/yahboom-dogzilla-lite.json';
 
 export interface GhostMesh {
   /** Three vertices a triangle, x y z each, in the mesh's own units. */
@@ -35,7 +36,7 @@ interface GhostModel {
   files: Record<string, GhostFile>;
 }
 
-const MODELS: Record<string, GhostModel> = { so101, elrobot, lamp };
+const MODELS: Record<string, GhostModel> = { so101, elrobot, lamp, 'yahboom-dogzilla-lite': yahboomDogzillaLite };
 const READ = new Map<string, GhostMesh | null>();
 
 /** The model a description belongs to, by where its station serves it: `/devices/so101/` is `so101`. */

@@ -167,6 +167,13 @@ impl USBCameraDriver for CameraMacDriver {
         format_revision: u64,
         queue_id: &normfs::QueueId,
     ) -> CaptureResult {
+        let stop_generation = self.stop_generation.load(Ordering::Acquire);
+        if tracker.format_revision(&camera.unique_id) != format_revision {
+            return CaptureResult {
+                has_frames: false,
+                error_message: None,
+            };
+        }
         let c_device_id = CString::new(camera.unique_id.clone()).unwrap();
 
         log::info!(
@@ -206,10 +213,15 @@ impl USBCameraDriver for CameraMacDriver {
 
         let mut frame_index = 0;
         let mut last_frame_time = Instant::now();
-        let stop_generation = self.stop_generation.load(Ordering::Acquire);
         loop {
             if self.stop_generation.load(Ordering::Acquire) != stop_generation {
                 log::info!("Capture for camera {} stopped", camera.unique_id);
+                break;
+            }
+            // A format command is for this camera alone, and no one stops
+            // the driver for it: the capture ends itself.
+            if tracker.format_revision(&camera.unique_id) != format_revision {
+                log::info!("Format command received for camera {}", camera.unique_id);
                 break;
             }
             let max_buffer_size = 1920 * 1080 * 4;

@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LAMP } from '../bench/models.ts';
+import { DOGZILLA_LITE, LAMP } from '../bench/models.ts';
+import { DEFAULT_SERVO_ANGLES } from './devices.mjs';
+import { dogzillaBodyHeight, dogzillaPose } from './dogzilla.ts';
 import { DEVICES, type RobotDevice } from './identify.ts';
 import { across, cross, dot, fromRollPitchYaw, send, unit, type Quat, type Vec3 } from './kinematics.ts';
 import { forwardKinematics } from './pose.ts';
@@ -99,4 +101,41 @@ describe("each robot's stand", () => {
       expect(Math.abs(dot(reach, aside))).toBeLessThan(dot(reach, ahead));
     });
   }
+
+  it('stands DOGZILLA Lite upright on +z, facing its head along +x, and lifts its body onto its feet', () => {
+    const path = resolve(CLIENTS, 'station-viewer/public/devices/yahboom-dogzilla-lite/lite3.urdf');
+    const description = parseUrdf(readFileSync(path, 'utf8'));
+    const { at, up, front } = DOGZILLA_LITE.stand;
+    const upward = unit(up);
+    const ahead = unit(across(front, upward));
+
+    // At its default standing pose, every joint is inside its URDF limits and the body lifts above the floor.
+    const { pose, outOfLimits } = dogzillaPose(DEFAULT_SERVO_ANGLES, description.joints);
+    expect(pose).toHaveLength(15);
+    expect(outOfLimits).toEqual([]);
+    const liftM = dogzillaBodyHeight(description.joints, pose);
+    expect(liftM).toBeGreaterThan(0.07);
+    expect(liftM).toBeLessThan(0.15);
+
+    // Its origin is at the body's origin (the lift puts the lowest foot on the floor).
+    expect(at).toEqual([0, 0, 0]);
+    // Front hips lie ahead of the body's origin along `front`, rear hips behind, and the arm sits above along `up`.
+    const jointOf = (name: string) => description.joints.find((joint) => joint.name === name)!;
+    expect(dot(jointOf('FL_hip_joint').origin.xyz, ahead)).toBeGreaterThan(0.05);
+    expect(dot(jointOf('FR_hip_joint').origin.xyz, ahead)).toBeGreaterThan(0.05);
+    expect(dot(jointOf('RL_hip_joint').origin.xyz, ahead)).toBeLessThan(-0.05);
+    expect(dot(jointOf('RR_hip_joint').origin.xyz, ahead)).toBeLessThan(-0.05);
+    expect(dot(jointOf('mainarm_joint').origin.xyz, upward)).toBeGreaterThan(0.02);
+    // Every link declared on DOGZILLA_LITE exists in the URDF, and every driven joint exists.
+    const linkNames = new Set(description.links.map((link) => link.name));
+    for (const link of DOGZILLA_LITE.links) {
+      expect(linkNames.has(link), `missing link ${link}`).toBe(true);
+    }
+    const jointNames = new Set(description.joints.map((joint) => joint.name));
+    for (const drives of DOGZILLA_LITE.motors) {
+      for (const driven of drives) {
+        expect(jointNames.has(driven.name), `missing joint ${driven.name}`).toBe(true);
+      }
+    }
+  });
 });

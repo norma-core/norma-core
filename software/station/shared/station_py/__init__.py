@@ -8,6 +8,13 @@ from .client import (
     send_commands,
 )
 
+from .kinematics import (
+    Kinematics,
+    KinematicsTimeout,
+    new_kinematics,
+    read_models,
+)
+
 from .errors import (
     ErrNotConnected,
     ErrRequestTimeout,
@@ -29,6 +36,11 @@ __all__ = [
     # Factory and helpers
     "new_station_client",
     "send_commands",
+    # Inverse kinematics
+    "Kinematics",
+    "KinematicsTimeout",
+    "new_kinematics",
+    "read_models",
     # Errors
     "ErrNotConnected",
     "ErrRequestTimeout",

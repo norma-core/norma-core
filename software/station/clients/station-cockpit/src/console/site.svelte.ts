@@ -1,15 +1,16 @@
-import { bytesToId, type CameraInfo, type CameraStatus, type IndexEntry, type ThermalStatus } from '@normacore/station-client';
+import { bytesToId, drivers, type CameraInfo, type CameraStatus, type IndexEntry, type ThermalStatus } from '@normacore/station-client';
 import { formatClock, formatTick, rangeWithUnit, withUnit } from '../lib/format.ts';
 import { stampToMs } from '../session/catalogue.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { StationSession } from '../session/station.svelte.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
 import { loadWindow, type SeriesSlice } from '../timeline/history.ts';
-import { streamOf } from '../bench/facts.ts';
+import { readDogzillaInference, streamOf, type DogzillaFacts } from '../bench/facts.ts';
 import { fieldOf, fieldSaid, type FieldOfView } from '../bench/field.ts';
-import { ROBOT_PREFIX } from '../bench/document.ts';
+import { isRobotKey } from '../bench/place.ts';
 import { DEFAULT_CAMERA, defaultViewCamera, type ViewCamera } from '../layout/views.ts';
 import { deviceFor, type RobotDevice } from '../robot/identify.ts';
+import { dogzillaBody, dogzillaPose, type RobotBody } from '../robot/dogzilla.ts';
 import { loadRobot, type RobotSink } from '../robot/loader.ts';
 import { meshFiles, type Joint } from '../robot/urdf.ts';
 import type { CameraInput, LaneInput, RobotInput, SiteSight, StatusInput, ThermalInput, TimelineInput } from '../hud/scene.ts';
@@ -141,6 +142,9 @@ export class SiteModel {
     readonly timeline = new Timeline(),
     /** One index entry of the station's recording, by frame id: the station's own, unless a test answers. */
     private readonly readIndex: (frameId: bigint) => Promise<IndexEntry> = (frameId) => session.client.history.readIndex(frameId),
+    /** One decoded queue payload at a recorded pointer: the station's own, unless a test answers. */
+    private readonly readPayload: (queueId: string, queueType: drivers.QueueDataType, ptr: Uint8Array) => Promise<unknown> = (queueId, queueType, ptr) =>
+      session.client.history.readPayloads(queueId, queueType, [ptr]).then((list) => list[0] ?? null),
   ) {}
 
   /** The console's log of changes, once the site is in a console: what is done to the site is noted there. */
@@ -160,7 +164,7 @@ export class SiteModel {
     const bench = this.session.bench;
     bench.onChange = (before) => {
       // A robot and a station camera are named as a call takes them: by the label the bench has for each now, where no other has the same.
-      const named = (key: string): string => nameFor(key, key.startsWith(ROBOT_PREFIX) ? bench.resolved.robots : bench.resolved.cameras);
+      const named = (key: string): string => nameFor(key, isRobotKey(key) ? bench.resolved.robots : bench.resolved.cameras);
       changes.record(
         benchChanged(before.config, bench.config, named).map((changed) => ({ site: this.id, ...changed })),
         { glideMs: benchGlideMs(before.resolved, bench.resolved) },
@@ -419,13 +423,28 @@ export class SiteModel {
     for (const [key, sample] of session.robots) {
       const entry = this.robots.get(key);
       // A robot of the bench goes by what the bench says of it: its name, and where it stands.
-      const onBench = key.startsWith(ROBOT_PREFIX) ? session.bench.robot(key) : null;
+      const onBench = isRobotKey(key) ? session.bench.robot(key) : null;
+      let pose: readonly number[] | null = sample.joints.map((joint) => joint.positionNorm);
+      let body: RobotBody | undefined;
+      if (onBench?.dogzilla) {
+        const joints = this.describedJoints(key);
+        const reading = this.dogzillaReading(onBench.dogzilla);
+        if (joints && reading.angles.length > 0) {
+          const computed = dogzillaPose(reading.angles, joints);
+          pose = computed.pose;
+          body = dogzillaBody(reading, joints, computed.pose);
+        } else {
+          // Until the URDF description is loaded, there is no pose.
+          pose = null;
+        }
+      }
       robots.push({
         id: key,
         label: onBench?.label ?? entry?.label ?? key,
         note: drawingNote(entry),
         failed: entry?.status === 'failed',
-        pose: sample.joints.map((joint) => joint.positionNorm),
+        pose,
+        ...(body ? { body } : {}),
         // Followed as it comes while the timeline is live; while it is paused, the robot is drawn at the moment it is held at.
         ...(paused ? {} : { live: true }),
         place: onBench?.place,
@@ -634,28 +653,46 @@ export class SiteModel {
 
   /** The recorded frame each thermal camera is held at while the timeline is paused, by queue: the moment it is for, and the entry of the queue there, where that has been read. */
   private readonly recorded = new Map<string, { timeMs: number; entry: bigint | null }>();
+  /** The DOGZILLA reading held at the paused moment, keyed by port, with the moment it was read for. */
+  private readonly heldDogzillas = new Map<string, { timeMs: number; facts: DogzillaFacts | null }>();
   private recordedReading = false;
   private recordedGeneration = 0;
 
+  /** The DOGZILLA reading to draw: the recorded one while the timeline is paused and it has arrived, otherwise live. */
+  private dogzillaReading(live: DogzillaFacts): DogzillaFacts {
+    const atMs = this.heldAtMs();
+    if (atMs === null) {
+      return live;
+    }
+    return this.heldDogzillas.get(live.port)?.facts ?? live;
+  }
+
   /**
    * Finds, for the moment the timeline is paused on, the frame each thermal
-   * camera had recorded by then: the station's index says, for every frame,
-   * each queue's newest entry, so one read of it names them all. One read at
-   * a time, and only the moment shown last is read: scrubbing costs the
-   * station what it can answer. Live, or with nothing to read from, the
-   * pictures are not held, and a read on its way lands nowhere.
+   * camera and each DOGZILLA had recorded by then: the station's index says,
+   * for every frame, each queue's newest entry, so one read of it names them
+   * all. One read at a time, and only the moment shown last is read: scrubbing
+   * costs the station what it can answer. Live, or with nothing to read from,
+   * nothing is held, and a read on its way lands nowhere.
    */
   private holdPictures(): void {
     const { session, timeline } = this;
     const atMs = this.heldAtMs();
     const queues = session.bench.resolved.cameras.filter((camera) => !camera.hidden && streamOf(camera.camera) === 'thermal').map((camera) => camera.camera.id);
-    if (atMs === null || queues.length === 0 || timeline.extent === null || session.status !== 'connected') {
+    const dogzillaQueues = [...new Set(session.bench.resolved.robots.flatMap((robot) => (robot.dogzilla && !robot.hidden ? [robot.dogzilla.id] : [])))];
+    const dogzillaPorts = session.bench.resolved.robots.flatMap((robot) => (robot.dogzilla && !robot.hidden ? [robot.dogzilla.port] : []));
+    if (atMs === null || (queues.length === 0 && dogzillaQueues.length === 0) || timeline.extent === null || session.status !== 'connected') {
       this.recordedGeneration += 1;
       this.recordedReading = false;
       this.recorded.clear();
+      this.heldDogzillas.clear();
       return;
     }
-    if (this.recordedReading || queues.every((queueId) => this.recorded.get(queueId)?.timeMs === atMs)) {
+    if (
+      this.recordedReading ||
+      (queues.every((queueId) => this.recorded.get(queueId)?.timeMs === atMs) &&
+        dogzillaPorts.every((port) => this.heldDogzillas.get(port)?.timeMs === atMs))
+    ) {
       return;
     }
     const frameId = timeline.extent.timeToId(atMs);
@@ -670,15 +707,49 @@ export class SiteModel {
         this.recorded.set(queueId, { timeMs: atMs, entry: entryOf(queueId) });
       }
     };
+    const noteDogzillas = (found: ReadonlyMap<string, DogzillaFacts>): void => {
+      if (generation !== this.recordedGeneration) {
+        return;
+      }
+      for (const port of dogzillaPorts) {
+        this.heldDogzillas.set(port, { timeMs: atMs, facts: found.get(port) ?? null });
+      }
+    };
     void this.readIndex(frameId)
       .then(
-        (index) =>
+        async (index) => {
           note((queueId) => {
             const pointer = index.queues.find((queue) => queue.queueId === queueId)?.ptr;
             return pointer && pointer.length > 0 ? bytesToId(pointer) : null;
-          }),
+          });
+          if (dogzillaQueues.length > 0) {
+            const found = new Map<string, DogzillaFacts>();
+            await Promise.all(
+              dogzillaQueues.map(async (queueId) => {
+                const pointer = index.queues.find((queue) => queue.queueId === queueId)?.ptr;
+                if (!pointer || pointer.length === 0) {
+                  return;
+                }
+                try {
+                  const data = await this.readPayload(queueId, drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE, pointer);
+                  if (data && typeof data === 'object') {
+                    for (const dogzilla of readDogzillaInference(queueId, data as Record<string, unknown>, null, index.localStampNs)) {
+                      found.set(dogzilla.port, dogzilla);
+                    }
+                  }
+                } catch {
+                  // Unreadable recorded entry: keep live pose as fallback.
+                }
+              }),
+            );
+            noteDogzillas(found);
+          }
+        },
         // Not readable: nothing is held, and the tile says what it would have. Read again where the moment moves on.
-        () => note(() => null),
+        () => {
+          note(() => null);
+          noteDogzillas(new Map());
+        },
       )
       .finally(() => {
         if (generation !== this.recordedGeneration) {

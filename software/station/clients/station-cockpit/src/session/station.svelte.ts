@@ -13,7 +13,7 @@ import {
   type ThermalStatus,
 } from '@normacore/station-client';
 import { Bench, type BenchStorage } from '../bench/bench.ts';
-import { ROBOT_PREFIX } from '../bench/document.ts';
+import { isRobotKey } from '../bench/place.ts';
 import { SignalCatalogue, lanesByThemselves, stampToMs, type SignalInfo } from './catalogue.ts';
 import { SeriesBuffer } from './live-buffer.ts';
 import { probeStation, stationCandidates, type ProbeRun } from './probe.ts';
@@ -118,6 +118,11 @@ export class StationSession {
   readonly robots = new Map<string, RobotSample>();
   /** Increases when a robot appears. */
   robotVersion = $state(0);
+  /**
+   * Whether the station has read its arms' servos off a bus. From then on a queue of joints is what a model infers,
+   * not an arm, and is not drawn: a frame that happens to carry no reading does not bring it back.
+   */
+  private armsOnBuses = false;
 
   /**
    * The bench: what the station has on it and what each thing is taken to be,
@@ -380,6 +385,7 @@ export class StationSession {
     this.lanesAutomatic = true;
     this.robots.clear();
     this.robotVersion += 1;
+    this.armsOnBuses = false;
     this.bench.forgetStation();
     this.benchVersion += 1;
     this.cameraSaid.clear();
@@ -405,7 +411,7 @@ export class StationSession {
   private followBench(): void {
     const drawn = new Set(this.bench.resolved.robots.filter((robot) => robot.device && !robot.hidden).map((robot) => robot.key));
     for (const key of [...this.robots.keys()]) {
-      if (key.startsWith(ROBOT_PREFIX) && !drawn.has(key)) {
+      if (isRobotKey(key) && !drawn.has(key)) {
         this.robots.delete(key);
         this.robotVersion += 1;
       }
@@ -422,13 +428,13 @@ export class StationSession {
 
   private poseBench(): void {
     for (const key of this.robots.keys()) {
-      const robot = key.startsWith(ROBOT_PREFIX) ? this.bench.robot(key) : null;
-      if (!robot) {
+      const robot = isRobotKey(key) ? this.bench.robot(key) : null;
+      if (!robot || robot.bus === null) {
         continue;
       }
       this.robots.set(key, {
         joints: this.bench.poseOf(robot).map((positionNorm, joint) => {
-          const motor = robot.bus.motors.find((candidate) => candidate.id === robot.jointMotors[joint]);
+          const motor = robot.bus!.motors.find((candidate) => candidate.id === robot.jointMotors[joint]);
           return { positionNorm, position: motor?.live?.position ?? 0, rangeMin: motor?.range.min ?? 0, rangeMax: motor?.range.max ?? 0 };
         }),
       });
@@ -462,6 +468,7 @@ export class StationSession {
     // Every frame, not only one that changed the bench: what a robot is may become known after it was first seen,
     // and what was said about the bench may change on its own.
     this.followBench();
+    this.armsOnBuses ||= this.bench.facts.servoDevices.some((device) => device.buses.some((bus) => bus.motors.some((motor) => motor.live !== null)));
 
     const failed: QueueSaid[] = [];
     const undecodable: QueueSaid[] = [];
@@ -476,7 +483,13 @@ export class StationSession {
       if (!entry.data) {
         continue;
       }
-      if (isNormvlaQueue(entry.queueId)) {
+      if (isNormvlaQueue(entry.queueId) && this.armsOnBuses) {
+        // A station that reads its servos off a bus reports its arms through it: a queue of joints beside it is what a
+        // model infers. Only the sample station reports its arm as such a queue, with a bus that gives ranges alone.
+        if (this.robots.delete(entry.queueId)) {
+          this.robotVersion += 1;
+        }
+      } else if (isNormvlaQueue(entry.queueId)) {
         const joints = (entry.data as normvla.Frame).joints;
         if (!this.robots.has(entry.queueId) && joints.length > 0) {
           this.robotVersion += 1;

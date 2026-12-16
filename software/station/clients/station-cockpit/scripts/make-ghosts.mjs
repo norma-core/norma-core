@@ -38,6 +38,13 @@ const MODELS = [
     root: join(repository, 'hardware', 'lamp', 'simulation'),
     urdfs: ['nc_lamp.urdf'],
   },
+  {
+    name: 'yahboom-dogzilla-lite',
+    root: join(clients, 'station-viewer', 'public', 'devices', 'yahboom-dogzilla-lite'),
+    urdfs: ['lite3.urdf'],
+    // Smaller parts than an arm (claws ~2 cm, shanks ~7 cm): snap to an 8.5 mm grid so every part keeps its shape without bloating the ghost data.
+    cell: 0.0085,
+  },
 ];
 
 /** Every mesh a model's descriptions name, with the largest scale any of them is drawn at. */
@@ -68,11 +75,12 @@ for (const model of MODELS) {
   let sourceTriangles = 0;
   let ghostTriangles = 0;
   let bytes = 0;
+  const cellM = model.cell ?? CELL_M;
   for (const [file, scale] of meshes) {
     const fileBytes = readFileSync(join(model.root, file));
     const source = parseStl(fileBytes.buffer.slice(fileBytes.byteOffset, fileBytes.byteOffset + fileBytes.byteLength)).positions;
     // A mesh in millimetres (drawn at 0.001) is snapped to the same distance in the world as one in metres.
-    const cell = CELL_M / (scale === 0 ? 1 : scale);
+    const cell = cellM / (scale === 0 ? 1 : scale);
     const ghost = simplifyStl(source, cell);
     if (ghost.triangles === 0) {
       throw new Error(`${model.name}/${file}: nothing of it left at ${cell}`);
@@ -82,7 +90,7 @@ for (const model of MODELS) {
     ghostTriangles += ghost.triangles;
     bytes += ghost.positions.byteLength + ghost.indices.byteLength;
   }
-  const said = { cell: CELL_M, files };
+  const said = { cell: cellM, files };
   const path = join(here, '..', 'src', 'robot', 'ghosts', `${model.name}.json`);
   writeFileSync(path, JSON.stringify(said));
   allBytes += bytes;

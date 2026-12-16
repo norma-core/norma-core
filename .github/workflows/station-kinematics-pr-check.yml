@@ -1,0 +1,130 @@
+name: Station C Kinematics Check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/station-kinematics-pr-check.yml"
+      - "software/station/shared/kinematics/**"
+  push:
+    branches: [dev, main, research/station-urdf-ik-core]
+    paths:
+      - ".github/workflows/station-kinematics-pr-check.yml"
+      - "software/station/shared/kinematics/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c-kinematics-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: x86-64 (${{ matrix.compiler }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build and test
+        env:
+          CORE_CC: ${{ matrix.compiler == 'gcc' && 'gcc -fcallgraph-info=su' || 'clang' }}
+        run: make -C software/station/shared/kinematics CC="$CORE_CC" all test
+      - name: Resource bounds
+        run: >-
+          python3 software/station/shared/kinematics/proof/resources.py
+          --build target/ik-c
+          ${{ matrix.compiler == 'gcc' && '--gcc-callgraph' || '' }}
+      - name: Vector numerical bounds
+        run: python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/libnc_ik.so
+      - name: Address and undefined behavior sanitizers
+        env:
+          # GCC 13 misdiagnoses the inlined GJK simplex copies in sanitizer builds.
+          SANITIZE_CFLAGS: ${{ matrix.compiler == 'gcc' && '-fno-inline-functions-called-once' || '' }}
+        run: make -C software/station/shared/kinematics CC=${{ matrix.compiler }} sanitize
+      - name: Resource evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kinematics-resources-ubuntu-24.04-${{ matrix.compiler }}
+          path: |
+            target/ik-c/resources.json
+            target/ik-c/norm-contracts.json
+            target/ik-c/*.su
+            target/ik-c/abi-layout.txt
+            target/ik-c/nc_*.ci
+
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Python lint and formatting
+        run: |
+          uv tool run --from ruff==0.17.6 ruff check software/station/shared/kinematics/proof software/station/shared/kinematics/research
+          uv tool run --from ruff==0.17.6 ruff format --check software/station/shared/kinematics/proof software/station/shared/kinematics/research
+      - name: Acceptance C and Lean correspondence
+        run: python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py
+      - name: Collision C and Lean correspondence
+        run: python3 software/station/shared/kinematics/research/check_collision_math_interface.py
+      - name: Maintained C formatting
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format
+          make -C software/station/shared/kinematics format-check
+
+  geometry-math:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Restore pinned geometric proof tools
+        id: math-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            target/lean-math
+            target/mathlib
+          key: kinematics-math-ubuntu24-${{ hashFiles('software/station/shared/kinematics/proof/math/toolchain.json', 'software/station/shared/kinematics/proof/math/*.lean', 'software/station/shared/kinematics/research/math/*.lean') }}
+      - name: Install pinned Lean and mathlib
+        if: steps.math-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p target/lean-math
+          curl --fail --location https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst --output target/lean-math.tar.zst
+          echo '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb  target/lean-math.tar.zst' | sha256sum --check -
+          tar --zstd -xf target/lean-math.tar.zst --strip-components=1 -C target/lean-math
+          git clone --filter=blob:none --no-checkout https://github.com/leanprover-community/mathlib4.git target/mathlib
+          git -C target/mathlib checkout --detach fc4f59e577feb1a4956671bc04ac18aaaf8cd842
+          export PATH="$GITHUB_WORKSPACE/target/lean-math/bin:$PATH"
+          imports=$(git grep -h -E '^import Mathlib\.' -- 'software/station/shared/kinematics/proof/math/*.lean' 'software/station/shared/kinematics/research/math/*.lean')
+          mapfile -t modules < <(awk '{gsub(/\./, "/", $2); print $2 ".lean"}' <<< "$imports" | sort -u)
+          cd target/mathlib
+          lake exe cache get "${modules[@]}"
+      - name: Kernel check, axiom audit and negative controls
+        run: |
+          export PATH="$GITHUB_WORKSPACE/target/lean-math/bin:$PATH"
+          python3 software/station/shared/kinematics/proof/math/check.py --mathlib target/mathlib
+      - name: Experimental FK mathematics
+        run: |
+          export PATH="$GITHUB_WORKSPACE/target/lean-math/bin:$PATH"
+          python3 software/station/shared/kinematics/research/check_math.py --mathlib target/mathlib
+      - name: Geometric proof evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kinematics-geometric-proof
+          path: |
+            target/ik-c/geometry-math-proof*
+            target/ik-c/research-math/proof.json
+            target/ik-c/research-math/proof.log
+            target/ik-c/research-math/negative-*.lean
+            target/ik-c/research-math/negative-*.log
+
+  # The Frama-C/WP replays are not run here: the solver replay alone takes about seven
+  # hours, more than a hosted runner allows. They run locally; the kinematics README says
+  # how to install the pinned tools and in which order to run the replays.

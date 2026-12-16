@@ -23,6 +23,15 @@ pub enum VideoCodec {
     Vp8,
 }
 
+impl From<station_iface::config::UsbVideoCodec> for VideoCodec {
+    fn from(config: station_iface::config::UsbVideoCodec) -> Self {
+        match config {
+            station_iface::config::UsbVideoCodec::Jpeg => Self::Jpeg,
+            station_iface::config::UsbVideoCodec::Vp8 => Self::Vp8,
+        }
+    }
+}
+
 pub struct EncodedFrame {
     pub data: Vec<u8>,
     pub keyframe: bool,

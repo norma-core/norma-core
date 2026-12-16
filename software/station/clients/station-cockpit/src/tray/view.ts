@@ -58,6 +58,8 @@ export interface SiteFacts {
   word: string;
   /** The servos on each of its buses, in order. */
   buses: number[];
+  /** The DOGZILLA robots on this site, by label; none where omitted. */
+  dogzillas?: string[];
   /** Whether a person allowed agent motion here. */
   allowed: boolean;
   /** Whether its servos are moving now: a move the console is making, or servos turning under their own torque that it is not. */
@@ -93,6 +95,17 @@ function sitesSaid(sites: SiteFacts[]): string {
 const busesSaid = (buses: number[]): string =>
   buses.length === 0 ? 'no servos read yet' : `${plural(buses.length, 'bus', 'buses')}, ${plural(buses.reduce((sum, n) => sum + n, 0), 'servo')}`;
 
+const siteDevicesSaid = (site: SiteFacts): string => {
+  const dogzillas = site.dogzillas ?? [];
+  if (dogzillas.length === 0) {
+    return busesSaid(site.buses);
+  }
+  if (site.buses.length === 0) {
+    return dogzillas.join(', ');
+  }
+  return `${busesSaid(site.buses)} · ${dogzillas.join(', ')}`;
+};
+
 const lostSaid = (site: SiteFacts): string => (site.word === 'reconnecting' ? 'lost, reconnecting' : site.word);
 
 /** What is moving servos: the agents calling a servo tool where the console moves them, or the station where it does not. */
@@ -103,7 +116,7 @@ function movedSaid(moving: SiteFacts[], callers: AgentCaller[]): string | null {
   if (moving.every((site) => site.moving === 'station')) {
     return 'servos turning, not moved by the console';
   }
-  const calls = callers.flatMap((caller) => caller.calling.filter((what) => /^servos[._]/.test(what)).map((what) => `${what} from ${caller.name}`));
+  const calls = callers.flatMap((caller) => caller.calling.filter((what) => /^(servos|dogzilla)[._]/.test(what)).map((what) => `${what} from ${caller.name}`));
   return calls.length > 0 ? calls.join(', ') : 'a move by the console';
 }
 
@@ -114,6 +127,7 @@ function siteMenu(site: SiteFacts, callers: AgentCaller[]): ViewRow[] {
     rows.push(item(lostSaid(site).replace(/^./, (first) => first.toUpperCase()), { icon: { dot: 'lost' }, enabled: false }));
   }
   site.buses.forEach((servos, at) => rows.push(note(`Bus ${at + 1} · ${plural(servos, 'servo')}`)));
+  (site.dogzillas ?? []).forEach((label) => rows.push(note(label)));
   if (rows.length > 0) {
     rows.push(SEPARATOR);
   }
@@ -162,7 +176,7 @@ export function trayView({ sites, callers: told, link, nowMs }: ViewInput): Tray
     menu.push(item(ok === of ? 'Stations, all connected' : `Stations, ${of - ok} lost`, { icon: { chip: stations }, action: { do: 'show' } }));
     for (const site of sites) {
       menu.push(
-        item(`${site.label} · ${site.connected ? busesSaid(site.buses) : lostSaid(site)}`, {
+        item(`${site.label} · ${site.connected ? siteDevicesSaid(site) : lostSaid(site)}`, {
           icon: { dot: site.connected ? 'ok' : 'lost' },
           submenu: siteMenu(site, callers),
         }),

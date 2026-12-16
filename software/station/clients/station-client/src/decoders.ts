@@ -69,6 +69,8 @@ export function decodeQueueData(
       return vesc_trampa.TxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_USB_VIDEO_TX:
       return usbvideo.TxEnvelope.decode(data);
+    case drivers.QueueDataType.QDT_USB_VIDEO_RX:
+      return usbvideo.RxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_HIKMICRO_THERMAL:
       return hikmicro.RxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_MOTOR_MIRRORING_RX:
@@ -89,6 +91,10 @@ export function decodeQueueData(
       return dmesg.RxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE:
       return yahboom_dogzilla_lite.InferenceState.decode(data);
+    case drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_RX:
+      return yahboom_dogzilla_lite.RxEnvelope.decode(data);
+    case drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX:
+      return yahboom_dogzilla_lite.TxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_PWM_OUTPUT_RX:
       return pwm_output.RxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_PWM_OUTPUT_TX:

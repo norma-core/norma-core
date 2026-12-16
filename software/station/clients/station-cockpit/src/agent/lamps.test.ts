@@ -72,6 +72,8 @@ function stationOf(lamps: LampFacts[], allowed: boolean, answers = true): ServoW
       const all = (queues.get(queue) ?? []).map((data, index) => ({ id: BigInt(index), data }));
       return after === null ? all.slice(-1) : all.filter((one) => one.id > after);
     },
+    tail: async () => [],
+    entry: async () => Promise.reject(new Error('not in this test')),
     note: (text) => {
       notes.push(text);
     },

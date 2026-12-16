@@ -12,3 +12,16 @@ export {
   resolveElrobotUrdfPath,
 } from '../../../station-viewer/src/devices/elrobot/config.ts';
 export { SO101_MOTOR_COUNT, so101BasePos, so101BaseRpy, so101JointNames, resolveSo101UrdfPath } from '../../../station-viewer/src/devices/so101/config.ts';
+export {
+  BODY_BELLY_HEIGHT,
+  DEFAULT_SERVO_ANGLES,
+  DEFAULT_SERVO_POSITIONS,
+  DOGZILLA_LEGS,
+  DOGZILLA_LITE_URDF,
+  DOGZILLA_SERVO_COUNT,
+  DOGZILLA_SERVOS,
+  FOOT_CENTER_X,
+  FOOT_CENTER_Y,
+  FOOT_RADIUS,
+  GRIPPER_SERVO_INDEX,
+} from '../../../station-viewer/src/devices/yahboom-dogzilla-lite/config.ts';

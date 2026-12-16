@@ -35,7 +35,7 @@ import {
   type PosesAsked,
   type ReleaseAsked,
 } from '../bench/motion.ts';
-import { robotKey } from '../bench/document.ts';
+import { isDogzillaKey, robotKey } from '../bench/document.ts';
 import { jointTurnings, type Turning } from '../bench/frames.ts';
 import { TICKS_A_TURN } from '../bench/servo.ts';
 import type { Change } from '../console/changes.ts';
@@ -234,6 +234,9 @@ function servoNamed(asked: Record<string, unknown>, at: SiteWorld, method: strin
     const robot = robotNamed(asked.robot, robots, at.id);
     if ('problem' in robot) {
       return robot.problem;
+    }
+    if (isDogzillaKey(robot.robot.key)) {
+      return `${robot.robot.label} is a DOGZILLA, whose servos are not ST3215 servos on a bus; read it with dogzilla.list, or use dogzilla.action and dogzilla.stop`;
     }
     if (asked.joint === undefined && whole) {
       return { bus: jointBus(robot.robot), robot: robot.robot, joint: null };
@@ -594,6 +597,9 @@ function listServos(world: World, params: unknown, site?: string): AgentAnswer {
   const scope = scopeAsked('servos.list', params, world, site, ['site', 'robot', 'joint'], ['towardX', 'towardY', 'towardZ']);
   if ('refused' in scope) {
     return fail(scope.refused);
+  }
+  if (scope.robot && isDogzillaKey(scope.robot.key)) {
+    return fail(`${scope.robot.label} is a DOGZILLA, whose servos are not ST3215 servos on a bus; read it with dogzilla.list`);
   }
   const toward = towardAsked(typeof params === 'object' && params !== null ? (params as Record<string, unknown>) : {});
   if (toward && 'problem' in toward) {

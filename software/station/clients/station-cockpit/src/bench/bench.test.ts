@@ -89,7 +89,7 @@ describe('where things stand by default', () => {
 
 describe('the bench put together', () => {
   const bench = resolveBench(facts, EMPTY_BENCH);
-  const byPort = (port: string) => bench.robots.find((robot) => robot.bus.port === port)!;
+  const byPort = (port: string) => bench.robots.find((robot) => robot.bus?.port === port)!;
 
   it('lists every bus as a robot, named, placed and read by default', () => {
     expect(bench.robots.map((robot) => [robot.key, robot.label])).toEqual([
@@ -145,7 +145,7 @@ describe('the bench put together', () => {
 
   it('takes a role from the station where its mirroring names the bus, over what the voltage says', () => {
     const configured: StationFacts = { ...facts, mirroring: [{ uniqueId: '/dev/ttyACM0', mode: 'leader', busType: 2 }] };
-    const robot = resolveBench(configured, EMPTY_BENCH).robots.find((entry) => entry.bus.port === '/dev/ttyACM0')!;
+    const robot = resolveBench(configured, EMPTY_BENCH).robots.find((entry) => entry.bus?.port === '/dev/ttyACM0')!;
     expect(robot).toMatchObject({ role: 'leader', origins: { role: 'station' } });
     expect(describeBench(resolveBench(configured, EMPTY_BENCH), configured)).toContain('mirroring for 1 bus');
   });
@@ -270,7 +270,7 @@ describe('operations on the bench', () => {
     expect(refused.config).toEqual(EMPTY_BENCH);
     expect(refused.problems).toEqual([
       'operation 1: a place is { "on", "link", "at", "up", "front" }, each of which may be left out',
-      'operation 2: "on" is "bench", or the key of a robot on the bench ("bus:…"): a thing is on the bench, or on a robot',
+      'operation 2: "on" is "bench", or the key of a robot on the bench ("bus:…", "dogzilla:…"): a thing is on the bench, or on a robot',
       'operation 3: "link" is the name of a link of the robot the thing is on, as bench.describe lists its links',
       'operation 4: "at" is { "x", "y", "z" } in metres from the origin of what the thing is on, each no further from 0 than 20',
       'operation 5: "up" is a direction { "x", "y", "z" }, not all of them 0, in the frame of what the thing is on',
@@ -474,7 +474,7 @@ describe('operations on the bench', () => {
       '"speed" is not something a robot is described by; it is by "model", "role", "label", "place", "jointMotors", "hidden", "materials"',
       '"queue:x" is not the key of a robot',
       'a robot is described by an object',
-      '"on" is "bench", or the key of a robot on the bench ("bus:…"): a thing is on the bench, or on a robot',
+      '"on" is "bench", or the key of a robot on the bench ("bus:…", "dogzilla:…"): a thing is on the bench, or on a robot',
       'operation 2: a link goes from one robot\'s key to another\'s',
     ]);
     expect(parseBench(null)).toEqual({ config: EMPTY_BENCH, problems: ['the configuration is not an object'] });
@@ -546,7 +546,7 @@ describe('a bench fed with frames', () => {
     bench.noteFrame(frame());
     const key = robotKey(busAt('/dev/ttyACM4'));
     const robot = bench.robot(key) as ResolvedRobot;
-    const motor = robot.bus.motors.find((entry) => entry.id === 1)!;
+    const motor = robot.bus!.motors.find((entry) => entry.id === 1)!;
     const before = bench.poseOf(robot)[0];
     const moved = frame();
     const inference = moved.entries.find((entry) => entry.queueType === 'QDT_ST3215_INFERENCE')!;
@@ -561,18 +561,18 @@ describe('a bench fed with frames', () => {
     const after = bench.poseOf(bench.robot(key) as ResolvedRobot)[0];
     expect(after).not.toBeCloseTo(before, 3);
     expect(after).toBeCloseTo(servoNorm(ticks, motor.range), 6);
-    expect(bench.resolved.robots.find((entry) => entry.key === key)!.bus.motors.find((entry) => entry.id === 1)!.live!.position).toBe(ticks);
+    expect(bench.resolved.robots.find((entry) => entry.key === key)!.bus!.motors.find((entry) => entry.id === 1)!.live!.position).toBe(ticks);
   });
 
   it('gives a robot\'s pose joint by joint from its servos, and holds a joint whose servo is silent', () => {
     const bench = new Bench();
     bench.noteFrame(frame());
     const robot = bench.robot(robotKey(busAt('/dev/ttyACM4'))) as ResolvedRobot;
-    const motor4 = robot.bus.motors.find((motor) => motor.id === 4)!;
+    const motor4 = robot.bus!.motors.find((motor) => motor.id === 4)!;
     const pose = bench.poseOf(robot);
     expect(pose).toHaveLength(8);
     expect(pose[3]).toBeCloseTo(motor4.live!.position / 4095, 6);
-    const eighth = robot.bus.motors.find((motor) => motor.id === 8)!.live!.position / 4095;
+    const eighth = robot.bus!.motors.find((motor) => motor.id === 8)!.live!.position / 4095;
     // A joint whose servo is not there stays where that joint last was, on that robot.
     const quiet = { ...robot, jointMotors: [1, 2, 3, 4, 5, 6, 7, 99] };
     expect(bench.poseOf(quiet)[7]).toBeCloseTo(eighth, 6);
@@ -729,5 +729,57 @@ describe('what was said about a bench, over time', () => {
     expect([...storage.kept.values()].join()).toContain('Other');
     bench.put(kept[1]!.config);
     expect([...storage.kept.values()].join()).not.toContain('Other');
+  });
+
+  it('keeps one bench identity when buses or cameras exist and falls back to DOGZILLA only where a station has neither', () => {
+    const storage = memoryStorage();
+    const dogzillaEntry = {
+      queueId: '/st/yahboom-dogzilla-lite/inference',
+      queueType: 'QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE',
+      skipped: false,
+      error: null,
+      data: {
+        devices: [
+          {
+            device: { portName: '/dev/ttyAMA0', serialNumber: 'dog-1', firmwareVersion: 'L3.1.9', model: 2 },
+            status: { batteryLevel: 88, servoPositions: Array(15).fill(128), servoAngles: Array(15).fill(0), orientation: { roll: 0, pitch: 0, yaw: 0 } },
+            isConnected: true,
+          },
+        ],
+      },
+    };
+
+    // Save a bench configuration on a station with buses (and no DOGZILLA yet).
+    const before = new Bench(storage);
+    before.noteFrame(frame());
+    const armKey = robotKey(busAt('/dev/ttyACM4'));
+    expect(before.apply([{ op: 'set', key: armKey, change: { label: 'Saved arm' } }])).toEqual([]);
+    expect(storage.kept.size).toBe(1);
+
+    // A later connection where the DOGZILLA is present uses the exact same storage key (no split copy).
+    const withDogzilla: FrameLike = { ...frame(), entries: [...frame().entries, dogzillaEntry] };
+    const after = new Bench(storage);
+    after.noteFrame(withDogzilla);
+    expect(after.robot(armKey)?.label).toBe('Saved arm');
+    expect(after.robot('dogzilla:/dev/ttyAMA0')?.model).toBe('dogzilla-lite');
+    expect(after.apply([{ op: 'set', key: 'dogzilla:/dev/ttyAMA0', change: { label: 'Spot' } }])).toEqual([]);
+    expect(storage.kept.size).toBe(1);
+
+    // If the DOGZILLA is missing from a later first frame, the same single copy is still loaded.
+    const withoutDogAgain = new Bench(storage);
+    withoutDogAgain.noteFrame(frame());
+    expect(withoutDogAgain.robot(armKey)?.label).toBe('Saved arm');
+    expect(withoutDogAgain.config.things['dogzilla:/dev/ttyAMA0']?.label).toBe('Spot');
+
+    // A DOGZILLA-only station (no buses, no cameras) falls back to identifying by the DOGZILLA.
+    const dogOnlyStorage = memoryStorage();
+    const dogOnlyFrame: FrameLike = { id: 1n, entries: [dogzillaEntry] };
+    const firstRun = new Bench(dogOnlyStorage);
+    firstRun.noteFrame(dogOnlyFrame);
+    expect(firstRun.apply([{ op: 'set', key: 'dogzilla:/dev/ttyAMA0', change: { label: 'Rover' } }])).toEqual([]);
+    expect(dogOnlyStorage.kept.size).toBe(1);
+    const secondRun = new Bench(dogOnlyStorage);
+    secondRun.noteFrame(dogOnlyFrame);
+    expect(secondRun.robot('dogzilla:/dev/ttyAMA0')?.label).toBe('Rover');
   });
 });

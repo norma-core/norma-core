@@ -58,7 +58,7 @@ function HistoryPage() {
   const vescTrampaCount = parsedFrame?.vescTrampa ? 1 : 0;
   const vescTrampaRxCount = parsedFrame?.vescTrampaRx ? 1 : 0;
   const vescTrampaTxCount = parsedFrame?.vescTrampaTx ? 1 : 0;
-  const usbVideoTxCount = parsedFrame?.usbVideoTx ? 1 : 0;
+  const usbVideoControls = [parsedFrame?.usbVideoRx, parsedFrame?.usbVideoTx].filter(entry => entry !== undefined);
   const mirroringCount = parsedFrame?.mirroring ? 1 : 0;
   const sysinfoCount = parsedFrame?.sysinfo ? 1 : 0;
   const arduinoNiclaSenseEnvCount = parsedFrame?.arduinoNiclaSenseEnv ? 1 : 0;
@@ -75,8 +75,8 @@ function HistoryPage() {
   const vescTrampaIndex = st3215Count;
   const vescTrampaRxIndex = vescTrampaIndex + vescTrampaCount;
   const vescTrampaTxIndex = vescTrampaRxIndex + vescTrampaRxCount;
-  const usbVideoTxIndex = vescTrampaTxIndex + vescTrampaTxCount;
-  const videoQueuesIndex = usbVideoTxIndex + usbVideoTxCount;
+  const usbVideoControlsIndex = vescTrampaTxIndex + vescTrampaTxCount;
+  const videoQueuesIndex = usbVideoControlsIndex + usbVideoControls.length;
   const hikmicroThermalIndex = videoQueuesIndex + videoQueueCount;
   const mirroringIndex = hikmicroThermalIndex + hikmicroThermalCount;
   const sysinfoIndex = mirroringIndex + mirroringCount;
@@ -242,6 +242,17 @@ function HistoryPage() {
                             </div>
                           </div>
                         )}
+                        {usbVideoControls.map(entry => (
+                          <div key={entry.queueId} className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <span className="text-accent-warning font-mono">{entry.queueId}</span>
+                              <span className="text-accent-data text-xs px-1 py-0.5 bg-accent-data/10 rounded">
+                                {entry === parsedFrame.usbVideoRx ? 'USB VIDEO RX' : 'USB VIDEO TX'}
+                              </span>
+                            </div>
+                            <div className="text-text-label font-mono">{formatPtrBytes(entry.ptr)}</div>
+                          </div>
+                        ))}
                         {parsedFrame.videoQueues?.map((video) => (
                           <div key={video.queueId} className="flex items-center justify-between">
                             <div className="flex items-center gap-3">
@@ -462,21 +473,18 @@ function HistoryPage() {
                       dataQueueId={parsedFrame.vescTrampaTx.queueId}
                     />
                   )}
-                  {parsedFrame.usbVideoTx && (
-                    <HistoryElement
-                      element={{
-                        queueId: parsedFrame.usbVideoTx.queueId,
-                        entryId: parsedFrame.usbVideoTx.ptr,
-                        data: parsedFrame.usbVideoTx.data,
-                        rawData: parsedFrame.usbVideoTx.rawData ?? null,
-                        type: getQueueType(parsedFrame.usbVideoTx.queueType),
-                        queueType: parsedFrame.usbVideoTx.queueType,
-                      }}
-                      index={usbVideoTxIndex}
-                      dataQueueType="usbvideo-tx"
-                      dataQueueId={parsedFrame.usbVideoTx.queueId}
-                    />
-                  )}
+                  {usbVideoControls.map((entry, idx) => {
+                    const type = getQueueType(entry.queueType);
+                    return (
+                      <HistoryElement
+                        key={entry.queueId}
+                        element={{ ...entry, entryId: entry.ptr, type }}
+                        index={usbVideoControlsIndex + idx}
+                        dataQueueType={type}
+                        dataQueueId={entry.queueId}
+                      />
+                    );
+                  })}
                   {parsedFrame.videoQueues?.map((video, idx) => (
                     <HistoryElement
                       key={video.queueId}

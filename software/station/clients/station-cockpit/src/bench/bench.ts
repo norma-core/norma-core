@@ -27,21 +27,29 @@ export interface CameraFlow {
 }
 
 const STORAGE_PREFIX = 'normacore-cockpit.bench.';
-/** The configuration is kept for a bench, not an address: by what is on it. */
-function identityOf(facts: StationFacts): string | null {
-  const what = [
-    ...facts.servoDevices.flatMap((device) => device.buses).map((bus) => bus.adapter ?? `${bus.device}${bus.port}`),
-    ...facts.cameras.map((camera) => camera.id),
-  ].sort();
-  if (what.length === 0) {
+function hashParts(parts: readonly string[]): string | null {
+  if (parts.length === 0) {
     return null;
   }
+  const sorted = [...parts].sort();
   // FNV-1a: short, and the same however the order of the buses moves about.
   let hash = 0x811c9dc5;
-  for (const character of what.join('|')) {
+  for (const character of sorted.join('|')) {
     hash = Math.imul(hash ^ character.charCodeAt(0), 0x01000193);
   }
   return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/** The configuration is kept for a bench, not an address: by its servo buses and cameras, falling back to DOGZILLAs only where a station has neither. */
+function identityOf(facts: StationFacts): string | null {
+  const base = hashParts([
+    ...facts.servoDevices.flatMap((device) => device.buses).map((bus) => bus.adapter ?? `${bus.device}${bus.port}`),
+    ...facts.cameras.map((camera) => camera.id),
+  ]);
+  if (base !== null) {
+    return base;
+  }
+  return hashParts((facts.dogzillas ?? []).map((dogzilla) => `${dogzilla.id}|${dogzilla.port}`));
 }
 
 export class Bench {
@@ -200,9 +208,12 @@ export class Bench {
    * that is not answering keeps where it last was.
    */
   poseOf(robot: ResolvedRobot): number[] {
+    if (robot.bus === null) {
+      return [];
+    }
     const before = this.lastPose.get(robot.key) ?? [];
     const pose = robot.jointMotors.map((id, joint) => {
-      const motor = robot.bus.motors.find((candidate) => candidate.id === id);
+      const motor = robot.bus!.motors.find((candidate) => candidate.id === id);
       return motor?.live ? servoNorm(motor.live.position, motor.range) : (before[joint] ?? 0.5);
     });
     this.lastPose.set(robot.key, pose);
@@ -232,12 +243,20 @@ export class Bench {
    */
   private refresh(): void {
     const buses = new Map(this.factsValue.servoDevices.flatMap((device) => device.buses).map((bus) => [bus.key, bus] as const));
+    const dogzillas = new Map((this.factsValue.dogzillas ?? []).map((dogzilla) => [dogzilla.port, dogzilla] as const));
     const cameras = new Map(this.factsValue.cameras.map((camera) => [camera.id, camera] as const));
     this.resolvedValue = {
       ...this.resolvedValue,
       robots: this.resolvedValue.robots.map((robot) => {
-        const bus = buses.get(robot.bus.key);
-        return bus ? { ...robot, bus } : robot;
+        if (robot.bus !== null) {
+          const bus = buses.get(robot.bus.key);
+          return bus ? { ...robot, source: { kind: 'bus' as const, bus }, bus } : robot;
+        }
+        if (robot.dogzilla !== null) {
+          const dogzilla = dogzillas.get(robot.dogzilla.port);
+          return dogzilla ? { ...robot, source: { kind: 'dogzilla' as const, dogzilla }, dogzilla } : robot;
+        }
+        return robot;
       }),
       cameras: this.resolvedValue.cameras.map((camera) => {
         const read = cameras.get(camera.camera.id);
@@ -252,8 +271,8 @@ export class Bench {
     if (!this.storage || identity === null) {
       return;
     }
-    const kept = this.storage.get(STORAGE_PREFIX + identity);
     this.storedAs = identity;
+    const kept = this.storage.get(STORAGE_PREFIX + identity);
     if (kept === null) {
       return;
     }

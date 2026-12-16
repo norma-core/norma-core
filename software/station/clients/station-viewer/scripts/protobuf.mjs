@@ -13,6 +13,7 @@ const protos = [
   'station/inference.proto',
   'station/startups.proto',
   'station/inference_tags.proto',
+  'station/kinematics.proto',
   'drivers/st3215/st3215.proto',
   'drivers/vesc-trampa/vesc_trampa.proto',
   'drivers/usbvideo/usbvideo.proto',
