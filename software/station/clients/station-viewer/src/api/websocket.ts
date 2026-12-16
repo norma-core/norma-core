@@ -10,7 +10,9 @@ import { createLiveCameraMetadataEnvelope, shouldLoadLiveCameraFrame } from "@/u
 import { resolveCaptureSession } from "@/usbvideo/capture-session.js";
 import { getLiveVideoEnvelope, isLiveVideoFollowing, syncLiveVideoStreams } from "@/usbvideo/live-video-stream.js";
 
-import { cloudViewerSocket, openStationSocket, stationMeshAddress } from "@/utils/platform";
+import { cloudViewerSocket, openStationSocket } from "@/utils/platform";
+import { meshAddressFromSetup } from "@/api/connections";
+import { ConnectionFeed } from "@/api/connection-feed";
 
 export const ErrConnectionNotOpen = new Error("WebSocket: Connection not open.");
 
@@ -53,6 +55,7 @@ class WebSocketManager extends EventTarget {
     latestEntryId: null,
   };
   public readonly normFs: NormFsClient;
+  public readonly connections: ConnectionFeed;
   public readonly commands: CommandManager;
 
   private pollingInterval: number | null = null;
@@ -76,6 +79,7 @@ class WebSocketManager extends EventTarget {
     this.url = url;
     this.stats = { ...this.stats, endpoint: url };
     this.normFs = new NormFsClient();
+    this.connections = new ConnectionFeed(this.normFs);
     this.commands = commandManager;
     this.connect();
   }
@@ -305,7 +309,7 @@ class WebSocketManager extends EventTarget {
   }
 
   public connect() {
-    this.emitStats({ status: 'connecting' });
+    this.emitStats({ status: 'connecting', meshAddress: undefined });
     
     this.ws = openStationSocket(this.url);
     this.ws.binaryType = "arraybuffer";
@@ -318,15 +322,16 @@ class WebSocketManager extends EventTarget {
       });
 
       const socket = this.ws;
-      void stationMeshAddress().then(meshAddress => {
-        if (meshAddress && socket === this.ws && socket?.readyState === WebSocket.OPEN) {
-          this.emitStats({ meshAddress });
+      void this.normFs.onOpen().then(setup => {
+        if (socket === this.ws && socket?.readyState === WebSocket.OPEN) {
+          this.emitStats({ meshAddress: meshAddressFromSetup(setup) });
+          this.connections.open();
         }
-      }).catch(() => {
-        // Address discovery is optional. The WebSocket endpoint stays visible.
+      }).catch(error => {
+        if (socket === this.ws && socket?.readyState === WebSocket.OPEN) {
+          console.error("NormFS setup failed", error);
+        }
       });
-
-      this.normFs.onOpen();
 
       if (this.isLiveMode()) {
         this.startPolling();
@@ -367,6 +372,7 @@ class WebSocketManager extends EventTarget {
       this.lastProcessedEntryId = null;
       this.liveQueuePolicy.reset();
       this.frameTimestamps = [];
+      this.connections.close();
       this.normFs.onClose();
 
       // Stop time sync when connection closes

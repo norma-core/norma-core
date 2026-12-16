@@ -60,8 +60,7 @@ enum NormFsPersistenceMode {
 impl NormFsPersistenceMode {
     /// Persistence for most queues, then for the video and thermal ones.
     /// Video and thermal frames skip the WAL: a crash loses at most the open
-    /// page of frames, and the WAL would double their disk writes. cloud-only
-    /// without a bucket, and memory-only always, keep every queue in memory.
+    /// page of frames, and the WAL would double their disk writes.
     fn persist(self, cloud: bool) -> (Persist, Persist) {
         match self {
             Self::Durable => (
@@ -107,7 +106,7 @@ struct Args {
     #[arg(long, default_value = "./station_data")]
     normfs_base_folder: PathBuf,
 
-    /// NormFS persistence mode: durable writes WAL/store files (video and thermal store only); cloud-only sends every queue's pages straight to the configured bucket, or keeps them in memory without one; memory-only keeps every queue in memory (NormFS's own normfs/system aside) and ignores cloud-offload
+    /// Durable stores data locally. Cloud-only sends application queues to the bucket when configured and keeps system and connection logs on disk. Memory-only keeps queues in RAM and disables offload
     #[arg(long, value_enum, default_value = "durable")]
     normfs_persistence_mode: NormFsPersistenceMode,
 
@@ -590,7 +589,7 @@ impl Station {
         }
 
         let mut settings = NormFsSettings {
-            // cloud-only keeps one queue on disk: NormFS's own normfs/system.
+            // Cloud-only keeps the system and connection logs on disk.
             max_disk_usage_per_queue: Some(args.max_queue_disk_size),
             max_memory_usage: args.max_memory_usage,
             mem_page_size: ACTIVE_PAGE_SIZE,
@@ -1369,7 +1368,7 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
 }
 
 struct Services {
-    mesh_ready: Option<tokio::sync::oneshot::Sender<String>>,
+    mesh_ready: Option<tokio::sync::oneshot::Sender<()>>,
     cloud: Option<tokio::task::JoinHandle<()>>,
     cloud_configuration: tokio::task::JoinHandle<()>,
     server: Option<tokio::task::JoinHandle<()>>,
@@ -1383,6 +1382,7 @@ async fn start_station(
     args: &Args,
 ) -> Result<(Services, Option<normfs::server::mesh::MeshConfig>), Box<dyn std::error::Error>> {
     let mesh = args.mesh.resolve(station.config.mesh.as_ref())?;
+    station.normfs.start_connection_log().await?;
     station.start_main_queue().await?;
     log::info!("Main queue started");
 
@@ -1457,23 +1457,23 @@ async fn start_services(
             &station.normfs,
         )?
         .with_configuration(configuration.clone());
-        let address = mesh_enabled.then(|| {
+        let ready = mesh_enabled.then(|| {
             let (tx, rx) = tokio::sync::oneshot::channel();
             mesh_ready = Some(tx);
             rx
         });
         web_server_handle = Some(tokio::spawn(async move {
-            let mesh_address = match address {
-                Some(rx) => rx.await.ok(),
-                None => None,
-            };
+            if let Some(rx) = ready
+                && rx.await.is_err()
+            {
+                return;
+            }
             if let Err(e) = web::server::start_server(
                 listener,
                 normfs_clone,
                 web_shutdown_clone,
                 static_path,
                 enrollment,
-                mesh_address,
             )
             .await
             {

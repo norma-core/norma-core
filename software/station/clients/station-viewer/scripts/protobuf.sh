@@ -29,6 +29,7 @@ npm exec -- pbjs --wrap es6 --force-long -t static-module --es6 -l eslint-disabl
   ${SRC}/drivers/inferences/normvla.proto \
   ${SRC}/drivers/hikmicro/hikmicro.proto \
   ${SRC}/normfs/normfs.proto \
+  ${SRC}/normfs/normfs_connections.proto \
   -o src/api/proto.js
 
 {

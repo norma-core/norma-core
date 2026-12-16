@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import webSocketManager from "@/api/websocket";
 import type { CloudSetup } from "@/api/cloudSetup";
 import CloudMeshWarning from "./CloudMeshWarning";
 import { Link, useLocation } from "react-router-dom";
@@ -67,10 +69,12 @@ function CloudAccess({ cloud, base }: { cloud: CloudSetup; base?: string }) {
 
 function Navigation({ cloud }: { cloud: CloudSetup }) {
   const location = useLocation();
+  const { connections } = webSocketManager;
+  const count = useSyncExternalStore(connections.subscribe, connections.getCount);
   const { themePreference, setThemePreference } = useTheme();
 
   const isActive = (path: string) => {
-    return location.pathname === path;
+    return (location.pathname.replace(/\/+$/, '') || '/') === path;
   };
 
   const handleCycleTheme = () => {
@@ -97,27 +101,30 @@ function Navigation({ cloud }: { cloud: CloudSetup }) {
           />
         </Link>
         <CloudAccess cloud={cloud} base={cloudBase} />
-        <nav className="flex sm:gap-4">
-          <Link
-            to="/"
-            className={`px-1.5 sm:px-3 py-1 rounded text-sm font-medium transition-colors ${
-              isActive("/")
-                ? "bg-accent-success-bg text-text-primary"
-                : "text-text-secondary hover:text-text-primary hover:bg-surface-tertiary"
-            }`}
-          >
-            Home
-          </Link>
-          <Link
-            to="/history"
-            className={`px-1.5 sm:px-3 py-1 rounded text-sm font-medium transition-colors ${
-              isActive("/history")
-                ? "bg-accent-success-bg text-text-primary"
-                : "text-text-secondary hover:text-text-primary hover:bg-surface-tertiary"
-            }`}
-          >
-            History
-          </Link>
+        <nav className="flex max-[500px]:order-last max-[500px]:w-full max-[500px]:justify-around sm:gap-4">
+          {[['/', 'Home'], ['/history', 'History'], ['/connections', 'Connections']].map(([path, label]) => (
+            <Link
+              key={path}
+              to={path}
+              aria-current={isActive(path) ? 'page' : undefined}
+              className={'inline-flex items-center gap-1.5 px-1.5 sm:px-3 py-1 rounded text-sm font-medium transition-colors ' + (
+                isActive(path)
+                  ? 'bg-accent-success-bg text-text-primary'
+                  : 'text-text-secondary hover:text-text-primary hover:bg-surface-tertiary'
+              )}
+            >
+              {label}
+              {path === '/connections' && count != null && (
+                <span
+                  className="min-w-5 rounded-full bg-surface-tertiary px-1.5 text-center text-xs leading-5 font-semibold text-text-primary tabular-nums"
+                  title="Open sockets, Mesh sessions and streams"
+                  aria-label={count + ' open connections'}
+                >
+                  {count}
+                </span>
+              )}
+            </Link>
+          ))}
         </nav>
 
         <button

@@ -1,5 +1,9 @@
 use super::*;
+use crate::web::test_support::{
+    PRIVATE_CLOSE, connection_events, fs_request, fs_response, upgrade_request,
+};
 use fastwebsockets::{Frame, OpCode, Role, WebSocket};
+use fs_proto::connections::Kind;
 use http_body_util::{BodyExt, Empty};
 use hyper::{Request, client::conn::http1::SendRequest, header};
 use ncmesh::{
@@ -40,6 +44,21 @@ async fn check_assets(http: &mut SendRequest<Empty<Bytes>>) {
         bytes.as_ref(),
         include_bytes!("../../../../../clients/station-viewer/dist/index.html")
     );
+    for (path, target) in [
+        ("/connections/", "/connections"),
+        ("/connections/?inspect=1", "/connections?inspect=1"),
+        ("/history/", "/history"),
+    ] {
+        let response = http.send_request(get(path)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(response.headers()[header::LOCATION], target);
+        let response = http.send_request(get(target)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            bytes
+        );
+    }
     let mut head = get("/index.html");
     *head.method_mut() = Method::HEAD;
     let response = http.send_request(head).await.unwrap();
@@ -72,23 +91,22 @@ async fn check_assets(http: &mut SendRequest<Empty<Bytes>>) {
     }
 }
 
-fn upgrade_request(path: &str) -> Request<Empty<Bytes>> {
-    Request::get(path)
-        .header(header::HOST, "station")
-        .header(header::CONNECTION, "Upgrade")
-        .header(header::UPGRADE, "websocket")
-        .header(header::SEC_WEBSOCKET_VERSION, "13")
-        .header(header::SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==")
-        .body(Empty::new())
-        .unwrap()
-}
-
 async fn check_queues(http: &mut SendRequest<Empty<Bytes>>, fs: &NormFS) {
     let rejected = http
         .send_request(upgrade_request("/api/cloud-setup"))
         .await
         .unwrap();
     assert_eq!(rejected.status(), StatusCode::NOT_FOUND);
+    let web = connection_events(fs)
+        .await
+        .into_iter()
+        .rev()
+        .find(|e| e.service() == Service::Http)
+        .expect("tracked HTTP stream");
+    assert_eq!(web.virtual_port(), u32::from(PORT_WEB));
+    assert_eq!(web.local_id(), fs.get_mesh_peer_id().as_bytes());
+    assert_eq!(web.peer_id().len(), 48);
+    assert_eq!(web.via().len(), 8);
     let response = http.send_request(upgrade_request("/api")).await.unwrap();
     assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
     assert_eq!(
@@ -102,6 +120,16 @@ async fn check_queues(http: &mut SendRequest<Empty<Bytes>>, fs: &NormFS) {
         .unwrap();
     let response = fs_response(&mut data).await;
     let setup = response.setup().unwrap();
+    let upgraded = connection_events(fs)
+        .await
+        .into_iter()
+        .find(|e| e.kind() == Kind::Upgraded && e.connection_id() == web.connection_id())
+        .expect("tracked WebSocket");
+    assert_eq!(upgraded.service(), Service::WebSocket);
+    assert_eq!(upgraded.stream_id(), web.stream_id());
+    assert_eq!(upgraded.peer_id(), web.peer_id());
+    assert_eq!(upgraded.via(), web.via());
+    assert_eq!(setup.mesh_status(), fs_proto::MeshStatus::Enabled);
     assert_eq!(setup.instance_id_bytes(), fs.get_instance_id_bytes());
     assert_eq!(
         setup.mesh_peer_id().as_ref(),
@@ -147,21 +175,37 @@ async fn check_queues(http: &mut SendRequest<Empty<Bytes>>, fs: &NormFS) {
         }
     }
     assert!(found);
-}
 
-async fn fs_response(
-    ws: &mut WebSocket<TokioIo<hyper::upgrade::Upgraded>>,
-) -> fs_proto::ServerResponse {
-    let frame = tokio::time::timeout(Duration::from_secs(5), ws.read_frame())
+    // One HTTP open, one upgrade, one close. Keep the final route without
+    // publishing the private text inside a WebSocket close frame.
+    data.write_frame(Frame::close(1000, PRIVATE_CLOSE))
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(frame.opcode, OpCode::Binary);
-    fs_proto::ServerResponse::decode(Bytes::copy_from_slice(&frame.payload)).unwrap()
-}
-
-fn fs_request(request: fs_proto::Request<'_>) -> Frame<'static> {
-    Frame::binary(request.encode().unwrap().into())
+    let reply = data.read_frame().await.unwrap();
+    assert_eq!(reply.opcode, OpCode::Close);
+    loop {
+        let mut lifecycle = Vec::new();
+        for e in connection_events(fs).await {
+            if e.connection_id() == web.connection_id()
+                && !matches!(e.kind(), Kind::PathChanged | Kind::Status)
+            {
+                lifecycle.push(e.kind());
+                if e.kind() == Kind::Disconnected {
+                    assert_eq!(e.service(), Service::WebSocket);
+                    assert_eq!(e.close_reason(), CloseReason::WebSocketClose);
+                    assert_eq!(e.via().len(), 8);
+                }
+            }
+        }
+        if lifecycle.contains(&Kind::Disconnected) {
+            assert_eq!(
+                lifecycle,
+                [Kind::Connected, Kind::Upgraded, Kind::Disconnected]
+            );
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
 }
 
 #[tokio::test]
@@ -226,17 +270,19 @@ async fn authenticated_session_outside_the_web_allow_list_gets_no_http_or_upgrad
                 .unwrap(),
         );
         let addr = "127.0.0.1:0".parse().unwrap();
+        fs.start_connection_log().await.unwrap();
         // Keep the underlying session authenticated, as can happen with a saved peer.
         let endpoint = MeshConfig::new(addr).bind(fs.clone()).await.unwrap();
         let peer = fs.get_mesh_peer_id();
         let address = MeshAddress::new(peer).with_direct_addrs([endpoint.mux().handle().local_addr()]);
         let listener = endpoint.mux().listen(PORT_WEB).await.unwrap();
+        let server_handle = endpoint.mux().handle().clone();
         let (stop, done) = tokio::sync::oneshot::channel();
         let station_fs = fs.clone();
         let station = tokio::spawn(endpoint.run_until(async move {
             tokio::select! {
                 result = done => result.map_err(io::Error::other),
-                result = serve(listener, station_fs, MeshAccess::Only(vec![])) => result,
+                result = serve(listener, station_fs, MeshAccess::Only(vec![]), &server_handle) => result,
             }
         }));
         let config = MeshServiceConfig::new(dir.path().join("client"), addr);
@@ -251,6 +297,7 @@ async fn authenticated_session_outside_the_web_allow_list_gets_no_http_or_upgrad
             let mut stream = mux.connect(peer, PORT_WEB).await.unwrap();
             let _ = stream.write_all(request.as_bytes()).await;
             assert!(matches!(stream.read(&mut [0]).await, Ok(0) | Err(_)));
+            assert!(!connection_events(&fs).await.iter().any(|e| matches!(e.service(), Service::Http | Service::WebSocket)));
         }
         stop.send(()).unwrap();
         station.await.unwrap().unwrap();

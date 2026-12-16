@@ -411,7 +411,7 @@ Options:
       --normfs-base-folder <NORMFS_BASE_FOLDER>
           Base folder for normfs storage [default: ./station_data]
       --normfs-persistence-mode <NORMFS_PERSISTENCE_MODE>
-          NormFS persistence mode: durable writes WAL/store files (video and thermal store only); cloud-only sends every queue's pages straight to the configured bucket, or keeps them in memory without one; memory-only keeps every queue in memory (NormFS's own normfs/system aside) and ignores cloud-offload [default: durable] [possible values: durable, cloud-only, memory-only]
+          Durable stores data locally. Cloud-only sends application queues to the bucket when configured and keeps system and connection logs on disk. Memory-only keeps queues in RAM and disables offload [default: durable] [possible values: durable, cloud-only, memory-only]
   -c, --config <CONFIG>
           Path to configuration file [default: station.yaml]
   -t, --tcp [<TCP>]
@@ -423,7 +423,7 @@ Options:
       --mesh-listen <IP:PORT>
           Serve Mesh on this UDP socket without adding default relays
       --mesh-allow-peer <MESH_ID|*>
-          Restrict Mesh queue and Viewer access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues
+          Restrict Mesh queue and Viewer access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read all queues and write application queues
       --mesh-relay <HOST:PORT>
           Add a UDP relay for discovery and fallback (repeatable)
       --mesh-tcp-relay <HOST:PORT>
@@ -467,24 +467,25 @@ station \
 Mesh is off by default. Pass `--mesh` to serve queues and the embedded Viewer
 using `mesh.normacore.dev:443` for UDP discovery and TCP fallback. Once
 connected, peers exchange addresses over the encrypted session and test
-direct UDP. They switch when the direct path wins the latency checks.
-The `--web` and `--tcp` listeners are independent.
+direct UDP. They switch when the direct path scores better on round-trip
+time and probe loss. The `--web` and `--tcp` listeners are independent.
 
-**Every authenticated Mesh peer can read and write all queues by default,
-including command queues.** To restrict access to Cockpit, choose **Show my
-Mesh ID** in Cockpit, set `COCKPIT_MESH_ID` to that value and start Station.
+**By default every authenticated Mesh peer can read all queues and write
+application queues, including commands.** To restrict access to Cockpit,
+choose **Show my Mesh ID** in Cockpit, set `COCKPIT_MESH_ID` to that value
+and start Station.
 
 ```sh
 station --mesh --mesh-allow-peer "$COCKPIT_MESH_ID"
 ```
 
-Copy the `ncmesh://<mesh-id>` address from **Mesh** in the Viewer’s connection
-stats or from Station's log into Cockpit. When Mesh is disabled, the Viewer
-shows the WebSocket endpoint instead.
-It contains only Station's Mesh ID, the 48-byte `mesh_peer_id` from the
-NormFS setup response encoded as base64url. The Mesh ID stays stable
-across restarts with the same data directory and is available in setup
-even when Mesh is off.
+Copy Station's `ncmesh://<mesh-id>` address from **Connections** in Viewer
+or from the Station log into Cockpit. The address contains just the 48-byte
+`mesh_peer_id` encoded as base64url. The ID stays stable across restarts
+with the same data directory. NormFS returns the ID even when Mesh is off.
+Viewer shows the address only when the setup response reports
+`mesh_status = MS_ENABLED`. Otherwise the connection stats show the
+WebSocket endpoint.
 
 The same peer policy covers two virtual ports on one encrypted Mesh session.
 Neither port requires a local TCP listener.
@@ -500,6 +501,32 @@ to request precompressed files. Upgrade `GET /api` to a WebSocket for binary
 NormFS messages. Station accepts up to 16 concurrent web streams, including
 upgraded sockets. Cloud setup routes and `--static-path` overrides are
 available only on the separate `--web` listener.
+
+### Inspect connections
+
+Open **Connections** in Viewer or visit `/connections/`. The counter includes
+Mesh sessions, their service streams, TCP queue clients, HTTP sockets and
+WebSockets. An HTTP upgrade keeps the same connection ID and counts once.
+Expand a row to copy the full peer ID or socket address and inspect the
+inbound path, round-trip time and probe loss when available. Station
+verifies the peer ID. Relays report their own short IDs, so the list can
+be incomplete or inaccurate. Traffic in the other direction can follow a
+different path.
+
+**Recently disconnected peers** shows the last observed path, time and
+reason when known. Closing one stream leaves its peer online. **Event log**
+shows starts, connections, upgrades, path changes, measurements and
+disconnects. Use **Load older events** to search further back.
+
+All authorized queue readers, including Mesh and Cloud clients, can read
+the full IDs and socket addresses in `normfs/connections`. Viewer reads
+`active_count` from the last event for the counter. Opening the list starts
+a subscription at that event's `startup_id`. Each `CK_STARTED` clears the
+active and recent lists. Earlier runs remain in the event log in durable
+and cloud-only modes. With `--normfs-persistence-mode memory-only`, history
+ends when Station exits.
+
+### Configure Mesh listeners and relays
 
 Use `--mesh 47621` or `--mesh 0.0.0.0:47621` to bind a fixed UDP port.
 Bare `--mesh` uses `mesh.listen` from `station.yaml` if present, otherwise
@@ -635,8 +662,8 @@ time. Each file still opens on a keyframe.
 # Without an available destination, durable mode keeps writing locally and
 # cloud-only mode keeps new records in memory. Cloud-only mode flushes open
 # pages every minute so a sparse queue can upload without filling a 4 MiB page.
-# In cloud-only and memory-only, --max-queue-disk-size applies to NormFS's own
-# normfs/system, the one queue those modes keep on disk.
+# In cloud-only mode, --max-queue-disk-size still limits the system and
+# connection logs. Memory-only keeps both logs in RAM.
 # Memory-only ignores the storage section, including exclusions.
 cloud-offload:
   bucket: "my-robot-data"  # leave empty to use env: AWS_S3_BUCKET

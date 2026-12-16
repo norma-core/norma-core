@@ -24,7 +24,7 @@ pub(super) struct MeshArgs {
     #[arg(long, value_name = "IP:PORT")]
     mesh_listen: Option<SocketAddr>,
 
-    /// Restrict Mesh queue and Viewer access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read and write all queues.
+    /// Restrict Mesh queue and Viewer access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read all queues and write application queues.
     #[arg(long, value_name = "MESH_ID|*", allow_hyphen_values = true)]
     mesh_allow_peer: Vec<String>,
 
@@ -124,7 +124,7 @@ fn access(peers: &[String]) -> Result<MeshAccess, &'static str> {
 pub(super) async fn run(
     config: Option<MeshConfig>,
     fs: Arc<NormFS>,
-    ready: Option<tokio::sync::oneshot::Sender<String>>,
+    ready: Option<tokio::sync::oneshot::Sender<()>>,
     stop: impl Future<Output = io::Result<()>>,
 ) -> io::Result<()> {
     let Some(config) = config else {
@@ -145,14 +145,13 @@ pub(super) async fn run(
                 .listen(ncmesh::stream::PORT_WEB)
                 .await
                 .map_err(io::Error::other)?;
-            let address = format!("ncmesh://{}", mesh_id.to_b64url());
-            log::info!("Station Mesh address {address}");
+            log::info!("Station Mesh address ncmesh://{}", mesh_id.to_b64url());
             if let Some(ready) = ready {
-                let _ = ready.send(address);
+                let _ = ready.send(());
             }
             tokio::select! {
                 result = stop => result,
-                result = crate::web::mesh::serve(listener, fs, access) => result,
+                result = crate::web::mesh::serve(listener, fs, access, mux.handle()) => result,
             }
         })
         .await

@@ -13,17 +13,6 @@ export function cloudViewerBase(): string | undefined {
   return viewerBase.exec(new URL(document.baseURI).pathname)?.[0];
 }
 
-/** The Cloud viewer URL already identifies the peer. Keep its grant out of the address. */
-export async function stationMeshAddress(): Promise<string | undefined> {
-  const match = viewerBase.exec(cloudViewerBase() ?? '');
-  if (match) return `ncmesh://${match[1]}`;
-  if (isElectron() || window.stationDesktop?.backendUrl) return undefined;
-  const response = await fetch('/api/mesh-address', { cache: 'no-store' });
-  if (response.status !== 200) return undefined;
-  const address = await response.text();
-  return /^ncmesh:\/\/[A-Za-z0-9_-]{64}$/.test(address) ? address : undefined;
-}
-
 export function cloudViewerSocket(): { path: string; protocols: string[] } | undefined {
   const match = viewerBase.exec(cloudViewerBase() || '');
   if (!match) return undefined;

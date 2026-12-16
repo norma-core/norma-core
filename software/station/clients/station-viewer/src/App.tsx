@@ -9,6 +9,7 @@ const Router = isElectron() || cloudViewer ? HashRouter : BrowserRouter;
 const HomePage = lazy(() => import('./pages/HomePage'));
 const CloudSetupPage = lazy(() => import('./pages/CloudSetupPage'));
 const HistoryPage = lazy(() => import('./pages/HistoryPage'));
+const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'));
 const St3215MotorConfigPage = lazy(() => import('./pages/St3215MotorConfigPage'));
 const St3215BusCalibrationPage = lazy(() => import('./pages/St3215BusCalibrationPage'));
 const ThermalHudPreviewPage = lazy(() => import('./devices/hikmicro-thermal/hud/ThermalHudPreviewPage'));
@@ -27,6 +28,7 @@ function App() {
               </>
             )}
             <Route path="/history" element={<HistoryPage />} />
+            <Route path="/connections" element={<ConnectionsPage />} />
           </Route>
           <Route path="/st3215-bus-calibration" element={<St3215BusCalibrationPage />} />
           <Route path="/st3215-bind-motors" element={<St3215MotorConfigPage />} />

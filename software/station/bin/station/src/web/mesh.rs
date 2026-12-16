@@ -7,7 +7,9 @@ use hyper::{
     Method, Request, Response, StatusCode, body::Incoming, server::conn::http1, service::service_fn,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
-use ncmesh::stream::{MeshStream, MeshStreamListener};
+use ncmesh::service::MeshHandle;
+use ncmesh::stream::{MeshStream, MeshStreamListener, PORT_WEB};
+use normfs::connections::{CloseReason, Service};
 use normfs::{NormFS, server::mesh::MeshAccess};
 use std::io;
 use std::sync::{Arc, OnceLock};
@@ -22,6 +24,7 @@ pub(crate) async fn serve(
     mut listener: MeshStreamListener,
     fs: Arc<NormFS>,
     access: MeshAccess,
+    handle: &MeshHandle,
 ) -> io::Result<()> {
     let mut connections = JoinSet::new();
     loop {
@@ -39,18 +42,20 @@ pub(crate) async fn serve(
                     return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Mesh web listener closed"));
                 };
                 // A saved session may belong to a peer removed from the current allow list.
-                if matches!(&access, MeshAccess::Only(ids) if !ids.contains(&peer))
-                    || connections.len() >= MAX_CONNECTIONS
+                if !access.allows(peer) || connections.len() >= MAX_CONNECTIONS
                 {
                     continue;
                 }
-                connections.spawn(connection(stream, fs.clone()));
+                connections.spawn(connection(stream, fs.clone(), handle.clone()));
             }
         }
     }
 }
 
-async fn connection(stream: MeshStream, fs: Arc<NormFS>) -> Result<(), Error> {
+async fn connection(stream: MeshStream, fs: Arc<NormFS>, mesh: MeshHandle) -> Result<(), Error> {
+    let tracking = fs
+        .track_mesh_stream(&mesh, &stream, PORT_WEB, Service::Http)
+        .await?;
     let client = format!("mesh-web-{}-{}", stream.peer_id(), stream.stream_id());
     // Keep an upgraded WebSocket in the same bounded task until it closes.
     let pending = OnceLock::new();
@@ -61,11 +66,38 @@ async fn connection(stream: MeshStream, fs: Arc<NormFS>) -> Result<(), Error> {
         .max_buf_size(32 * 1024)
         .serve_connection(TokioIo::new(stream), service)
         .with_upgrades();
-    tokio::time::timeout(Duration::from_secs(120), http).await??;
+    match tokio::time::timeout(Duration::from_secs(120), http).await {
+        Err(err) => {
+            tracking.finish(CloseReason::TimedOut);
+            return Err(err.into());
+        }
+        Ok(Err(err)) => {
+            let reason = if err.is_timeout() {
+                CloseReason::TimedOut
+            } else if err.is_parse() {
+                CloseReason::ProtocolError
+            } else if err.is_incomplete_message() {
+                CloseReason::EndOfStream
+            } else {
+                CloseReason::IoError
+            };
+            tracking.finish(reason);
+            return Err(err.into());
+        }
+        Ok(Ok(())) => {}
+    }
     if let Some(upgraded) = pending.into_inner() {
-        let mut ws = upgraded.await?;
+        let mut ws = match upgraded.await {
+            Ok(ws) => ws,
+            Err(err) => {
+                tracking.finish(CloseReason::IoError);
+                return Err(err.into());
+            }
+        };
         ws.set_max_message_size(16 * 1024 * 1024);
-        normfs::server::websocket::handle_websocket(ws, fs, client).await?;
+        normfs::server::websocket::handle_tracked_websocket(ws, fs, client, tracking).await?;
+    } else {
+        tracking.finish(CloseReason::EndOfStream);
     }
     Ok(())
 }
@@ -97,7 +129,10 @@ fn handle(
     // Only the embedded viewer is proxyable. The local Cloud setup API and
     // --static-path files never enter this request handler.
     let asset = match path {
-        "/" | "/history" | "/history/" | "/st3215-bus-calibration" | "/st3215-bind-motors" => {
+        // Preserve the route for the shared redirect. Serving index.html
+        // at /connections/ would resolve the Viewer's relative assets under /connections/.
+        "/connections/" | "/history/" => &path[1..],
+        "/" | "/history" | "/connections" | "/st3215-bus-calibration" | "/st3215-bind-motors" => {
             "index.html"
         }
         "/index.html" | "/favicon.svg" | "/favicon.ico" | "/logo.svg" | "/logo_with_text.svg" => {

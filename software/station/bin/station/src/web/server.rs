@@ -6,12 +6,14 @@ use hyper::{Request, Response, body::Incoming};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
 use normfs::NormFS;
+use normfs::connections::{CloseReason, Connection, Service};
 use rust_embed::RustEmbed;
 use std::error::Error;
+use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tokio::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use tokio::net::{TcpListener, TcpStream};
 
 #[derive(RustEmbed)]
 #[folder = "../../clients/station-viewer/dist"]
@@ -33,13 +35,13 @@ struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
-    mesh_address: Option<String>,
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
-const SPA_ROUTE_ALLOWLIST: [&str; 6] = [
+const SPA_ROUTE_ALLOWLIST: [&str; 7] = [
     "/",
     "/history",
+    "/connections",
     "/cloud",
     "/cloud-setup",
     "/st3215-bus-calibration",
@@ -79,29 +81,59 @@ impl WebServer {
         }
     }
 
+    async fn serve_socket(
+        self: Arc<Self>,
+        stream: TcpStream,
+        peer: SocketAddr,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let tracking = self
+            .normfs
+            .track_socket(Service::Http, Some(peer), stream.local_addr().ok())
+            .await?;
+        // Keep one ID across keep-alive requests and transfer ownership exactly
+        // once if the socket upgrades to a NormFS WebSocket.
+        let owner = Arc::new(Mutex::new(Some(tracking)));
+        let connection = owner.clone();
+        let service = hyper::service::service_fn(move |req| {
+            self.clone().handle_client(req, connection.clone())
+        });
+        let result = auto::Builder::new(TokioExecutor::new())
+            .serve_connection_with_upgrades(TokioIo::new(stream), service)
+            .await;
+        if let Some(socket) = owner.lock().unwrap().take() {
+            let reason = match &result {
+                Ok(()) => CloseReason::EndOfStream,
+                Err(err)
+                    if err
+                        .downcast_ref::<hyper::Error>()
+                        .is_some_and(hyper::Error::is_parse) =>
+                {
+                    CloseReason::ProtocolError
+                }
+                Err(err)
+                    if err
+                        .downcast_ref::<hyper::Error>()
+                        .is_some_and(hyper::Error::is_timeout) =>
+                {
+                    CloseReason::TimedOut
+                }
+                Err(_) => CloseReason::IoError,
+            };
+            socket.finish(reason);
+        }
+        result
+    }
+
     async fn handle_client(
         self: Arc<Self>,
         mut req: Request<Incoming>,
+        connection: Arc<Mutex<Option<Connection>>>,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
-        if req.uri().path() == "/api/mesh-address" {
-            let response = Response::builder().header(hyper::header::CACHE_CONTROL, "no-store");
-            return Ok(match (req.method(), &self.mesh_address) {
-                (&hyper::Method::GET, Some(address)) => response
-                    .header(hyper::header::CONTENT_TYPE, "text/plain")
-                    .body(full(address.clone()))?,
-                (&hyper::Method::GET, None) => response
-                    .status(hyper::StatusCode::NO_CONTENT)
-                    .body(empty())?,
-                _ => response
-                    .status(hyper::StatusCode::METHOD_NOT_ALLOWED)
-                    .header(hyper::header::ALLOW, "GET")
-                    .body(empty())?,
-            });
-        }
         if req.uri().path() == "/api/cloud-setup" {
             return Ok(super::enrollment::handle(
                 &self.enrollment,
-                self.mesh_address.is_some(),
+                self.normfs.mesh_status(self.normfs.get_mesh_peer_id())
+                    == normfs::proto::MeshStatus::Enabled,
                 req,
             )
             .await);
@@ -109,11 +141,16 @@ impl WebServer {
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
             let normfs = self.normfs.clone();
-
+            let tracking = connection
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or_else(|| std::io::Error::other("HTTP connection already upgraded"))?;
             tokio::spawn(async move {
                 let upgraded = match fut.await {
                     Ok(upgraded) => upgraded,
                     Err(e) => {
+                        tracking.finish(CloseReason::IoError);
                         log::error!("WebSocket upgrade error: {e:#}");
                         return;
                     }
@@ -121,8 +158,10 @@ impl WebServer {
 
                 static CLIENT_COUNTER: AtomicU64 = AtomicU64::new(1);
                 let client_id = format!("ws-{}", CLIENT_COUNTER.fetch_add(1, Ordering::Relaxed));
-                if let Err(e) =
-                    normfs::server::websocket::handle_websocket(upgraded, normfs, client_id).await
+                if let Err(e) = normfs::server::websocket::handle_tracked_websocket(
+                    upgraded, normfs, client_id, tracking,
+                )
+                .await
                 {
                     log::error!("NormFS WebSocket error: {e:#}");
                 }
@@ -296,14 +335,12 @@ pub async fn start_server(
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
-    mesh_address: Option<String>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
         normfs,
         static_path_override,
         enrollment,
-        mesh_address,
     });
 
     let worker = server.clone();
@@ -333,21 +370,15 @@ pub async fn start_server(
                 break;
             }
             res = listener.accept() => {
-                if let Ok((stream, _)) = res {
+                if let Ok((stream, peer)) = res {
                     // Replies are small and back to back; Nagle would hold each one
                     // until the previous one is ACKed.
                     if let Err(e) = stream.set_nodelay(true) {
                         log::warn!("failed to set TCP_NODELAY: {e}");
                     }
                     let server = server.clone();
-                    let hyper_service =
-                        hyper::service::service_fn(move |req: Request<Incoming>| server.clone().handle_client(req));
-
                     tokio::spawn(async move {
-                        if let Err(e) = auto::Builder::new(TokioExecutor::new())
-                            .serve_connection_with_upgrades(TokioIo::new(stream), hyper_service)
-                            .await
-                        {
+                        if let Err(e) = server.serve_socket(stream, peer).await {
                             log::error!("failed to serve connection: {e:#}");
                         }
                     });
@@ -364,9 +395,117 @@ pub async fn start_server(
 mod tests {
     use super::*;
 
+    use crate::web::test_support::{
+        PRIVATE_CLOSE, connection_events, fs_request, fs_response, upgrade_request,
+    };
+    use fastwebsockets::{Frame, OpCode, Role, WebSocket};
+    use normfs::{
+        NormFsSettings,
+        proto::{
+            self,
+            connections::{Kind, Transport},
+        },
+    };
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn local_http_upgrade_preserves_the_socket_id_and_count() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let dir = tempfile::tempdir().unwrap();
+            let fs = Arc::new(
+                NormFS::new(dir.path().join("data"), NormFsSettings::all_active())
+                    .await
+                    .unwrap(),
+            );
+            fs.start_connection_log().await.unwrap();
+            let config = dir.path().join("station.yaml");
+            std::fs::write(&config, "{}\n").unwrap();
+            let server = Arc::new(WebServer {
+                normfs: fs.clone(),
+                enrollment: Enrollment::new(config, "https://cloud.example.test", &fs).unwrap(),
+                static_path_override: None,
+            });
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let local = listener.local_addr().unwrap();
+            let client = TcpStream::connect(local).await.unwrap();
+            let remote = client.local_addr().unwrap();
+            let (socket, peer) = listener.accept().await.unwrap();
+            let task = tokio::spawn(server.serve_socket(socket, peer));
+            let (mut http, driver) = hyper::client::conn::http1::handshake(TokioIo::new(client))
+                .await
+                .unwrap();
+            tokio::spawn(driver.with_upgrades());
+
+            // HTTP keep-alive and the subsequent upgrade share one TCP socket.
+            for path in ["/connections", "/connections?inspect=1"] {
+                let request = Request::get(path)
+                    .header("host", "station")
+                    .body(Empty::new())
+                    .unwrap();
+                let page = http.send_request(request).await.unwrap();
+                assert_eq!(page.status(), hyper::StatusCode::OK);
+                page.collect().await.unwrap();
+            }
+            let response = http.send_request(upgrade_request("/api")).await.unwrap();
+            assert_eq!(response.status(), hyper::StatusCode::SWITCHING_PROTOCOLS);
+            let stream = hyper::upgrade::on(response).await.unwrap();
+            let mut ws = WebSocket::after_handshake(TokioIo::new(stream), Role::Client);
+            ws.write_frame(fs_request(proto::Request::Setup { version: 1 }))
+                .await
+                .unwrap();
+            let setup = fs_response(&mut ws).await;
+            assert_eq!(
+                setup.setup().unwrap().mesh_status(),
+                proto::MeshStatus::Disabled
+            );
+            ws.write_frame(Frame::close(1000, PRIVATE_CLOSE))
+                .await
+                .unwrap();
+            assert_eq!(ws.read_frame().await.unwrap().opcode, OpCode::Close);
+            task.await.unwrap().unwrap();
+            while fs
+                .get_last_id(&fs.resolve(normfs::CONNECTIONS_QUEUE))
+                .unwrap()
+                .to_u64()
+                .unwrap()
+                < 3
+            {
+                tokio::task::yield_now().await;
+            }
+            let events = connection_events(&fs).await;
+            let [started, http, upgraded, closed] = &events[..] else {
+                panic!("expected exactly four events");
+            };
+            assert_eq!(started.active_count(), 0);
+            assert_eq!(http.kind(), Kind::Connected);
+            assert_eq!(http.service(), Service::Http);
+            assert_eq!(http.active_count(), 1);
+            assert_eq!(upgraded.kind(), Kind::Upgraded);
+            assert_eq!(upgraded.service(), Service::WebSocket);
+            assert_eq!(upgraded.active_count(), 1);
+            assert_eq!(closed.kind(), Kind::Disconnected);
+            assert_eq!(closed.service(), Service::WebSocket);
+            assert_eq!(closed.close_reason(), CloseReason::WebSocketClose);
+            assert_eq!(closed.active_count(), 0);
+            for event in [http, upgraded, closed] {
+                assert_eq!(event.startup_id(), started.startup_id());
+                assert_eq!(event.connection_id(), http.connection_id());
+                assert_eq!(event.transport(), Transport::Tcp);
+                assert_eq!(event.remote(), remote.to_string());
+                assert_eq!(event.local(), local.to_string());
+                assert!(event.peer_id().is_empty());
+            }
+            fs.close().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     #[test]
-    fn setup_deep_links_keep_the_viewer_assets_at_the_site_root() {
+    fn deep_links_keep_the_viewer_assets_at_the_site_root() {
         for (requested, expected) in [
+            ("/connections/", "/connections"),
+            ("/connections/?inspect=1", "/connections?inspect=1"),
             ("/cloud/", "/cloud"),
             ("/cloud/?resume=1", "/cloud?resume=1"),
             ("/cloud-setup/", "/cloud-setup"),

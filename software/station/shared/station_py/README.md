@@ -49,8 +49,9 @@ the next hop in `endpoint`. TCP and disconnected clients return `None`.
 
 For a restricted Station, start a persistent client first and use its
 `mesh_id` as Station's `--mesh-allow-peer` value. Protect the client state
-directory. Omitting Station's allow list gives every authenticated peer
-read and write access to all queues.
+directory. Without an allow list, every authenticated peer can read all
+queues, including connection history with peer IDs and network addresses.
+Peers can write to application queues, including command queues.
 
 ```python
 from ncmesh import MeshClient

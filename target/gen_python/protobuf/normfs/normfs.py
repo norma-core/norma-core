@@ -14,6 +14,11 @@ class OffsetType(enum.IntEnum):
     OT_ABSOLUTE = 0
     OT_SHIFT_FROM_TAIL = 1
 
+class MeshStatus(enum.IntEnum):
+    MS_UNSPECIFIED = 0
+    MS_DISABLED = 1
+    MS_ENABLED = 2
+
 class Encoding(enum.IntEnum):
     ENC_NONE = 0
     ENC_ZSTD = 1
@@ -442,6 +447,7 @@ class SetupResponse:
     instance_id_bytes: typing.Optional[bytes] = None
     instance_id: typing.Optional[bytes] = None
     mesh_peer_id: typing.Optional[bytes] = None
+    mesh_status: MeshStatus = MeshStatus(0)
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -459,6 +465,8 @@ class SetupResponse:
             bytes_len = len(self.mesh_peer_id)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
             res += 1 + bytes_len_size + bytes_len
+        if self.mesh_status != MeshStatus(0):
+            res += 1 + (((self.mesh_status.value | 1).bit_length() + 6) // 7)
         return res
 
     def encode(self) -> bytes:
@@ -479,6 +487,8 @@ class SetupResponse:
             target.append_bytes(b'\x1a', self.instance_id.encode('utf-8'))
         if self.mesh_peer_id is not None and len(self.mesh_peer_id) > 0:
             target.append_bytes(b'"', self.mesh_peer_id)
+        if self.mesh_status != MeshStatus(0):
+            target.append_int32(b'(', self.mesh_status.value)
 
 
 class SetupResponseReader:
@@ -487,6 +497,7 @@ class SetupResponseReader:
         self._instance_id_bytes: typing.Optional[memoryview] = None
         self._instance_id: typing.Optional[str] = None
         self._mesh_peer_id: typing.Optional[memoryview] = None
+        self._mesh_status: MeshStatus = MeshStatus(0)
 
         if not src:
             return
@@ -512,6 +523,10 @@ class SetupResponseReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._mesh_peer_id = result.value
+                case 5:
+                    result = self._buf.read_int32(offset)
+                    offset += result.size
+                    self._mesh_status = MeshStatus(result.value)
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -526,6 +541,9 @@ class SetupResponseReader:
 
     def get_mesh_peer_id(self) -> memoryview:
         return self._mesh_peer_id if self._mesh_peer_id is not None else memoryview(b'')
+
+    def get_mesh_status(self) -> MeshStatus:
+        return self._mesh_status
 
 
 @dataclasses.dataclass

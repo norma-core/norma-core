@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from target.gen_python.protobuf.normfs.normfs_connections import EventReader, Kind, Service, Transport
+
 from .client import Client, new_station_client
 
 STATION = os.getenv("STATION_PY_BINARY")
@@ -80,6 +82,21 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await asyncio.wait_for(read.data.get(), 5))
         self.assertIsNone(read.err)
 
+    async def connection_tail(self, client, count):
+        queue = "normfs/connections"
+        read = client.read_from_tail(queue, b"\0", 1, 1, 2)
+        entry = await asyncio.wait_for(read.data.get(), 5)
+        self.assertIsNotNone(entry, str(read.err))
+        event = EventReader(entry.Data)
+        self.assertEqual(event.get_active_count(), count)
+        start = bytes(event.get_startup_id())
+        read = client.read_from_offset(queue, start, 1, 1, 2)
+        first = await asyncio.wait_for(read.data.get(), 5)
+        self.assertIsNotNone(first, str(read.err))
+        self.assertEqual(bytes(first.ID.ID), start)
+        self.assertEqual(EventReader(first.Data).get_kind(), Kind.CK_STARTED)
+        return event
+
     async def test_tcp(self):
         await self.start()
         async with await new_station_client(self.tcp, LOG) as tcp:
@@ -87,6 +104,10 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await tcp.mesh_status())
             self.assertEqual("ncmesh://" + tcp.mesh_peer_id, self.address)
             await self.round_trip(tcp, tcp)
+            event = await self.connection_tail(tcp, 1)
+            self.assertEqual(event.get_kind(), Kind.CK_CONNECTED)
+            self.assertEqual(event.get_service(), Service.CS_NORMFS)
+            self.assertEqual(event.get_path().get_transport(), Transport.CT_TCP)
 
     @unittest.skipUnless(HAS_MESH, "install the ncmesh Python package")
     async def test_direct_and_tcp_share_queues(self):
@@ -100,6 +121,10 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status.mesh_id, direct.mesh_peer_id)
                 await self.round_trip(direct, tcp)
                 await self.round_trip(tcp, direct)
+                # The TCP socket, Mesh session and its queue stream count separately.
+                for client in (tcp, direct):
+                    event = await self.connection_tail(client, 3)
+                    self.assertEqual(event.get_path().get_transport(), Transport.CT_DIRECT_UDP)
 
     @unittest.skipUnless(HAS_MESH, "install the ncmesh Python package")
     async def test_relay_only_and_reusable_identity(self):
@@ -117,4 +142,6 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                     status = await client.mesh_status()
                     self.assertEqual(status.transport, "relay-udp")
                     self.assertEqual(status.endpoint, self.relay)
+                    event = await self.connection_tail(client, 2)
+                    self.assertEqual(event.get_path().get_transport(), Transport.CT_RELAY_UDP)
                     await self.round_trip(client, client)

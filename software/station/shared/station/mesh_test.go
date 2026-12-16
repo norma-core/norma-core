@@ -3,9 +3,9 @@ package station
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	ncmesh "github.com/norma-core/ncmesh/src/shared/meshgo"
+	pb "github.com/norma-core/normfs/normfs_go/pb/normfs"
 )
 
 func TestMeshAddressRejectsHints(t *testing.T) {
@@ -86,31 +87,59 @@ func launchStation(t *testing.T, mesh bool) (tcp, web, address, udp, relay strin
 	return
 }
 
-func checkViewerAddress(t *testing.T, web, address string) {
+func checkSetup(t *testing.T, tcp, address string) {
 	t.Helper()
-	response, err := (&http.Client{Timeout: 3 * time.Second}).Get("http://" + web + "/api/mesh-address")
+	conn, err := net.DialTimeout("tcp", tcp, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
-	status := http.StatusOK
-	if address == "" {
-		status = http.StatusNoContent
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	body, err := io.ReadAll(response.Body)
-	if err != nil || response.StatusCode != status || string(body) != address || response.Header.Get("Cache-Control") != "no-store" {
-		t.Fatalf("Viewer returned %s %q: %v", response.Status, body, err)
+	request := (&pb.ClientRequest{Setup: &pb.SetupRequest{Version: 1}}).Marshal()
+	frame := binary.LittleEndian.AppendUint64(nil, uint64(len(request)))
+	if _, err := conn.Write(append(frame, request...)); err != nil {
+		t.Fatal(err)
+	}
+	var length uint64
+	if err := binary.Read(conn, binary.LittleEndian, &length); err != nil {
+		t.Fatal(err)
+	}
+	if length > 4096 {
+		t.Fatalf("unexpected setup frame length %d", length)
+	}
+	body := make([]byte, length)
+	if _, err := io.ReadFull(conn, body); err != nil {
+		t.Fatal(err)
+	}
+	var response pb.ServerResponseReader
+	if err := response.Unmarshal(body); err != nil {
+		t.Fatal(err)
+	}
+	setup := response.GetSetup()
+	if setup == nil || setup.GetVersion() != 1 || len(setup.GetMeshPeerId()) != len(ncmesh.ID{}) {
+		t.Fatal("expected a version 1 setup with a Mesh ID")
+	}
+	want := pb.MeshStatus_MS_ENABLED
+	if address == "" {
+		want = pb.MeshStatus_MS_DISABLED
+	} else if ncmesh.ID(setup.GetMeshPeerId()).Address() != address {
+		t.Fatal("setup Mesh ID disagrees with Station's advertised address")
+	}
+	if setup.GetMeshStatus() != want {
+		t.Fatalf("setup reported %s, want %s", setup.GetMeshStatus(), want)
 	}
 }
 
-func TestViewerHidesDisabledMesh(t *testing.T) {
-	_, web, _, _, _ := launchStation(t, false)
-	checkViewerAddress(t, web, "")
+func TestSetupReportsDisabledMesh(t *testing.T) {
+	tcp, _, _, _, _ := launchStation(t, false)
+	checkSetup(t, tcp, "")
 }
 
 func TestMeshAndTCPShareStationQueues(t *testing.T) {
-	tcp, web, address, udp, relay := launchStation(t, true)
-	checkViewerAddress(t, web, address)
+	tcp, _, address, udp, relay := launchStation(t, true)
+	checkSetup(t, tcp, address)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	reader, err := NewStationClient(tcp)

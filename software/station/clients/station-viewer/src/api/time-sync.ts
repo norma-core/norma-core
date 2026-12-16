@@ -27,6 +27,12 @@ class TimeSyncManager {
     syncCount: 0,
   };
 
+  private localOffsetMs = 0;
+
+  public stationTimeMs(): number {
+    return Math.round(Date.now() + this.localOffsetMs);
+  }
+
   private syncInterval: number | null = null;
   private readonly SYNC_INTERVAL_MS = 1000; // 1 second
   private sendPingRequest: ((request: normfs.IPingRequest) => void) | null = null;
@@ -45,6 +51,7 @@ class TimeSyncManager {
    */
   public stop(): void {
     this.stopPeriodicSync();
+    this.localOffsetMs = 0;
     this.state.isActive = false;
   }
 
@@ -148,6 +155,7 @@ class TimeSyncManager {
     const serverMonotonicNs = monotonicStampLong.toNumber();
     const estimatedClientTimeWhenServerProcessed = requestTimestampMs + (this.state.pingTimeMs / 2);
     const estimatedClientTimeNs = estimatedClientTimeWhenServerProcessed * 1_000_000;
+    this.localOffsetMs = localStampLong.toNumber() / 1_000_000 - estimatedClientTimeWhenServerProcessed;
 
     this.state.timeAdjustmentNs = serverMonotonicNs - estimatedClientTimeNs;
     this.state.syncCount++;

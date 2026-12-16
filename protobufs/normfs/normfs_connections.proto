@@ -1,0 +1,102 @@
+syntax = "proto3";
+
+package normfs.connections;
+
+// One record per change in <instance>/normfs/connections. A connection_id
+// joins the open, any changes and the close. A reconnect gets a fresh ID.
+// Read the tail for active_count and startup_id. Subscribe at that
+// absolute ID to replay this run. Clear all state on CK_STARTED. Remove
+// closed IDs on CK_DISCONNECTED and upsert the other connection events.
+enum Kind {
+    CK_UNSPECIFIED  = 0;
+    CK_CONNECTED    = 1;
+    CK_DISCONNECTED = 2;
+    CK_PATH_CHANGED = 3;
+    CK_UPGRADED     = 4;
+    CK_STATUS       = 5; // report a changed measurement on the same path
+    CK_STARTED      = 6; // new server run, clear all connection state before replaying later events
+}
+
+// A Mesh session can carry several simultaneous streams. A Viewer stream
+// starts with HTTP and keeps its ID when it upgrades to a queue WebSocket.
+enum Service {
+    CS_UNSPECIFIED  = 0;
+    CS_MESH_SESSION = 1;
+    CS_NORMFS       = 2;
+    CS_HTTP         = 3;
+    CS_WEBSOCKET    = 4;
+}
+
+// The link at the receiving server. TCP alone denotes a plain socket.
+// A missing relay report does not imply a direct path.
+enum Transport {
+    CT_UNKNOWN    = 0;
+    CT_TCP        = 1;
+    CT_DIRECT_UDP = 2;
+    CT_RELAY_UDP  = 3;
+    CT_RELAY_TCP  = 4;
+}
+
+// Distinguish an unanswered probe from a fast round trip and an unmeasured
+// route. A timeout still updates the loss estimate.
+enum Probe {
+    CP_UNSAMPLED = 0;
+    CP_REPLY     = 1;
+    CP_TIMEOUT   = 2;
+}
+
+// Most recent round-trip measurement of the selected path. Absent when
+// the peer has no competing route or has not completed a probe pair.
+message Measurement {
+    Probe  probe   = 1;
+    uint64 rtt_ms  = 2; // CP_REPLY only
+    uint32 loss_bp = 3; // smoothed round-trip probe loss in basis points
+}
+
+// A Mesh peer can send an application-defined close code. A missing
+// close frame alone cannot distinguish a network failure from a crash.
+enum CloseReason {
+    CR_UNSPECIFIED     = 0;
+    CR_PEER_CLOSED     = 1;
+    CR_SERVER_STOPPED  = 2;
+    CR_END_OF_STREAM   = 3;
+    CR_IO_ERROR        = 4;
+    CR_PROTOCOL_ERROR  = 5;
+    CR_TIMED_OUT       = 6;
+    CR_WEBSOCKET_CLOSE = 7;
+}
+
+// Last observed inbound path. An address is a numeric host and port,
+// with brackets around IPv6. Only the endpoints authenticate each other.
+// via lists up to four 8-byte relay IDs from peer to server. An empty
+// list on a relayed path means the report was unavailable. Bit i of
+// tcp_mask marks TCP into relay i, counting from the least significant bit.
+message Path {
+    Transport transport = 1;
+    string    remote    = 2; // peer socket for direct traffic, nearest relay otherwise
+    string    local     = 3; // local listener, when available
+    bytes     peer_id   = 4; // authenticated remote Mesh ID, 48 bytes, absent on plain TCP
+    bytes     local_id  = 5; // receiving Mesh ID, 48 bytes
+    bytes     via       = 6;
+    uint32    tcp_mask  = 7;
+}
+
+// Each record stands alone, including the final path on disconnect. No
+// credentials, circuit tokens, URLs or application payloads are included.
+// CK_STARTED points to its own queue entry and has no connection_id.
+// All other events identify one session, stream or socket.
+message Event {
+    Kind        kind           = 1;
+    bytes       connection_id  = 2; // 16 bytes, unique within this instance
+    uint64      local_stamp_ns = 3; // Unix time of this event in nanoseconds
+    uint64      duration_ns    = 4; // elapsed monotonic time since connection
+    Service     service        = 5;
+    uint64      stream_id      = 6; // Mesh streams only
+    uint32      virtual_port   = 7; // zero for a session or plain socket
+    Path        path           = 8;
+    Measurement measurement    = 9;
+    CloseReason close_reason   = 10; // only on CK_DISCONNECTED
+    uint32      peer_code      = 11; // byte supplied by a Mesh peer for CR_PEER_CLOSED, including zero
+    uint32      active_count   = 12; // open sessions, streams and sockets after this event
+    bytes       startup_id     = 13; // CK_STARTED queue ID, little-endian bytes as in normfs.Id.raw
+}

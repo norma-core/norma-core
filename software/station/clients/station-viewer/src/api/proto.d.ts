@@ -20770,6 +20770,13 @@ export namespace normfs {
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
 
+    /** MeshStatus enum. */
+    enum MeshStatus {
+        MS_UNSPECIFIED = 0,
+        MS_DISABLED = 1,
+        MS_ENABLED = 2
+    }
+
     /** Properties of a SetupResponse. */
     interface ISetupResponse {
 
@@ -20784,6 +20791,9 @@ export namespace normfs {
 
         /** SetupResponse meshPeerId */
         meshPeerId?: (Uint8Array|null);
+
+        /** SetupResponse meshStatus */
+        meshStatus?: (normfs.MeshStatus|null);
     }
 
     /** Represents a SetupResponse. */
@@ -20806,6 +20816,9 @@ export namespace normfs {
 
         /** SetupResponse meshPeerId. */
         public meshPeerId: Uint8Array;
+
+        /** SetupResponse meshStatus. */
+        public meshStatus: normfs.MeshStatus;
 
         /**
          * Creates a new SetupResponse instance using the specified properties.
@@ -21603,6 +21616,469 @@ export namespace normfs {
             DS_DISK_STORE = 2,
             DS_DISK_WAL = 3,
             DS_MEMORY = 4
+        }
+    }
+
+    /** Namespace connections. */
+    namespace connections {
+
+        /** Kind enum. */
+        enum Kind {
+            CK_UNSPECIFIED = 0,
+            CK_CONNECTED = 1,
+            CK_DISCONNECTED = 2,
+            CK_PATH_CHANGED = 3,
+            CK_UPGRADED = 4,
+            CK_STATUS = 5,
+            CK_STARTED = 6
+        }
+
+        /** Service enum. */
+        enum Service {
+            CS_UNSPECIFIED = 0,
+            CS_MESH_SESSION = 1,
+            CS_NORMFS = 2,
+            CS_HTTP = 3,
+            CS_WEBSOCKET = 4
+        }
+
+        /** Transport enum. */
+        enum Transport {
+            CT_UNKNOWN = 0,
+            CT_TCP = 1,
+            CT_DIRECT_UDP = 2,
+            CT_RELAY_UDP = 3,
+            CT_RELAY_TCP = 4
+        }
+
+        /** Probe enum. */
+        enum Probe {
+            CP_UNSAMPLED = 0,
+            CP_REPLY = 1,
+            CP_TIMEOUT = 2
+        }
+
+        /** Properties of a Measurement. */
+        interface IMeasurement {
+
+            /** Measurement probe */
+            probe?: (normfs.connections.Probe|null);
+
+            /** Measurement rttMs */
+            rttMs?: (Long|null);
+
+            /** Measurement lossBp */
+            lossBp?: (number|null);
+        }
+
+        /** Represents a Measurement. */
+        class Measurement implements IMeasurement {
+
+            /**
+             * Constructs a new Measurement.
+             * @param [properties] Properties to set
+             */
+            constructor(properties?: normfs.connections.IMeasurement);
+
+            /** Measurement probe. */
+            public probe: normfs.connections.Probe;
+
+            /** Measurement rttMs. */
+            public rttMs: Long;
+
+            /** Measurement lossBp. */
+            public lossBp: number;
+
+            /**
+             * Creates a new Measurement instance using the specified properties.
+             * @param [properties] Properties to set
+             * @returns Measurement instance
+             */
+            public static create(properties?: normfs.connections.IMeasurement): normfs.connections.Measurement;
+
+            /**
+             * Encodes the specified Measurement message. Does not implicitly {@link normfs.connections.Measurement.verify|verify} messages.
+             * @param message Measurement message or plain object to encode
+             * @param [writer] Writer to encode to
+             * @returns Writer
+             */
+            public static encode(message: normfs.connections.IMeasurement, writer?: $protobuf.Writer): $protobuf.Writer;
+
+            /**
+             * Encodes the specified Measurement message, length delimited. Does not implicitly {@link normfs.connections.Measurement.verify|verify} messages.
+             * @param message Measurement message or plain object to encode
+             * @param [writer] Writer to encode to
+             * @returns Writer
+             */
+            public static encodeDelimited(message: normfs.connections.IMeasurement, writer?: $protobuf.Writer): $protobuf.Writer;
+
+            /**
+             * Decodes a Measurement message from the specified reader or buffer.
+             * @param reader Reader or buffer to decode from
+             * @param [length] Message length if known beforehand
+             * @returns Measurement
+             * @throws {Error} If the payload is not a reader or valid buffer
+             * @throws {$protobuf.util.ProtocolError} If required fields are missing
+             */
+            public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): normfs.connections.Measurement;
+
+            /**
+             * Decodes a Measurement message from the specified reader or buffer, length delimited.
+             * @param reader Reader or buffer to decode from
+             * @returns Measurement
+             * @throws {Error} If the payload is not a reader or valid buffer
+             * @throws {$protobuf.util.ProtocolError} If required fields are missing
+             */
+            public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): normfs.connections.Measurement;
+
+            /**
+             * Verifies a Measurement message.
+             * @param message Plain object to verify
+             * @returns `null` if valid, otherwise the reason why it is not
+             */
+            public static verify(message: { [k: string]: any }): (string|null);
+
+            /**
+             * Creates a Measurement message from a plain object. Also converts values to their respective internal types.
+             * @param object Plain object
+             * @returns Measurement
+             */
+            public static fromObject(object: { [k: string]: any }): normfs.connections.Measurement;
+
+            /**
+             * Creates a plain object from a Measurement message. Also converts values to other types if specified.
+             * @param message Measurement
+             * @param [options] Conversion options
+             * @returns Plain object
+             */
+            public static toObject(message: normfs.connections.Measurement, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+            /**
+             * Converts this Measurement to JSON.
+             * @returns JSON object
+             */
+            public toJSON(): { [k: string]: any };
+
+            /**
+             * Gets the default type url for Measurement
+             * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+             * @returns The default type url
+             */
+            public static getTypeUrl(typeUrlPrefix?: string): string;
+        }
+
+        /** CloseReason enum. */
+        enum CloseReason {
+            CR_UNSPECIFIED = 0,
+            CR_PEER_CLOSED = 1,
+            CR_SERVER_STOPPED = 2,
+            CR_END_OF_STREAM = 3,
+            CR_IO_ERROR = 4,
+            CR_PROTOCOL_ERROR = 5,
+            CR_TIMED_OUT = 6,
+            CR_WEBSOCKET_CLOSE = 7
+        }
+
+        /** Properties of a Path. */
+        interface IPath {
+
+            /** Path transport */
+            transport?: (normfs.connections.Transport|null);
+
+            /** Path remote */
+            remote?: (string|null);
+
+            /** Path local */
+            local?: (string|null);
+
+            /** Path peerId */
+            peerId?: (Uint8Array|null);
+
+            /** Path localId */
+            localId?: (Uint8Array|null);
+
+            /** Path via */
+            via?: (Uint8Array|null);
+
+            /** Path tcpMask */
+            tcpMask?: (number|null);
+        }
+
+        /** Represents a Path. */
+        class Path implements IPath {
+
+            /**
+             * Constructs a new Path.
+             * @param [properties] Properties to set
+             */
+            constructor(properties?: normfs.connections.IPath);
+
+            /** Path transport. */
+            public transport: normfs.connections.Transport;
+
+            /** Path remote. */
+            public remote: string;
+
+            /** Path local. */
+            public local: string;
+
+            /** Path peerId. */
+            public peerId: Uint8Array;
+
+            /** Path localId. */
+            public localId: Uint8Array;
+
+            /** Path via. */
+            public via: Uint8Array;
+
+            /** Path tcpMask. */
+            public tcpMask: number;
+
+            /**
+             * Creates a new Path instance using the specified properties.
+             * @param [properties] Properties to set
+             * @returns Path instance
+             */
+            public static create(properties?: normfs.connections.IPath): normfs.connections.Path;
+
+            /**
+             * Encodes the specified Path message. Does not implicitly {@link normfs.connections.Path.verify|verify} messages.
+             * @param message Path message or plain object to encode
+             * @param [writer] Writer to encode to
+             * @returns Writer
+             */
+            public static encode(message: normfs.connections.IPath, writer?: $protobuf.Writer): $protobuf.Writer;
+
+            /**
+             * Encodes the specified Path message, length delimited. Does not implicitly {@link normfs.connections.Path.verify|verify} messages.
+             * @param message Path message or plain object to encode
+             * @param [writer] Writer to encode to
+             * @returns Writer
+             */
+            public static encodeDelimited(message: normfs.connections.IPath, writer?: $protobuf.Writer): $protobuf.Writer;
+
+            /**
+             * Decodes a Path message from the specified reader or buffer.
+             * @param reader Reader or buffer to decode from
+             * @param [length] Message length if known beforehand
+             * @returns Path
+             * @throws {Error} If the payload is not a reader or valid buffer
+             * @throws {$protobuf.util.ProtocolError} If required fields are missing
+             */
+            public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): normfs.connections.Path;
+
+            /**
+             * Decodes a Path message from the specified reader or buffer, length delimited.
+             * @param reader Reader or buffer to decode from
+             * @returns Path
+             * @throws {Error} If the payload is not a reader or valid buffer
+             * @throws {$protobuf.util.ProtocolError} If required fields are missing
+             */
+            public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): normfs.connections.Path;
+
+            /**
+             * Verifies a Path message.
+             * @param message Plain object to verify
+             * @returns `null` if valid, otherwise the reason why it is not
+             */
+            public static verify(message: { [k: string]: any }): (string|null);
+
+            /**
+             * Creates a Path message from a plain object. Also converts values to their respective internal types.
+             * @param object Plain object
+             * @returns Path
+             */
+            public static fromObject(object: { [k: string]: any }): normfs.connections.Path;
+
+            /**
+             * Creates a plain object from a Path message. Also converts values to other types if specified.
+             * @param message Path
+             * @param [options] Conversion options
+             * @returns Plain object
+             */
+            public static toObject(message: normfs.connections.Path, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+            /**
+             * Converts this Path to JSON.
+             * @returns JSON object
+             */
+            public toJSON(): { [k: string]: any };
+
+            /**
+             * Gets the default type url for Path
+             * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+             * @returns The default type url
+             */
+            public static getTypeUrl(typeUrlPrefix?: string): string;
+        }
+
+        /** Properties of an Event. */
+        interface IEvent {
+
+            /** Event kind */
+            kind?: (normfs.connections.Kind|null);
+
+            /** Event connectionId */
+            connectionId?: (Uint8Array|null);
+
+            /** Event localStampNs */
+            localStampNs?: (Long|null);
+
+            /** Event durationNs */
+            durationNs?: (Long|null);
+
+            /** Event service */
+            service?: (normfs.connections.Service|null);
+
+            /** Event streamId */
+            streamId?: (Long|null);
+
+            /** Event virtualPort */
+            virtualPort?: (number|null);
+
+            /** Event path */
+            path?: (normfs.connections.IPath|null);
+
+            /** Event measurement */
+            measurement?: (normfs.connections.IMeasurement|null);
+
+            /** Event closeReason */
+            closeReason?: (normfs.connections.CloseReason|null);
+
+            /** Event peerCode */
+            peerCode?: (number|null);
+
+            /** Event activeCount */
+            activeCount?: (number|null);
+
+            /** Event startupId */
+            startupId?: (Uint8Array|null);
+        }
+
+        /** Represents an Event. */
+        class Event implements IEvent {
+
+            /**
+             * Constructs a new Event.
+             * @param [properties] Properties to set
+             */
+            constructor(properties?: normfs.connections.IEvent);
+
+            /** Event kind. */
+            public kind: normfs.connections.Kind;
+
+            /** Event connectionId. */
+            public connectionId: Uint8Array;
+
+            /** Event localStampNs. */
+            public localStampNs: Long;
+
+            /** Event durationNs. */
+            public durationNs: Long;
+
+            /** Event service. */
+            public service: normfs.connections.Service;
+
+            /** Event streamId. */
+            public streamId: Long;
+
+            /** Event virtualPort. */
+            public virtualPort: number;
+
+            /** Event path. */
+            public path?: (normfs.connections.IPath|null);
+
+            /** Event measurement. */
+            public measurement?: (normfs.connections.IMeasurement|null);
+
+            /** Event closeReason. */
+            public closeReason: normfs.connections.CloseReason;
+
+            /** Event peerCode. */
+            public peerCode: number;
+
+            /** Event activeCount. */
+            public activeCount: number;
+
+            /** Event startupId. */
+            public startupId: Uint8Array;
+
+            /**
+             * Creates a new Event instance using the specified properties.
+             * @param [properties] Properties to set
+             * @returns Event instance
+             */
+            public static create(properties?: normfs.connections.IEvent): normfs.connections.Event;
+
+            /**
+             * Encodes the specified Event message. Does not implicitly {@link normfs.connections.Event.verify|verify} messages.
+             * @param message Event message or plain object to encode
+             * @param [writer] Writer to encode to
+             * @returns Writer
+             */
+            public static encode(message: normfs.connections.IEvent, writer?: $protobuf.Writer): $protobuf.Writer;
+
+            /**
+             * Encodes the specified Event message, length delimited. Does not implicitly {@link normfs.connections.Event.verify|verify} messages.
+             * @param message Event message or plain object to encode
+             * @param [writer] Writer to encode to
+             * @returns Writer
+             */
+            public static encodeDelimited(message: normfs.connections.IEvent, writer?: $protobuf.Writer): $protobuf.Writer;
+
+            /**
+             * Decodes an Event message from the specified reader or buffer.
+             * @param reader Reader or buffer to decode from
+             * @param [length] Message length if known beforehand
+             * @returns Event
+             * @throws {Error} If the payload is not a reader or valid buffer
+             * @throws {$protobuf.util.ProtocolError} If required fields are missing
+             */
+            public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): normfs.connections.Event;
+
+            /**
+             * Decodes an Event message from the specified reader or buffer, length delimited.
+             * @param reader Reader or buffer to decode from
+             * @returns Event
+             * @throws {Error} If the payload is not a reader or valid buffer
+             * @throws {$protobuf.util.ProtocolError} If required fields are missing
+             */
+            public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): normfs.connections.Event;
+
+            /**
+             * Verifies an Event message.
+             * @param message Plain object to verify
+             * @returns `null` if valid, otherwise the reason why it is not
+             */
+            public static verify(message: { [k: string]: any }): (string|null);
+
+            /**
+             * Creates an Event message from a plain object. Also converts values to their respective internal types.
+             * @param object Plain object
+             * @returns Event
+             */
+            public static fromObject(object: { [k: string]: any }): normfs.connections.Event;
+
+            /**
+             * Creates a plain object from an Event message. Also converts values to other types if specified.
+             * @param message Event
+             * @param [options] Conversion options
+             * @returns Plain object
+             */
+            public static toObject(message: normfs.connections.Event, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+            /**
+             * Converts this Event to JSON.
+             * @returns JSON object
+             */
+            public toJSON(): { [k: string]: any };
+
+            /**
+             * Gets the default type url for Event
+             * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+             * @returns The default type url
+             */
+            public static getTypeUrl(typeUrlPrefix?: string): string;
         }
     }
 }

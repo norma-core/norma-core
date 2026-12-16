@@ -156,8 +156,9 @@ from GitHub. `npm run package:dir` builds and includes the plugin.
 2. On the [Station](../../bin/station/README.md#direct-queue-access-over-mesh)
    host, set `COCKPIT_MESH_ID` to that value and run
    `station --mesh --mesh-allow-peer "$COCKPIT_MESH_ID"`.
-   **Omitting the allow list grants every authenticated Mesh peer read and
-   write access to all queues, including command queues.**
+   **Without an allow list, every authenticated Mesh peer can read all queues
+   and write to application queues, including commands.** Connection history
+   includes peer IDs and network addresses.
 3. Copy `ncmesh://<mesh-id>` from Station's log into **Station address**.
    The address contains only Station's Mesh ID.
 
