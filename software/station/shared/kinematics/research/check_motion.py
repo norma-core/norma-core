@@ -91,6 +91,8 @@ FUNCTIONS = {
     "walk_direction": WALK,
     "walk_contact": WALK,
     "walk_advance": WALK,
+    "pick_rows": MOTION,
+    "placed_side": MOTION,
     "nc_signed_upper_add": MOTION,
     "nc_place_shape": MOTION,
     "nc_pair_projection": MOTION,
@@ -147,15 +149,33 @@ CHECK_PAIR_SAMPLING = {
             "iter_rows_apart",
             "place_apart",
             "place_state",
-            "place_pick",
-            "place_vertices",
-            "place_parts_ab",
             "walk_contact_state",
         ),
     ),
     "check_pair_shapes": (
         "check_pair",
         ("place_shape_a", "place_shape_b"),
+    ),
+    "check_pair_placed": (
+        "check_pair",
+        (
+            "pair_link",
+            "place_low_cells_0",
+            "place_low_cells_1",
+            "place_low_cells",
+            "place_low_vertices",
+            "place_low_parts",
+            "place_rows_apart",
+            "side_low",
+            "side_high",
+            "side_parts",
+            "walk_shape_init",
+            "flip_index",
+            "walk_low_placed",
+            "walk_high_placed",
+            "walk_output",
+            "walk_d_apart",
+        ),
     ),
     "walk_place_sampling": (
         "walk_place",
@@ -244,6 +264,7 @@ CHECK_PAIR_SAMPLING = {
             "place_world",
             "place_link",
             "place_sample",
+            "place_world_cells",
         ),
     ),
     "walk_place_walk": (
@@ -264,8 +285,7 @@ CHECK_PAIR_SAMPLING = {
     ),
 }
 # Stated in check_pair and not proved: the call preconditions of walk_place that the
-# iteration head does not yet close, and the pair-order cases after the call with the
-# placed-shape facts that follow from them.
+# iteration head does not yet close.
 OPEN = {
     "check_pair": (
         "place_model",
@@ -274,17 +294,43 @@ OPEN = {
         "place_walk_apart",
         "place_shapes",
         "place_result",
-        "place_ab",
-        "place_ba",
-        "walk_low_placed",
-        "walk_high_placed",
-        "walk_output",
-        "walk_d_apart",
     ),
 }
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
 CONTROLS = {
+    "pick_rows_crossed": (
+        MOTION_SOURCE,
+        MOTION,
+        "pick_rows",
+        "pick_result",
+        "    if (t)\n      return y;\n    return x;\n",
+        "    if (t)\n      return x;\n    return y;\n",
+    ),
+    "placed_side_without_pose": (
+        MOTION_SOURCE,
+        MOTION,
+        "placed_side",
+        "side_placed",
+        "       placed_shape_parts((nc_shape*)s->shape) && pose_quality(&s->world);\n",
+        "       placed_shape_parts((nc_shape*)s->shape);\n",
+    ),
+    "low_rows_crossed": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "pair_link",
+        "        double (*vl)[3] = pick_rows(swapped, va, vb);\n",
+        "        double (*vl)[3] = pick_rows(swapped, vb, va);\n",
+    ),
+    "world_cells_dropped": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "side_low",
+        "    ensures place_world_cells: \\result == 1 ==> world_cells(&walk->low) && world_cells(&walk->high);\n",
+        "",
+    ),
     "walk_place_status_two": (
         MOTION_SOURCE,
         PAIR,
