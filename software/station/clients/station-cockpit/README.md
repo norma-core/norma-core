@@ -149,7 +149,10 @@ npm start
 The build pins the [ncmesh](https://github.com/norma-core/ncmesh) source
 revision and builds the addon for the host platform. Set `NCMESH_SOURCE` to
 a local Git checkout containing that revision to build without fetching it
-from GitHub. `npm run package:dir` builds and includes the plugin.
+from GitHub. On Windows, install Python and Visual Studio's Desktop
+development with C++ workload. The build uses `node-gyp` to link the Rust
+library against the pinned Electron version and downloads its headers on
+first use. `npm run package:dir` builds and includes the plugin.
 
 1. Choose **Show my Mesh ID** on the start screen. Cockpit keeps its
    identity in the app profile across restarts. Viewing the ID works offline.
