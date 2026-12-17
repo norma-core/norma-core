@@ -4,7 +4,7 @@
       "target_name": "mesh_napi",
       "win_delay_load_hook": "true",
       "libraries": [
-        "<(module_root_dir)/target/release/mesh_napi.lib",
+        "<(module_root_dir)/target/<(mesh_target)/release/mesh_napi.lib",
         "ntdll.lib",
         "userenv.lib",
         "ws2_32.lib",
