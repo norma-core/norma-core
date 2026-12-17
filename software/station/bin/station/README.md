@@ -12,6 +12,8 @@ Download pre-built binaries from the [latest release page](https://github.com/no
 - **macOS ARM64** (Apple Silicon): `station-macos-arm64.zip` - Command-line binaries archive
 - **Linux ARM64** (Raspberry Pi): `station-linux-arm64.tar.gz`
 - **Linux AMD64** (Intel/AMD): `station-linux-amd64.tar.gz`
+- **Windows x64**: `station-windows-amd64.zip` - Command-line binary
+- **Windows x64** desktop apps: `station-app-windows-amd64.exe`, `cockpit-app-windows-amd64.exe` - one file each, station inside the first; not signed, so Windows may warn about an unknown publisher
 
 **macOS Desktop App:**
 ```bash
@@ -28,6 +30,10 @@ tar -xzf station-linux-*.tar.gz
 # macOS
 unzip station-macos-arm64.zip
 ./station --web --tcp
+
+# Windows (PowerShell)
+Expand-Archive station-windows-amd64.zip .
+.\station.exe --web --tcp
 ```
 
 ## 🚀 Quick Start
@@ -302,7 +308,7 @@ asyncio.run(main())
 |----------|-------------|--------|
 | **Operating Systems** | macOS | ✅ Supported |
 |  | Linux | ✅ Supported |
-|  | Windows | 📋 Planned |
+|  | Windows | ✅ Supported |
 |  | FreeBSD | 📋 Planned |
 | **Robots & Actuators** | [SO-101 arm / ST3215 arms](../../../drivers/st3215) | ✅ Supported |
 |  | [ElRobot](../../../../hardware/elrobot/) | ✅ Supported |
@@ -764,6 +770,55 @@ NORMA_V4L2_TEST_DEVICE=/dev/video0 cargo test -p usbvideo --no-default-features 
 
 This test opens only the explicitly selected node and bypasses discovery,
 including the built-in camera filter.
+
+### Windows
+
+Windows builds use Media Foundation for USB cameras. They need Rust, Visual
+Studio Build Tools with the "Desktop development with C++" workload, CMake,
+`protoc` on `PATH`, LLVM (its libclang reads the kinematics headers) and Node 22
+or newer (tested with Build Tools 2026, Rust 1.100 and Node 24); NASM and `make`
+are not needed. With winget:
+
+```powershell
+winget install Rustlang.Rustup
+winget install Kitware.CMake
+winget install Google.Protobuf
+winget install LLVM.LLVM
+winget install OpenJS.NodeJS.LTS
+```
+
+Build the Web UI first, then station, which embeds it. In PowerShell, from the
+repository root:
+
+```powershell
+cd software\station\clients\station-viewer
+npm.cmd ci
+npm.cmd run build
+cd ..\..\..\..
+cargo build --release -p station
+```
+
+`npm.cmd` works where PowerShell's default execution policy blocks `npm.ps1`.
+Rebuild the Web UI and then station after changing the Web UI. Stop a running
+station before rebuilding, as Windows does not let Cargo replace a running
+`station.exe`.
+
+Run station from a folder holding its `station.yaml`; it keeps its data in
+`station_data` there:
+
+```powershell
+$repo = "C:\path\to\norma-core"
+& "$repo\target\release\station.exe" --tcp 127.0.0.1:8888 --web 127.0.0.1:8889
+```
+
+Then open http://127.0.0.1:8889. Without an address, `--tcp` and `--web`
+listen on every network interface, and Windows Firewall asks to allow them.
+Ctrl+C, Ctrl+Break or closing the console window stops station cleanly.
+
+USB cameras built into the computer and virtual cameras (such as Phone Link's)
+are not recorded. A camera's id names its USB controller, ports and model, for
+example `cxhc3-1.4.3-328f:0073`, and stays the same while the camera stays in
+its port.
 
 ## 📖 License
 

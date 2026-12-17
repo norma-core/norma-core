@@ -20,6 +20,7 @@
     "type-check": "svelte-check --tsconfig ./tsconfig.app.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.node.json",
     "lint": "oxlint",
     "package:dir": "npm run build:mesh && npm run build && electron-builder --dir -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false",
+    "package:win": "npm run build:mesh && npm run build && electron-builder --win portable --x64",
     "build:e2e": "vite build --config e2e/vite.mock.config.mts",
     "make:ghosts": "node scripts/make-ghosts.mjs",
     "board": "npm run build:e2e && npm run build:electron && node scripts/board.mjs",

@@ -952,8 +952,11 @@ describe('the link as an HTTP endpoint', () => {
     const first = await start(userData, 0);
     const kept = readFileSync(tokenFile(userData), 'utf8').trim();
     expect(kept).toBe(first.token);
-    expect(statSync(tokenFile(userData)).mode & 0o077).toBe(0);
-    expect(statSync(agentFile(userData)).mode & 0o077).toBe(0);
+    // Windows has no such mode bits: there the profile folder is the user's own.
+    if (process.platform !== 'win32') {
+      expect(statSync(tokenFile(userData)).mode & 0o077).toBe(0);
+      expect(statSync(agentFile(userData)).mode & 0o077).toBe(0);
+    }
     expect(JSON.parse(readFileSync(agentFile(userData), 'utf8'))).toEqual({ url: first.url, token: first.token, guide: first.guide, start: first.start, mcp: first.mcp });
     expect(first.start).toBe(`${first.url}/mcp.md`);
     expect(first.mcp).toMatchObject({ type: 'http', url: `${first.url}/mcp`, headers: { Authorization: `Bearer ${first.token}` } });

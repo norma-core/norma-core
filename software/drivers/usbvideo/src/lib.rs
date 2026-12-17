@@ -1,5 +1,8 @@
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use normfs::NormFS;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use station_iface::StationEngine;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::{path::PathBuf, sync::Arc};
 
 pub mod usbvideo_proto {
@@ -32,6 +35,9 @@ pub mod osx;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+
+#[cfg(target_os = "windows")]
+pub mod windows;
 
 /// A requested camera capture resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,8 +243,10 @@ impl Default for USBVideoConfig {
 use linux::CameraLinuxDriver as PlatformCameraDriver;
 #[cfg(target_os = "macos")]
 use osx::CameraMacDriver as PlatformCameraDriver;
+#[cfg(target_os = "windows")]
+use windows::CameraWindowsDriver as PlatformCameraDriver;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub async fn start_usbvideo<T: StationEngine>(
     normfs: Arc<NormFS>,
     station_engine: Arc<T>,
@@ -257,7 +265,7 @@ pub async fn start_usbvideo<T: StationEngine>(
     )
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub async fn start_usbvideo_with_hub<T: StationEngine>(
     normfs: Arc<NormFS>,
     station_engine: Arc<T>,

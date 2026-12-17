@@ -305,6 +305,51 @@ jobs:
           --exclude i2c-async --exclude ina226 --exclude arduino-nicla-sense-env
           --exclude hikmicro-thermal
 
+  # The only check that builds the Windows drivers when just a driver changes.
+  windows-tests:
+    name: Windows (tests)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The viewer has its own PR check; RustEmbed only needs the folder.
+      - name: Stub station-viewer dist
+        shell: bash
+        run: |
+          mkdir -p software/station/clients/station-viewer/dist
+          echo '<!doctype html>' > software/station/clients/station-viewer/dist/index.html
+
+      - name: Setup protoc
+        uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.99.0
+
+      # The runner comes with LLVM, whose libclang bindgen loads. NASM is not
+      # needed (see the station README).
+      - name: Find libclang
+        shell: bash
+        run: |
+          test -f '/c/Program Files/LLVM/bin/libclang.dll'
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: windows
+
+      # The same crates as on macOS.
+      - name: Test
+        run: >-
+          cargo test --workspace --locked --no-fail-fast
+          --exclude ov5647 --exclude libcamera-sys-static
+          --exclude i2c-async --exclude ina226 --exclude arduino-nicla-sense-env
+          --exclude hikmicro-thermal
+
   build-libcamera:
     name: Build libcamera (bookworm)
     runs-on: ubuntu-24.04-arm

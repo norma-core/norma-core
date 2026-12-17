@@ -13,7 +13,7 @@ use station_iface::StationEngine;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::RwLock;
+use tokio::sync::{watch, RwLock};
 use tokio::time::interval;
 use tokio_serial::{available_ports, SerialPortInfo, SerialPortType};
 
@@ -25,6 +25,8 @@ pub const INFERENCE_QUEUE_ID: &str = "st3215/inference";
 pub struct St3215Driver {
     com: Arc<ST3215BusCommunicator>,
     ports: Arc<RwLock<HashSet<String>>>,
+    /// True once `stop` is called.
+    stop: Arc<watch::Sender<bool>>,
 }
 
 impl St3215Driver {
@@ -115,21 +117,54 @@ impl St3215Driver {
         let bus = Self {
             com,
             ports: ports.clone(),
+            stop: Arc::new(watch::channel(false).0),
         };
 
         bus.start_worker();
         Ok(bus)
     }
 
+    /// Ends the port workers and closes their ports. Call it before NormFS
+    /// closes, so a worker stops between two requests. Returns false if a port
+    /// is still in use after `timeout`.
+    pub async fn stop(&self, timeout: Duration) -> bool {
+        self.stop.send_replace(true);
+
+        let all_done = tokio::time::timeout(timeout, async {
+            let mut poll = interval(Duration::from_millis(10));
+            while !self.ports.read().await.is_empty() {
+                poll.tick().await;
+            }
+        })
+        .await
+        .is_ok();
+
+        if all_done {
+            info!("ST3215 driver stopped");
+        } else {
+            warn!(
+                "ST3215 ports still in use after {:?}: {:?}",
+                timeout,
+                self.ports.read().await
+            );
+        }
+        all_done
+    }
+
     fn start_worker(&self) {
         let ports = self.ports.clone();
         let com = self.com.clone();
+        let stop = self.stop.clone();
 
         tokio::spawn(async move {
             let mut scan_interval = interval(Duration::from_secs(1));
-            loop {
-                Self::scan_and_update_ports(&com, &ports).await;
-                scan_interval.tick().await;
+            let mut stop_rx = stop.subscribe();
+            while !*stop_rx.borrow() {
+                Self::scan_and_update_ports(&com, &ports, &stop).await;
+                tokio::select! {
+                    _ = scan_interval.tick() => {}
+                    _ = stop_rx.changed() => {}
+                }
             }
         });
     }
@@ -137,6 +172,7 @@ impl St3215Driver {
     async fn scan_and_update_ports(
         com: &Arc<ST3215BusCommunicator>,
         ports: &Arc<RwLock<HashSet<String>>>,
+        stop: &Arc<watch::Sender<bool>>,
     ) {
         match available_ports() {
             Ok(found_ports) => {
@@ -155,12 +191,25 @@ impl St3215Driver {
                         info!("New ST3215 port detected: {}", port_name);
                         let bus_info = Self::create_bus_info(&port_info);
 
-                        match St3215Port::new(port_info.clone(), com.clone(), bus_info.clone())
-                            .await
+                        match St3215Port::new(
+                            port_info.clone(),
+                            com.clone(),
+                            bus_info.clone(),
+                            stop.clone(),
+                        )
+                        .await
                         {
                             Ok(mut port) => {
+                                {
+                                    // Under the lock `stop` reads, so it cannot miss
+                                    // this port.
+                                    let mut ports = ports.write().await;
+                                    if *stop.borrow() {
+                                        return;
+                                    }
+                                    ports.insert(port_name.clone());
+                                }
                                 Self::send_bus_connect_signal(com, &bus_info).await;
-                                ports.write().await.insert(port_name.clone());
                                 info!("Added ST3215 port to management: {}", port_name);
 
                                 let port_name_clone = port_name.clone();
@@ -176,7 +225,7 @@ impl St3215Driver {
                                     );
 
                                     debug!("Opening port: {}", port_name_clone);
-                                    match port.open().await {
+                                    match port.open(&ports_clone).await {
                                         Ok(_) => {
                                             Self::send_bus_disconnect_signal(
                                                 &com_clone,

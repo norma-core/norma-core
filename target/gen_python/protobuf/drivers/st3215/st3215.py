@@ -22,6 +22,7 @@ class ST3215SignalType(enum.IntEnum):
     ST3215_ERROR = 9
     ST3215_COMMAND_REJECTED = 11
     ST3215_COMMAND_FAILED = 12
+    ST3215_PORT_STUCK = 13
 
 class CommandResult(enum.IntEnum):
     CR_PROCESSING = 0
@@ -40,6 +41,11 @@ class AutoCalibrationState_Status(enum.IntEnum):
     DONE = 2
     FAILED = 3
     STOPPED = 4
+
+class ST3215PortStuck_Operation(enum.IntEnum):
+    PSO_UNKNOWN = 0
+    PSO_OPEN = 1
+    PSO_CLOSE = 2
 
 class ST3215Error_ServoErrorType(enum.IntEnum):
     SET_INSTRUCTION = 0
@@ -73,6 +79,7 @@ class RxEnvelope:
     data: typing.Optional[bytes] = None
     command: typing.Optional[TxEnvelope] = None
     error: typing.Optional[ST3215Error] = None
+    port_stuck: typing.Optional[ST3215PortStuck] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -100,6 +107,10 @@ class RxEnvelope:
                 res += 2 + (((size | 1).bit_length() + 6) // 7) + size
         if self.error is not None:
             size = self.error.calc_protobuf_size()
+            if size > 0:
+                res += 2 + (((size | 1).bit_length() + 6) // 7) + size
+        if self.port_stuck is not None:
+            size = self.port_stuck.calc_protobuf_size()
             if size > 0:
                 res += 2 + (((size | 1).bit_length() + 6) // 7) + size
         return res
@@ -141,6 +152,11 @@ class RxEnvelope:
             if size > 0:
                 target.append_bytes_size_with_tag(b'\x92\x03', size)
                 self.error.encode_to(target)
+        if self.port_stuck is not None:
+            size = self.port_stuck.calc_protobuf_size()
+            if size > 0:
+                target.append_bytes_size_with_tag(b'\x9a\x03', size)
+                self.port_stuck.encode_to(target)
 
 
 class RxEnvelopeReader:
@@ -154,6 +170,7 @@ class RxEnvelopeReader:
         self._data: typing.Optional[memoryview] = None
         self._command_buf: typing.Optional[memoryview] = None
         self._error_buf: typing.Optional[memoryview] = None
+        self._port_stuck_buf: typing.Optional[memoryview] = None
 
         if not src:
             return
@@ -199,6 +216,10 @@ class RxEnvelopeReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._error_buf = result.value
+                case 51:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._port_stuck_buf = result.value
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -234,6 +255,11 @@ class RxEnvelopeReader:
         if self._error_buf is not None:
             return ST3215ErrorReader(self._error_buf)
         return ST3215ErrorReader(b'')
+
+    def get_port_stuck(self) -> ST3215PortStuckReader:
+        if self._port_stuck_buf is not None:
+            return ST3215PortStuckReader(self._port_stuck_buf)
+        return ST3215PortStuckReader(b'')
 
 
 @dataclasses.dataclass
@@ -2608,6 +2634,106 @@ class MotorArcReader:
                     result.append(value_result.value)
             return result
         return []
+
+
+@dataclasses.dataclass
+class ST3215PortStuck:
+    # fields
+    operation: ST3215PortStuck_Operation = ST3215PortStuck_Operation(0)
+    waited_ms: int = 0
+    other_ports: typing.Optional[list[typing.Optional[bytes]]] = None
+    description: typing.Optional[bytes] = None
+
+    def calc_protobuf_size(self) -> int:
+        res = 0
+        if self.operation != ST3215PortStuck_Operation(0):
+            res += 1 + (((self.operation.value | 1).bit_length() + 6) // 7)
+        if self.waited_ms != 0:
+            res += 1 + gremlin.sizes.size_varint(self.waited_ms)
+        if self.other_ports:
+            for v in self.other_ports:
+                res += 1
+                if v is not None:
+                    res += (((len(v) | 1).bit_length() + 6) // 7) + len(v)
+                else:
+                    res += 1
+        if self.description is not None and len(self.description) > 0:
+            bytes_len = len(self.description)
+            bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
+            res += 1 + bytes_len_size + bytes_len
+        return res
+
+    def encode(self) -> bytes:
+        size = self.calc_protobuf_size()
+        if size == 0:
+            return b''
+        buf = bytearray(size)
+        writer = gremlin.Writer(buf)
+        self.encode_to(writer)
+        return bytes(buf)
+
+    def encode_to(self, target: typing.Union[gremlin.Writer, gremlin.StreamingWriter]):
+        if self.operation != ST3215PortStuck_Operation(0):
+            target.append_int32(b'\x08', self.operation.value)
+        if self.waited_ms != 0:
+            target.append_uint32(b'\x10', self.waited_ms)
+        if self.other_ports:
+            for v in self.other_ports:
+                if v is not None:
+                    target.append_bytes(b'\x1a', v.encode('utf-8'))
+                else:
+                    target.append_bytes_size_with_tag(b'\x1a', 0)
+        if self.description is not None and len(self.description) > 0:
+            target.append_bytes(b'"', self.description.encode('utf-8'))
+
+
+class ST3215PortStuckReader:
+    def __init__(self, src: memoryview):
+        self._operation: ST3215PortStuck_Operation = ST3215PortStuck_Operation(0)
+        self._waited_ms: int = 0
+        self._other_ports: typing.Optional[list[str]] = None
+        self._description: typing.Optional[str] = None
+
+        if not src:
+            return
+        self._buf = gremlin.Reader(src)
+        offset = 0
+        while offset < len(src):
+            tag = self._buf.read_tag_at(offset)
+            offset += tag.size
+            match tag.number:
+                case 1:
+                    result = self._buf.read_int32(offset)
+                    offset += result.size
+                    self._operation = ST3215PortStuck_Operation(result.value)
+                case 2:
+                    result = self._buf.read_uint32(offset)
+                    offset += result.size
+                    self._waited_ms = result.value
+                case 3:
+                    result =  self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    if self._other_ports is None:
+                        self._other_ports = []
+                    self._other_ports.append(result.value.tobytes().decode('utf-8'))
+                case 4:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._description = result.value.tobytes().decode('utf-8')
+                case _:
+                    offset = self._buf.skip_data(offset, tag.wire)
+
+    def get_operation(self) -> ST3215PortStuck_Operation:
+        return self._operation
+
+    def get_waited_ms(self) -> int:
+        return self._waited_ms
+
+    def get_other_ports(self) -> list[str]:
+        return self._other_ports if self._other_ports is not None else []
+
+    def get_description(self) -> str:
+        return self._description if self._description is not None else ''
 
 
 @dataclasses.dataclass

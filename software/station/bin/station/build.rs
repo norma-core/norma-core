@@ -36,7 +36,10 @@ fn build_kinematics() -> Result<()> {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     compiler.compile("station_ik");
-    println!("cargo:rustc-link-lib=m");
+    // MSVC has the math functions in its C runtime and no library of that name.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        println!("cargo:rustc-link-lib=m");
+    }
 
     bindgen::Builder::default()
         .header(header.to_string_lossy())

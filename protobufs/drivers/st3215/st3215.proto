@@ -14,6 +14,8 @@ enum ST3215SignalType {
     ST3215_ERROR                   = 9;
     ST3215_COMMAND_REJECTED        = 11;
     ST3215_COMMAND_FAILED          = 12;
+    // The port's open or close does not return, see RxEnvelope.port_stuck.
+    ST3215_PORT_STUCK              = 13;
 }
 
 message RxEnvelope {
@@ -30,6 +32,8 @@ message RxEnvelope {
     TxEnvelope command = 30;
 
     ST3215Error error = 50;
+
+    ST3215PortStuck port_stuck = 51;
 }
 
 message TxEnvelope {
@@ -232,6 +236,27 @@ message MotorArc {
     bool range_freezed = 5;
 
     repeated uint32 positions = 10;
+}
+
+// A request to the USB-serial driver that has not returned in time. Sent once
+// per stuck request. Seen on Windows with two adapters on one USB hub chip.
+message ST3215PortStuck {
+    enum Operation {
+        PSO_UNKNOWN = 0;
+        // Station keeps waiting; when the open ends after all, drives connect as usual.
+        PSO_OPEN    = 1;
+        // Station goes on without the port, which stays busy until it is replugged.
+        PSO_CLOSE   = 2;
+    }
+
+    Operation operation = 1;
+    uint32    waited_ms = 2;
+
+    // Names of the other ST3215 ports station uses, one of which may be the cause.
+    repeated string other_ports = 3;
+
+    // What happened and what to do, for people.
+    string description = 4;
 }
 
 message ST3215Error {

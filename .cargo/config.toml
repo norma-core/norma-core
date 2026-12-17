@@ -4,5 +4,10 @@
 [build]
 rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]
 
+# Runs without the Visual C++ Redistributable. These flags replace the ones
+# above, which are for ARM only.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
 [env]
 MACOSX_DEPLOYMENT_TARGET = "13.0"

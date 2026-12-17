@@ -1677,7 +1677,8 @@ export namespace st3215 {
         ST3215_COMMAND_SUCCESS = 8,
         ST3215_ERROR = 9,
         ST3215_COMMAND_REJECTED = 11,
-        ST3215_COMMAND_FAILED = 12
+        ST3215_COMMAND_FAILED = 12,
+        ST3215_PORT_STUCK = 13
     }
 
     /** Properties of a RxEnvelope. */
@@ -1709,6 +1710,9 @@ export namespace st3215 {
 
         /** RxEnvelope error */
         error?: (st3215.IST3215Error|null);
+
+        /** RxEnvelope portStuck */
+        portStuck?: (st3215.IST3215PortStuck|null);
     }
 
     /** Represents a RxEnvelope. */
@@ -1746,6 +1750,9 @@ export namespace st3215 {
 
         /** RxEnvelope error. */
         public error?: (st3215.IST3215Error|null);
+
+        /** RxEnvelope portStuck. */
+        public portStuck?: (st3215.IST3215PortStuck|null);
 
         /**
          * Creates a new RxEnvelope instance using the specified properties.
@@ -4434,6 +4441,131 @@ export namespace st3215 {
          * @returns The default type url
          */
         public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    /** Properties of a ST3215PortStuck. */
+    interface IST3215PortStuck {
+
+        /** ST3215PortStuck operation */
+        operation?: (st3215.ST3215PortStuck.Operation|null);
+
+        /** ST3215PortStuck waitedMs */
+        waitedMs?: (number|null);
+
+        /** ST3215PortStuck otherPorts */
+        otherPorts?: (string[]|null);
+
+        /** ST3215PortStuck description */
+        description?: (string|null);
+    }
+
+    /** Represents a ST3215PortStuck. */
+    class ST3215PortStuck implements IST3215PortStuck {
+
+        /**
+         * Constructs a new ST3215PortStuck.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: st3215.IST3215PortStuck);
+
+        /** ST3215PortStuck operation. */
+        public operation: st3215.ST3215PortStuck.Operation;
+
+        /** ST3215PortStuck waitedMs. */
+        public waitedMs: number;
+
+        /** ST3215PortStuck otherPorts. */
+        public otherPorts: string[];
+
+        /** ST3215PortStuck description. */
+        public description: string;
+
+        /**
+         * Creates a new ST3215PortStuck instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns ST3215PortStuck instance
+         */
+        public static create(properties?: st3215.IST3215PortStuck): st3215.ST3215PortStuck;
+
+        /**
+         * Encodes the specified ST3215PortStuck message. Does not implicitly {@link st3215.ST3215PortStuck.verify|verify} messages.
+         * @param message ST3215PortStuck message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: st3215.IST3215PortStuck, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified ST3215PortStuck message, length delimited. Does not implicitly {@link st3215.ST3215PortStuck.verify|verify} messages.
+         * @param message ST3215PortStuck message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: st3215.IST3215PortStuck, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a ST3215PortStuck message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns ST3215PortStuck
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): st3215.ST3215PortStuck;
+
+        /**
+         * Decodes a ST3215PortStuck message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns ST3215PortStuck
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): st3215.ST3215PortStuck;
+
+        /**
+         * Verifies a ST3215PortStuck message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a ST3215PortStuck message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns ST3215PortStuck
+         */
+        public static fromObject(object: { [k: string]: any }): st3215.ST3215PortStuck;
+
+        /**
+         * Creates a plain object from a ST3215PortStuck message. Also converts values to other types if specified.
+         * @param message ST3215PortStuck
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: st3215.ST3215PortStuck, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this ST3215PortStuck to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for ST3215PortStuck
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    namespace ST3215PortStuck {
+
+        /** Operation enum. */
+        enum Operation {
+            PSO_UNKNOWN = 0,
+            PSO_OPEN = 1,
+            PSO_CLOSE = 2
+        }
     }
 
     /** Properties of a ST3215Error. */
