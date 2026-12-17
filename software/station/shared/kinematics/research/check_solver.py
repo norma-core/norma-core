@@ -615,12 +615,12 @@ LEMMA_CONTROLS = {
             "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
             "      \\at(o->position_only,A) == \\at(o->position_only,B) &&\n"
             "      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n"
-            "*/\n/*@ ghost"
+            "*/\n/* The same back at an earlier state"
         ),
         (
             "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
             "      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n"
-            "*/\n/*@ ghost"
+            "*/\n/* The same back at an earlier state"
         ),
     ),
     # Two results with different statuses do not share the fact.
@@ -1202,19 +1202,19 @@ CONTROLS = {
         "    requires \\valid_read(out) && \\separated(out,w) && \\separated(out,m);",
         "    requires \\valid_read(out) && \\separated(out,m);",
     ),
-    "evaluate_frame_unseparated": (
+    "evaluate_frame_unpremised": (
         "fast_evaluate",
         "fast_evaluate_result_frame",
         "nc_solver.c",
-        "    ensures fast_evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && ",
-        "    ensures fast_evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        ",
+        "    ensures fast_evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && \\separated(r,e) && \\separated(r,m) && control_out_init{Pre}(r) &&",
+        "    ensures fast_evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && \\separated(r,e) && \\separated(r,m) &&",
     ),
-    "solve_evaluate_frame_unseparated": (
+    "solve_evaluate_frame_unpremised": (
         "solve_evaluate",
         "evaluate_result_frame",
         "nc_solver.c",
-        "    ensures evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && ",
-        "    ensures evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        ",
+        "    ensures evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && \\separated(r,e) && \\separated(r,m) && control_out_init{Pre}(r) &&",
+        "    ensures evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && \\separated(r,e) && \\separated(r,m) &&",
     ),
     "errors_cache_unrequired": (
         "evaluate_errors",
@@ -1237,12 +1237,14 @@ CONTROLS = {
         "/@ requires \\valid(w) && \\initialized(w->end.r+(0..8)) && \\initialized(w->end.p+(0..2));",
         "/@ requires \\valid(w) && \\initialized(w->end.r+(0..8));",
     ),
-    "evaluate_end_unrebuilt": (
+    # evaluate_cache itself rests on the ghost calls' postconditions; their
+    # preconditions are where a missing forward pass shows.
+    "evaluate_cache_unforwarded": (
         "evaluate",
-        "evaluate_cache",
+        "members_from_whole",
         "nc_solver.c",
-        "    /*@ ghost evaluate_whole_end(w); */\n    return valid;",
-        "    return valid;",
+        "    evaluate_forward(m, q, w);\n    /*@ ghost Forwarded: ; */",
+        "    /*@ ghost Forwarded: ; */",
     ),
     "cache_whole_unrequired": (
         "fast_cache_whole",
@@ -1296,6 +1298,38 @@ def call_closure(args, build):
     return reached
 
 
+def control_sites(functions, stages):
+    """Names of the controls whose mutation site does not occur exactly once.
+
+    Checked as fk.snapshot will see each file, before any prover runs, so that
+    a stale site fails in seconds rather than at the end of the replay.
+    """
+    paths = [*CORE.glob("src/*.[ch]"), *CORE.glob("include/*.h")]
+    bad = []
+    controls = [
+        (name, functions[function].active, mutation)
+        for name, (function, _, *mutation) in CONTROLS.items()
+        if function in functions
+    ] + [
+        (name, stages[stage][1].active, mutation)
+        for name, (stage, _, *mutation) in LEMMA_CONTROLS.items()
+    ]
+    for name, active, (file, site, _) in controls:
+        texts = [
+            fk.LEMMA.sub(
+                lambda m, active=active: (
+                    f"{m[1]}{'' if m[2] in active else 'check '}lemma {m[2]}"
+                ),
+                path.read_text(),
+            )
+            for path in paths
+            if path.name == file
+        ]
+        if len(texts) != 1 or texts[0].count(site) != 1:
+            bad.append(name)
+    return bad
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frama-c", default="frama-c")
@@ -1347,6 +1381,9 @@ def main():
     missing = reached - {*functions, *EXTERNAL}
     if missing:
         raise ValueError(f"No recipe for {sorted(missing)}")
+    bad = control_sites(functions, stages)
+    if bad:
+        raise ValueError(f"Control site missing or repeated: {bad}")
     if args.only:
         functions = {name: functions[name] for name in args.only}
     if args.functions:

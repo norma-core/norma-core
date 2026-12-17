@@ -1831,7 +1831,7 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
 
 /* forward states initialization over whole objects; its readers need members. */
 /*@ ghost
-/@ requires \valid(w) && \initialized(&w->end);
+/@ requires members_from_whole: \valid(w) && \initialized(&w->end);
    terminates \true; exits \false;
    assigns \nothing;
    ensures members_end: \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
