@@ -40,7 +40,7 @@ Expand-Archive station-windows-amd64.zip .
 **Linux Desktop Apps:**
 ```bash
 chmod +x station-app-linux-amd64.AppImage
-./station-app-linux-amd64.AppImage   # needs FUSE 2 (libfuse2); without it, add --appimage-extract-and-run
+./station-app-linux-amd64.AppImage   # needs fuse3, which Ubuntu Desktop has; without it, add --appimage-extract-and-run
 ```
 
 ## 🚀 Quick Start
