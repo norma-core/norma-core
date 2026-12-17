@@ -42,7 +42,7 @@
     "@types/nosleep.js": "^0.10.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^5.2.0",
+    "@vitejs/plugin-react": "^6.3.0",
     "cross-env": "^10.1.0",
     "happy-dom": "21.0.4",
     "oxlint": "^1.61.0",
