@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
 use mesh_netlab::fault::install_host_firewall;
-use mesh_netlab::{Checks, Kind, Node, NodeArgs, PairOpts, Path, Plan, SiteOpts, World};
+use mesh_netlab::{Checks, Kind, Node, NodeArgs, PairOpts, Path, Plan, SiteOpts, Transport, World};
 use patchbay::Ipv4Net;
 
 #[ctor::ctor(unsafe)]
@@ -552,28 +552,50 @@ impl Trio {
         checks.check("hub hears hard", self.hub.wait_message("from-hard").await);
         checks.check("easy hears hub", self.easy.wait_message("from-hub").await);
         checks.check("hard hears hub", self.hard.wait_message("from-hub").await);
-        let per_peer = self.hub.peer_transports();
-        let mut finals: Vec<Path> = per_peer
-            .iter()
-            .filter_map(|seen| seen.last().map(|t| t.path(Ipv4Addr::UNSPECIFIED)))
-            .collect();
-        finals.sort_by_key(|path| path.tier());
-        checks.require(finals == [Path::Direct, Path::Relay], || {
-            format!(
-                "hub should be direct to one peer and relayed to the other, per-peer transports={per_peer:?}"
-            )
-        });
-        for seen in &per_peer {
-            let downgrades = seen
-                .windows(2)
-                .filter(|pair| {
-                    pair[1].path(Ipv4Addr::UNSPECIFIED).tier()
-                        > pair[0].path(Ipv4Addr::UNSPECIFIED).tier()
-                })
-                .count();
-            checks.require(downgrades == 0, || {
-                format!("hub downgraded a peer path {downgrades} time(s) with no network change: {seen:?}")
+        for (name, node, want) in [
+            ("peer-easy", &self.easy, Path::Direct),
+            ("peer-hard", &self.hard, Path::Relay),
+        ] {
+            let seen = self.hub_history(checks, node);
+            let tiers: Vec<u8> = seen
+                .iter()
+                .map(|t| t.path(Ipv4Addr::UNSPECIFIED).tier())
+                .collect();
+            let last = seen.last().map(|t| t.path(Ipv4Addr::UNSPECIFIED));
+            checks.require(last == Some(want), || {
+                format!("hub's path to {name} is {last:?}, expected {want}: {seen:?}")
             });
+            let downgrades = tiers.windows(2).filter(|pair| pair[1] > pair[0]).count();
+            checks.require(downgrades == 0, || {
+                format!(
+                    "hub downgraded its path to {name} {downgrades} time(s) with no network change: {seen:?}"
+                )
+            });
+            let churn = tiers.windows(2).filter(|pair| pair[1] == pair[0]).count();
+            checks.require(churn == 0, || {
+                format!(
+                    "hub migrated its path to {name} {churn} time(s) within the same tier with no network change: {seen:?}"
+                )
+            });
+        }
+        for (what, node) in [
+            ("peer-easy churn", &self.easy),
+            ("peer-hard churn", &self.hard),
+        ] {
+            checks.check(what, node.assert_no_churn(self.ip_hub));
+        }
+        for node in [&self.hub, &self.easy, &self.hard] {
+            checks.check("tcp relay", node.assert_no_tcp_relay());
+        }
+    }
+
+    fn hub_history(&self, checks: &mut Checks, node: &Node) -> Vec<Transport> {
+        match node.node_id() {
+            Ok(id) => self.hub.peer_history(&id),
+            Err(err) => {
+                checks.check("node id", Err(err));
+                Vec::new()
+            }
         }
     }
 
@@ -659,6 +681,8 @@ async fn losing_one_peer_does_not_disturb_the_other() -> Result<()> {
     let mut checks = Checks::new();
     trio.check_settled(&mut checks).await;
     let moves = trio.easy.transport_count();
+    let hub_before = trio.hub_history(&mut checks, &trio.easy);
+    let sessions = trio.hub.connect_count();
     trio.hard.kill();
     let start = Instant::now();
     tokio::time::sleep(Duration::from_secs(25)).await;
@@ -673,5 +697,20 @@ async fn losing_one_peer_does_not_disturb_the_other() -> Result<()> {
         )
     });
     checks.check("peer-easy session", trio.easy.assert_single_session());
+    let hub_after = trio.hub_history(&mut checks, &trio.easy);
+    checks.require(hub_after == hub_before, || {
+        format!(
+            "hub changed its path to peer-easy after the other peer died: before={hub_before:?} after={hub_after:?}"
+        )
+    });
+    checks.require(trio.hub.connect_count() == sessions, || {
+        format!(
+            "hub opened {} new session(s) after one peer died",
+            trio.hub.connect_count().saturating_sub(sessions)
+        )
+    });
+    for node in [&trio.hub, &trio.easy] {
+        checks.check("tcp relay", node.assert_no_tcp_relay());
+    }
     trio.finish(checks, &[&trio.hub, &trio.easy]).await
 }

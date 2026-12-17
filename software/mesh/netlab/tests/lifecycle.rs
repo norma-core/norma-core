@@ -31,6 +31,7 @@ struct Case {
     graceful: bool,
     relay_down: bool,
     invite: bool,
+    forget_invite: bool,
 }
 
 impl Case {
@@ -44,6 +45,7 @@ impl Case {
             graceful: false,
             relay_down: false,
             invite: false,
+            forget_invite: false,
         }
     }
 }
@@ -106,9 +108,32 @@ async fn check_resumed(
         });
         if side.restarted {
             checks.check(what, side.node.assert_no_downgrades(side.peer_ip));
+            checks.check(what, side.node.assert_no_churn(side.peer_ip));
             if want != Path::RelayTcp {
                 checks.check(what, side.node.assert_no_tcp_relay());
             }
+        } else {
+            let steps = side.node.steps_since(since, side.peer_ip);
+            checks.require(steps.downgrades <= 1, || {
+                format!(
+                    "{what}: {name} downgraded its path {} time(s) while its peer restarted (one fallback is expected); transports={:?}",
+                    steps.downgrades,
+                    side.node.transports()
+                )
+            });
+            checks.require(steps.churn == 0, || {
+                format!(
+                    "{what}: {name} migrated {} time(s) within the same tier while its peer restarted; transports={:?}",
+                    steps.churn,
+                    side.node.transports()
+                )
+            });
+            checks.require(want == Path::RelayTcp || !steps.tcp_relay, || {
+                format!(
+                    "{what}: {name} used the TCP relay while its peer restarted although its network does not block UDP; transports={:?}",
+                    side.node.transports()
+                )
+            });
         }
         checks.check(what, side.node.check_health().await);
         checks.check(what, side.node.assert_no_errors());
@@ -128,8 +153,30 @@ fn report(checks: Checks, a: &Node, b: &Node) -> Result<()> {
     Ok(())
 }
 
-async fn stop_and_restart(node: Node, graceful: bool, checks: &mut Checks) -> Result<Node> {
-    if graceful {
+fn without_invite(uri: &str) -> String {
+    let (rest, fragment) = match uri.split_once('#') {
+        Some((rest, fragment)) => (rest, Some(fragment)),
+        None => (uri, None),
+    };
+    let (base, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|param| !param.is_empty() && !param.starts_with("invite="))
+        .collect();
+    let mut out = base.to_string();
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
+}
+
+async fn stop_and_restart(node: Node, case: &Case, checks: &mut Checks) -> Result<Node> {
+    if case.graceful {
         let name = node.dev.name().to_string();
         match node.terminate().await {
             Ok(status) => checks.require(status.success(), || {
@@ -138,7 +185,24 @@ async fn stop_and_restart(node: Node, graceful: bool, checks: &mut Checks) -> Re
             Err(err) => checks.check("stops on SIGTERM", Err(err)),
         }
     }
-    node.restart().await
+    if !case.forget_invite {
+        return node.restart().await;
+    }
+    let name = node.dev.name().to_string();
+    let mut stripped = false;
+    let node = node
+        .restart_with(|args| {
+            if let Some(uri) = &args.connect {
+                let plain = without_invite(uri);
+                stripped = plain != *uri;
+                args.connect = Some(plain);
+            }
+        })
+        .await?;
+    checks.require(stripped, || {
+        format!("{name} had no invite in its dial address, so nothing was forgotten")
+    });
+    Ok(node)
 }
 
 async fn restart_case(case: Case) -> Result<()> {
@@ -167,10 +231,10 @@ async fn restart_case(case: Case) -> Result<()> {
     let restart_a = case.who != Who::Dialer;
     let restart_b = case.who != Who::Listener;
     if restart_a {
-        a = stop_and_restart(a, case.graceful, &mut checks).await?;
+        a = stop_and_restart(a, &case, &mut checks).await?;
     }
     if restart_b {
-        b = stop_and_restart(b, case.graceful, &mut checks).await?;
+        b = stop_and_restart(b, &case, &mut checks).await?;
     }
     let since = if restart_a {
         a.started_at()
@@ -317,6 +381,40 @@ async fn restart_after_invite_enrolment_reconnects() -> Result<()> {
             Who::Dialer,
         )
     })
+    .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn restart_without_invite_reconnects_from_stored_keys() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    restart_case(Case {
+        invite: true,
+        forget_invite: true,
+        ..Case::new(
+            "restart_without_invite_reconnects_from_stored_keys",
+            Kind::Easy,
+            Kind::Easy,
+            Path::Direct,
+            Who::Dialer,
+        )
+    })
+    .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn restart_tcp_relayed_dialer_reconnects() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    restart_case(Case::new(
+        "restart_tcp_relayed_dialer_reconnects",
+        Kind::UdpBlocked,
+        Kind::UdpBlocked,
+        Path::RelayTcp,
+        Who::Dialer,
+    ))
     .await
 }
 

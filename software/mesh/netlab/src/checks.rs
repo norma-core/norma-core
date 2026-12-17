@@ -12,13 +12,19 @@ impl Checks {
 
     pub fn check(&mut self, what: &str, result: Result<()>) {
         if let Err(err) = result {
-            self.failures.push(format!("{what}: {err}"));
+            self.push(format!("{what}: {err}"));
         }
     }
 
     pub fn require(&mut self, ok: bool, message: impl FnOnce() -> String) {
         if !ok {
-            self.failures.push(message());
+            self.push(message());
+        }
+    }
+
+    fn push(&mut self, failure: String) {
+        if !self.failures.contains(&failure) {
+            self.failures.push(failure);
         }
     }
 

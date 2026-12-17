@@ -121,6 +121,7 @@ struct ProcState {
     lines: Vec<String>,
     invite: Option<String>,
     transports: Vec<(Transport, Instant)>,
+    connect_marks: Vec<usize>,
     connects: usize,
     messages: HashMap<String, Vec<Instant>>,
     closed: Vec<String>,
@@ -173,6 +174,8 @@ fn spawn_readers(
                         }
                         Ok(Some(Event::Connected(t))) => {
                             guard.connects += 1;
+                            let mark = guard.transports.len();
+                            guard.connect_marks.push(mark);
                             guard.transports.push((t, Instant::now()));
                             record_peer(&mut guard, &line, t);
                         }
@@ -371,6 +374,13 @@ impl Relay {
     pub fn output(&self) -> String {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).tail()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Steps {
+    pub downgrades: usize,
+    pub churn: usize,
+    pub tcp_relay: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -768,6 +778,60 @@ impl Node {
             .count()
     }
 
+    pub fn steps_since(&self, since: Instant, peer_lan_ip: Ipv4Addr) -> Steps {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut steps = Steps {
+            downgrades: 0,
+            churn: 0,
+            tcp_relay: false,
+        };
+        for (index, (transport, at)) in guard.transports.iter().enumerate() {
+            if *at < since {
+                continue;
+            }
+            if matches!(transport, Transport::RelayedTcp(_)) {
+                steps.tcp_relay = true;
+            }
+            let Some((previous, _)) = index.checked_sub(1).and_then(|i| guard.transports.get(i))
+            else {
+                continue;
+            };
+            let from = previous.path(peer_lan_ip).tier();
+            let to = transport.path(peer_lan_ip).tier();
+            if to > from {
+                steps.downgrades += 1;
+            } else if to == from && !guard.connect_marks.contains(&index) {
+                steps.churn += 1;
+            }
+        }
+        steps
+    }
+
+    pub fn node_id(&self) -> Result<String> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .lines
+            .iter()
+            .filter(|line| line.contains("shareable="))
+            .find_map(|line| {
+                let mut tokens = line.split_whitespace();
+                tokens.find(|token| *token == "mesh-node")?;
+                tokens.next().map(str::to_string)
+            })
+            .ok_or_else(|| anyhow!("{} did not log its node id", self.dev.name()))
+    }
+
+    pub fn peer_history(&self, peer_id: &str) -> Vec<Transport> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .peers
+            .iter()
+            .find(|(id, _)| id == peer_id)
+            .map(|(_, seen)| seen.clone())
+            .unwrap_or_default()
+    }
+
     pub fn connect_count(&self) -> usize {
         self.state
             .lock()
@@ -1020,11 +1084,16 @@ impl Node {
         }
     }
 
-    pub async fn restart(mut self) -> Result<Node> {
+    pub async fn restart(self) -> Result<Node> {
+        self.restart_with(|_| {}).await
+    }
+
+    pub async fn restart_with(mut self, edit: impl FnOnce(&mut NodeArgs)) -> Result<Node> {
         self.child.kill();
         tokio::time::sleep(Duration::from_millis(150)).await;
         let dev = self.dev.clone();
-        let args = self.args.clone();
+        let mut args = self.args.clone();
+        edit(&mut args);
         let state_path = self.state_path.clone();
         let owned = self.owned_state.take();
         drop(self);

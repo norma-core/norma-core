@@ -116,14 +116,15 @@ async fn cut_then_restore_returns_to_direct() -> Result<()> {
         "both sides return to direct after the cut is lifted",
         pair.reach_within(Path::Direct, DIRECT_RETURN).await,
     );
-    pair.check_flows(
+    pair.observe_since(
         &mut checks,
         "while returning to direct",
         restored,
-        Instant::now(),
+        SECOND,
         0.9,
         SECOND,
-    );
+    )
+    .await;
     pair.hold_from(&mut checks, "after returning to direct", SETTLE_WINDOW)
         .await;
     pair.check_sessions(&mut checks, "session survives cut and restore");
@@ -567,14 +568,15 @@ async fn udp_block_then_unblock_mid_session() -> Result<()> {
         "both sides return to direct after UDP is allowed again",
         pair.reach_within(Path::Direct, DIRECT_RETURN).await,
     );
-    pair.check_flows(
+    pair.observe_since(
         &mut checks,
         "while returning from the TCP relay",
         unblocked,
-        Instant::now().max(unblocked + SECOND),
+        SECOND,
         0.9,
         SECOND,
-    );
+    )
+    .await;
     pair.hold_from(&mut checks, "after UDP is allowed again", SETTLE_WINDOW)
         .await;
     pair.check_sessions(&mut checks, "session survives a UDP block");
@@ -614,18 +616,13 @@ async fn one_way_udp_blackhole_falls_back() -> Result<()> {
     pair.finish(checks).await
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn nat_rebinding_keeps_session() -> Result<()> {
-    if !mesh_netlab::enabled() {
-        return Ok(());
-    }
-    let pair = Plan::new("nat_rebinding_keeps_session", Kind::Public, Kind::Hard)
+async fn nat_rebinding(label: &str, kind_a: Kind, want: Path) -> Result<()> {
+    let pair = Plan::new(label, kind_a, Kind::Hard)
         .await?
         .connect(fast())
         .await?;
     let mut checks = Checks::new();
-    pair.settle_on(&mut checks, Path::Direct, Path::Direct)
-        .await?;
+    pair.settle_on(&mut checks, want, want).await?;
     let before = pair.a.transports().last().copied();
     pair.site_b.router.flush_nat_state().await?;
     let rebound = Instant::now();
@@ -639,19 +636,55 @@ async fn nat_rebinding_keeps_session() -> Result<()> {
     )
     .await;
     checks.check(
-        "both sides are direct again",
-        pair.reach_within(Path::Direct, DIRECT_RETURN).await,
+        "both sides are on the expected path again",
+        pair.reach_within(want, DIRECT_RETURN).await,
     );
-    checks.require(pair.a.transports().last().copied() != before, || {
-        format!(
-            "peer-a still reports the address peer-b had before the NAT rebinding: {:?}",
-            pair.a.transports()
-        )
-    });
+    if want == Path::Direct {
+        checks.require(pair.a.transports().last().copied() != before, || {
+            format!(
+                "peer-a still reports the address peer-b had before the NAT rebinding: {:?}",
+                pair.a.transports()
+            )
+        });
+    }
     pair.hold_from(&mut checks, "after the NAT rebinding", SETTLE_WINDOW)
         .await;
     pair.check_sessions(&mut checks, "session survives a NAT rebinding");
     pair.finish(checks).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nat_rebinding_keeps_session() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    nat_rebinding("nat_rebinding_keeps_session", Kind::Public, Path::Direct).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nat_rebinding_behind_two_nats_keeps_session() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    nat_rebinding(
+        "nat_rebinding_behind_two_nats_keeps_session",
+        Kind::EasyAf,
+        Path::Direct,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nat_rebinding_keeps_relayed_session() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    nat_rebinding(
+        "nat_rebinding_keeps_relayed_session",
+        Kind::Hard,
+        Path::Relay,
+    )
+    .await
 }
 
 async fn impaired_direct_pair(label: &str, link: LinkCondition) -> Result<Pair> {

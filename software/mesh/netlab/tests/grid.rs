@@ -114,8 +114,12 @@ async fn run_pair(a: Kind, b: Kind) -> Result<PairPaths> {
         notes.push("dialer used tcp relay".to_string());
     }
     let errors = pair.a.errors().len() + pair.b.errors().len();
-    if errors > 0 || pair.world.relay.check_health().is_err() {
+    if errors > 0 {
         notes.push(format!("error lines {errors}"));
+    }
+    if let Err(err) = pair.world.relay.check_health() {
+        eprintln!("grid ({}, {}) relay: {err}", a.name(), b.name());
+        notes.push("relay failed".to_string());
     }
     Ok(PairPaths {
         path_a,

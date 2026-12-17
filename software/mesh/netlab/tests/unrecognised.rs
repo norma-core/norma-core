@@ -11,6 +11,31 @@ fn init() {
     mesh_netlab::init();
 }
 
+struct NodeBinary {
+    previous: Option<std::ffi::OsString>,
+}
+
+impl NodeBinary {
+    fn set(path: &std::path::Path) -> Self {
+        let previous = std::env::var_os("MESH_NODE_BIN");
+        unsafe {
+            std::env::set_var("MESH_NODE_BIN", path);
+        }
+        Self { previous }
+    }
+}
+
+impl Drop for NodeBinary {
+    fn drop(&mut self) {
+        unsafe {
+            match &self.previous {
+                Some(value) => std::env::set_var("MESH_NODE_BIN", value),
+                None => std::env::remove_var("MESH_NODE_BIN"),
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn unknown_transport_line_fails_the_wait_and_names_the_line() -> Result<()> {
     if !mesh_netlab::enabled() {
@@ -24,9 +49,7 @@ async fn unknown_transport_line_fails_the_wait_and_names_the_line() -> Result<()
     let line = "CONNECTED peer=abc transport=Teleport(192.0.2.1:9)";
     std::fs::write(&fake, format!("#!/bin/sh\necho '{line}'\nsleep 30\n"))?;
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))?;
-    unsafe {
-        std::env::set_var("MESH_NODE_BIN", &fake);
-    }
+    let _binary = NodeBinary::set(&fake);
     let node = Node::start(
         &dev,
         dir.path(),

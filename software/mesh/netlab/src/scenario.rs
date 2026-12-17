@@ -223,6 +223,7 @@ impl Pair {
         loop {
             self.a.check_health().await?;
             self.b.check_health().await?;
+            self.world.relay.check_health()?;
             let mark = (self.a.transport_count(), self.b.transport_count());
             if let (Ok(path_a), Ok(path_b)) = (
                 self.a.settled_path(self.ip_b),
@@ -312,20 +313,37 @@ impl Pair {
         Ok(())
     }
 
+    async fn watch(&self, checks: &mut Checks, until: Instant) -> Instant {
+        loop {
+            let mut health = Checks::new();
+            self.check_health(&mut health).await;
+            let now = Instant::now();
+            if !health.is_clean() {
+                for failure in health.failures() {
+                    checks.require(false, || failure.clone());
+                }
+                return now.min(until);
+            }
+            if now >= until {
+                return until;
+            }
+            tokio::time::sleep((until - now).min(Duration::from_millis(250))).await;
+        }
+    }
+
     pub async fn hold_from(&self, checks: &mut Checks, what: &str, window: Duration) {
         let from_a = self.a.transport_count();
         let from_b = self.b.transport_count();
         let start = Instant::now();
-        tokio::time::sleep(window).await;
+        let end = self.watch(checks, start + window).await;
         self.check_flows(
             checks,
             &format!("{what}, traffic"),
             start,
-            Instant::now(),
+            end,
             0.9,
             self.gap_limit(),
         );
-        self.check_health(checks).await;
         for (node, from, peer_ip) in [(&self.a, from_a, self.ip_b), (&self.b, from_b, self.ip_a)] {
             let moves = node.transport_count().saturating_sub(from);
             checks.require(moves == 0, || {
@@ -388,12 +406,21 @@ impl Pair {
         min_ratio: f64,
         max_gap: Duration,
     ) {
-        let to = from + window;
-        let now = Instant::now();
-        if to > now {
-            tokio::time::sleep(to - now).await;
-        }
+        let to = self.watch(checks, from + window).await;
         self.check_flows(checks, what, from, to, min_ratio, max_gap);
-        self.check_health(checks).await;
+    }
+
+    pub async fn observe_since(
+        &self,
+        checks: &mut Checks,
+        what: &str,
+        from: Instant,
+        at_least: Duration,
+        min_ratio: f64,
+        max_gap: Duration,
+    ) {
+        let window = Instant::now().duration_since(from).max(at_least);
+        self.observe(checks, what, from, window, min_ratio, max_gap)
+            .await;
     }
 }

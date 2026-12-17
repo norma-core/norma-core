@@ -67,7 +67,7 @@ Paths are ordered `Local` < `Direct` < `Relay` < `RelayTcp`. On a pair whose net
 
 These hold in every phase of every test, including after a fault (`Pair::finish`, `Pair::observe`, `Pair::hold_from`):
 
-- no node or relay exits unexpectedly, and no node prints a line the parser does not recognise (`Node::check_health`, `Relay::check_health`);
+- no node or relay exits unexpectedly, and no node prints a line the parser does not recognise (`Node::check_health`, `Relay::check_health`). This is polled while a test waits, so a crash ends the wait at once;
 - no `ERROR` or panic line from a node or the relay (`Node::assert_no_errors`). Warnings are allowed after a fault.
 
 After a fault, traffic is measured in both directions from the arrival times of the 250 ms test messages (`Node::flow`). `Pair::observe` fails when the longest silence or the delivered share is outside the bound:
@@ -123,8 +123,8 @@ Where a test replaces a phase of the older Docker simulation in `software/mesh/s
 | `large_messages_small_mtu_direct`, `_relay`, `_tcp_relay` | 8000-byte messages over a 1280 MTU path |
 | `steady_traffic_has_no_gaps` | 40 s of undisturbed traffic, both directions |
 | `simultaneous_dial_makes_one_session` | both nodes dial each other at once and end with one session |
-| `three_nodes_through_one_listener` | one listener, one direct and one relayed dialer; the listener's path to each peer is checked separately |
-| `losing_one_peer_does_not_disturb_the_other` | one dialer is killed, the other keeps its path and traffic |
+| `three_nodes_through_one_listener` | one listener, one direct and one relayed dialer; the listener's path to each named peer is checked for the expected tier, downgrades and churn |
+| `losing_one_peer_does_not_disturb_the_other` | one dialer is killed; the other dialer and the listener's path to it keep their path, session and traffic |
 
 ### Access (`tests/access.rs`)
 
@@ -132,6 +132,9 @@ Where a test replaces a phase of the older Docker simulation in `software/mesh/s
 |---|---|
 | `single_use_invite_cannot_be_replayed` | a third node reusing a spent invite never connects and does not disturb the enrolled pair |
 | `dialer_without_invite_is_rejected` | a third node dialling the listener's plain address never connects |
+| `third_node_connects_to_open_listener` | positive control: the same third node, built the same way, does connect when the listener accepts anyone |
+
+In the two rejection tests the third node must still be running at the end, so a node that failed to start cannot pass as "rejected".
 
 ### Faults & Impairments (`tests/faults.rs`)
 
@@ -145,7 +148,9 @@ Where a test replaces a phase of the older Docker simulation in `software/mesh/s
 | `relay_failover`, `tcp_relay_failover` | active relay dies under a relayed pair |
 | `udp_block_then_unblock_mid_session` | all UDP blocked for one side mid-session (falls back to the TCP relay), then allowed again (returns to direct) |
 | `one_way_udp_blackhole_falls_back` | one side stops hearing the other on the direct path while the reverse direction still works |
-| `nat_rebinding_keeps_session` | a symmetric NAT forgets its mappings while the interface stays up |
+| `nat_rebinding_keeps_session` | a symmetric NAT forgets its mappings while the interface stays up; the peer has a public address |
+| `nat_rebinding_behind_two_nats_keeps_session` | the same with the peer behind its own NAT |
+| `nat_rebinding_keeps_relayed_session` | the same on a relay-only pair |
 | `direct_upgrade_over_slow_reordering_links` | direct path over 60 ms links with jitter, 5% reordering and 2% duplication |
 | `lossy_direct_path_stays_direct` | 3% loss each way must not cause fallback to the relay |
 | `lossy_relay_carries_traffic` | 10% loss both ways on the relay link, delivery measured (sim phase 5) |
@@ -160,10 +165,14 @@ Where a test replaces a phase of the older Docker simulation in `software/mesh/s
 |---|---|
 | `restart_dialer_reconnects`, `restart_listener_reconnects`, `restart_both_reconnects` | a killed node restarts with its state and the pair reconnects |
 | `restart_relayed_dialer_reconnects` | the same on a relay-only pair |
+| `restart_tcp_relayed_dialer_reconnects` | the same on a pair that can only use the TCP relay |
 | `restart_dialer_with_relay_down_uses_known_address` | restart while the relay is down, peer has a public address |
 | `graceful_restart_reconnects` | `SIGTERM`, then restart |
 | `restart_after_invite_enrolment_reconnects` | a node enrolled by invite restarts with the spent invite and reconnects from stored keys |
+| `restart_without_invite_reconnects_from_stored_keys` | the same, restarted with the invite removed from its dial address |
 | `graceful_shutdown_notifies_peer` | `SIGTERM` exits cleanly and the peer reports one `CLOSED` with reason 0 within 2 s |
+
+A restarted node must reach the expected path with no downgrade, no same-tier churn and no use of the TCP relay (unless its network blocks UDP). The node that kept running may fall back once while its peer is away; a second downgrade, churn or TCP relay use after the restart is a failure.
 
 ### Simulator Sanity (`tests/simulator.rs`)
 

@@ -12,7 +12,9 @@ pub mod world;
 pub use checks::Checks;
 pub use path::{Event, Path, Transport, parse_line};
 #[cfg(target_os = "linux")]
-pub use proc::{EXPECT_TIMEOUT, Flow, Node, NodeArgs, RELAY_TCP, RELAY_UDP, Relay, SETTLE_WINDOW};
+pub use proc::{
+    EXPECT_TIMEOUT, Flow, Node, NodeArgs, RELAY_TCP, RELAY_UDP, Relay, SETTLE_WINDOW, Steps,
+};
 #[cfg(target_os = "linux")]
 pub use scenario::{Pair, Plan, RECOVERY_DEFAULT, RECOVERY_FAST, SECOND, lan_ip};
 #[cfg(target_os = "linux")]
