@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import gen_shape_apart
@@ -770,6 +771,26 @@ def check_struct_names(args, build, sources):
         )
 
 
+def outcome(code, rows, timeout):
+    """Say why a run has no verdicts: the run's time limit, a kill, or a Frama-C error.
+
+    Frama-C runs in a systemd scope with a memory cap; the kernel ends a scope that reaches
+    it with SIGKILL, so a run killed by signal 9 that was not timed out here reached the cap
+    or was killed from outside. A prover that runs out of time only leaves its goal unknown.
+    """
+    if code is None:
+        return f"stopped at the run time limit of {timeout} s"
+    if code < 0:
+        if code == -9:
+            return "killed by SIGKILL: the scope's memory cap or an external kill"
+        return f"killed by signal {-code}"
+    if code != 0:
+        return f"Frama-C exited with {code}"
+    if not rows:
+        return "no goals reported"
+    return "completed"
+
+
 def run(args, build, sources, strategy, function=None, properties=(), timeout=1800):
     build.mkdir()
     raw = build / "goals.json"
@@ -820,6 +841,7 @@ def run(args, build, sources, strategy, function=None, properties=(), timeout=18
         command.extend(["-wp-fct", function, "-rte-initialized", function])
     if properties:
         command.extend(["-wp-prop", ",".join(properties)])
+    start = time.monotonic()
     with log.open("w") as stream:
         try:
             code = subprocess.run(
@@ -831,6 +853,7 @@ def run(args, build, sources, strategy, function=None, properties=(), timeout=18
             ).returncode
         except subprocess.TimeoutExpired:
             code = None
+    seconds = round(time.monotonic() - start)
     rows = json.loads(raw.read_text()) if raw.is_file() else []
     if function and not properties:
         selected = {row["function"] for row in rows} == {function}
@@ -844,6 +867,8 @@ def run(args, build, sources, strategy, function=None, properties=(), timeout=18
     return {
         "passed": code == 0 and bool(rows) and selected and proved == len(rows),
         "exit_code": code,
+        "outcome": outcome(code, rows, timeout),
+        "seconds": seconds,
         "selected": bool(rows) and selected,
         "goals": len(rows),
         "proved": proved,
@@ -870,7 +895,15 @@ def check_pair_sampling(args, build, sources, inputs, before):
             *CHECK_PAIR_SAMPLING[name],
             timeout=3600,
         )
-        print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
+        print(
+            name,
+            results[name]["proved"],
+            "of",
+            results[name]["goals"],
+            results[name]["outcome"],
+            f"{results[name]['seconds']} s",
+            flush=True,
+        )
     unchanged = before == {str(path): sha256(path) for path in inputs}
     passed = unchanged and all(result["passed"] for result in results.values())
     report = {
