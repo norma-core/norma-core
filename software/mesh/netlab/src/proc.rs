@@ -1,0 +1,610 @@
+#![cfg(target_os = "linux")]
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path as FsPath, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail};
+use patchbay::Device;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+
+use crate::path::{Event, Path, Transport, parse_line};
+
+pub const RELAY_UDP: u16 = 47620;
+pub const RELAY_TCP: u16 = 443;
+pub const EXPECT_TIMEOUT: Duration = Duration::from_secs(30);
+pub const SETTLE_WINDOW: Duration = Duration::from_secs(10);
+
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const TAIL_LINES: usize = 40;
+
+fn find_binary(env_var: &str, name: &str) -> Result<PathBuf> {
+    if let Some(raw) = std::env::var_os(env_var)
+        && !raw.is_empty()
+    {
+        let p = PathBuf::from(raw);
+        if p.is_file() {
+            return Ok(p);
+        }
+        bail!(
+            "{env_var} points to missing binary {}; build with: cargo build --release -p mesh-node -p mesh-relay",
+            p.display()
+        );
+    }
+    let exe = std::env::current_exe().context("resolve current test executable")?;
+    let exe_dir = exe
+        .parent()
+        .ok_or_else(|| anyhow!("test executable has no parent directory"))?;
+    let direct = exe_dir.join("..").join(name);
+    if direct.is_file() {
+        return Ok(direct);
+    }
+    for ancestor in exe_dir.ancestors().skip(1).take(6) {
+        let candidate = ancestor.join(name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    bail!(
+        "missing binary {name} near {}; build with: cargo build --release -p mesh-node -p mesh-relay",
+        exe_dir.display()
+    );
+}
+
+struct OwnedChild {
+    child: Mutex<Child>,
+    pid: u32,
+}
+
+impl OwnedChild {
+    fn new(child: Child) -> Result<Self> {
+        let pid = child
+            .id()
+            .ok_or_else(|| anyhow!("spawned child has no pid"))?;
+        Ok(Self {
+            child: Mutex::new(child),
+            pid,
+        })
+    }
+
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    fn try_wait(&self) -> Result<Option<ExitStatus>> {
+        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard.try_wait()?)
+    }
+}
+
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = guard.start_kill();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            match guard.try_wait() {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct ProcState {
+    lines: Vec<String>,
+    invite: Option<String>,
+    transports: Vec<(Transport, Instant)>,
+    messages: HashMap<String, usize>,
+    closed: Vec<String>,
+    parse_error: Option<String>,
+    stdout_done: bool,
+    stderr_done: bool,
+    exit_status: Option<ExitStatus>,
+}
+
+impl ProcState {
+    fn tail(&self) -> String {
+        let start = self.lines.len().saturating_sub(TAIL_LINES);
+        self.lines[start..].join("\n")
+    }
+}
+
+fn spawn_readers(
+    child: &mut Child,
+    state: Arc<Mutex<ProcState>>,
+    parse_stdout: bool,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    let mut tasks = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let st = Arc::clone(&state);
+        tasks.push(tokio::spawn(async move {
+            let mut reader = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let mut guard = st.lock().unwrap_or_else(|e| e.into_inner());
+                guard.lines.push(line.clone());
+                if parse_stdout {
+                    match parse_line(&line) {
+                        Ok(Some(Event::Invite(uri))) => {
+                            guard.invite = Some(uri);
+                        }
+                        Ok(Some(Event::Connected(t))) | Ok(Some(Event::Migrated(t))) => {
+                            guard.transports.push((t, Instant::now()));
+                        }
+                        Ok(Some(Event::Message(text))) => {
+                            *guard.messages.entry(text).or_insert(0) += 1;
+                        }
+                        Ok(Some(Event::Closed(reason))) => {
+                            guard.closed.push(reason);
+                        }
+                        Ok(None) => {}
+                        Err(raw) => {
+                            if guard.parse_error.is_none() {
+                                guard.parse_error = Some(raw);
+                            }
+                        }
+                    }
+                }
+            }
+            let mut guard = st.lock().unwrap_or_else(|e| e.into_inner());
+            guard.stdout_done = true;
+        }));
+    } else {
+        state.lock().unwrap_or_else(|e| e.into_inner()).stdout_done = true;
+    }
+
+    if let Some(stderr) = child.stderr.take() {
+        let st = Arc::clone(&state);
+        tasks.push(tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let mut guard = st.lock().unwrap_or_else(|e| e.into_inner());
+                guard.lines.push(line);
+            }
+            let mut guard = st.lock().unwrap_or_else(|e| e.into_inner());
+            guard.stderr_done = true;
+        }));
+    } else {
+        state.lock().unwrap_or_else(|e| e.into_inner()).stderr_done = true;
+    }
+
+    tasks
+}
+
+async fn drain_output(state: &Arc<Mutex<ProcState>>) {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        let done = {
+            let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.stdout_done && guard.stderr_done
+        };
+        if done {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+pub struct Relay {
+    pub dev: Device,
+    child: OwnedChild,
+    state: Arc<Mutex<ProcState>>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+impl Relay {
+    pub(crate) async fn start(dev: Device, extra_args: &[&str]) -> Result<Self> {
+        let bin = find_binary("MESH_RELAY_BIN", "mesh-relay")?;
+        let mut cmd = Command::new(&bin);
+        cmd.env("RUST_LOG", "info")
+            .arg("--listen")
+            .arg(format!("0.0.0.0:{RELAY_UDP}"))
+            .arg("--tcp-listen")
+            .arg(format!("0.0.0.0:{RELAY_TCP}"))
+            .arg("--stats-interval-secs")
+            .arg("0")
+            .args(extra_args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = dev
+            .spawn_command(cmd)
+            .with_context(|| format!("spawn {}", bin.display()))?;
+        let state = Arc::new(Mutex::new(ProcState::default()));
+        let tasks = spawn_readers(&mut child, Arc::clone(&state), false);
+        let owned = OwnedChild::new(child)?;
+        let relay = Self {
+            dev,
+            child: owned,
+            state,
+            tasks,
+        };
+        relay.wait_ready().await?;
+        Ok(relay)
+    }
+
+    async fn wait_ready(&self) -> Result<()> {
+        let deadline = Instant::now() + EXPECT_TIMEOUT;
+        loop {
+            {
+                let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if guard
+                    .lines
+                    .iter()
+                    .any(|l| l.contains("mesh-relay listening on"))
+                {
+                    return Ok(());
+                }
+            }
+            if let Some(status) = self.child.try_wait()? {
+                drain_output(&self.state).await;
+                let tail = self.output();
+                bail!(
+                    "mesh-relay ({}) exited early with {status}\n{tail}",
+                    self.dev.name()
+                );
+            }
+            if Instant::now() >= deadline {
+                let tail = self.output();
+                bail!(
+                    "timed out waiting for mesh-relay ({}) to listen\n{tail}",
+                    self.dev.name()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    pub fn udp(&self) -> SocketAddr {
+        SocketAddr::new(
+            IpAddr::V4(self.dev.ip().expect("relay device has no IPv4 address")),
+            RELAY_UDP,
+        )
+    }
+
+    pub fn tcp(&self) -> SocketAddr {
+        SocketAddr::new(
+            IpAddr::V4(self.dev.ip().expect("relay device has no IPv4 address")),
+            RELAY_TCP,
+        )
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.pid()
+    }
+
+    pub fn output(&self) -> String {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).tail()
+    }
+}
+
+pub struct NodeArgs {
+    pub name: String,
+    pub relays: Vec<SocketAddr>,
+    pub tcp_relays: Vec<SocketAddr>,
+    pub connect: Option<String>,
+    pub open_peers: bool,
+    pub print_invite: bool,
+    pub message: String,
+    pub fast_keepalive: bool,
+    pub no_direct_upgrade: bool,
+}
+
+pub struct Node {
+    pub dev: Device,
+    child: OwnedChild,
+    state: Arc<Mutex<ProcState>>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+    owned_state: Option<tempfile::TempDir>,
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+impl Node {
+    pub async fn address(dev: &Device, state: &FsPath, name: &str) -> Result<String> {
+        let bin = find_binary("MESH_NODE_BIN", "mesh-node")?;
+        let mut cmd = Command::new(&bin);
+        cmd.arg("address")
+            .arg("--state-dir")
+            .arg(state)
+            .arg("--name")
+            .arg(name)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = dev
+            .spawn_command(cmd)
+            .with_context(|| format!("spawn {} address", bin.display()))?;
+        let out = child.wait_with_output().await?;
+        if !out.status.success() {
+            bail!(
+                "mesh-node address failed with {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let uri = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !uri.starts_with("mesh://") {
+            bail!("unexpected mesh-node address output: {uri:?}");
+        }
+        Ok(uri)
+    }
+
+    pub async fn start(dev: &Device, state: &FsPath, args: NodeArgs) -> Result<Self> {
+        let bin = find_binary("MESH_NODE_BIN", "mesh-node")?;
+        let mut cmd = Command::new(&bin);
+        cmd.arg("run")
+            .arg("--state-dir")
+            .arg(state)
+            .arg("--name")
+            .arg(&args.name)
+            .arg("--no-default-relays")
+            .arg("--send-message")
+            .arg(&args.message)
+            .arg("--send-interval-ms")
+            .arg("250");
+        for relay in &args.relays {
+            cmd.arg("--relay").arg(relay.to_string());
+        }
+        for tcp_relay in &args.tcp_relays {
+            cmd.arg("--tcp-relay").arg(tcp_relay.to_string());
+        }
+        if let Some(uri) = &args.connect {
+            cmd.arg("--connect").arg(uri);
+        }
+        if args.open_peers {
+            cmd.arg("--open-peers");
+        }
+        if args.print_invite {
+            cmd.arg("--print-invite");
+        }
+        if args.no_direct_upgrade {
+            cmd.arg("--no-direct-upgrade");
+        }
+        if args.fast_keepalive {
+            cmd.arg("--direct-keepalive-ms")
+                .arg("500")
+                .arg("--direct-dead-ms")
+                .arg("1200")
+                .arg("--discovery-keepalive-ms")
+                .arg("700");
+        }
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = dev
+            .spawn_command(cmd)
+            .with_context(|| format!("spawn {} run", bin.display()))?;
+        let proc_state = Arc::new(Mutex::new(ProcState::default()));
+        let tasks = spawn_readers(&mut child, Arc::clone(&proc_state), true);
+        let owned = OwnedChild::new(child)?;
+        Ok(Self {
+            dev: dev.clone(),
+            child: owned,
+            state: proc_state,
+            tasks,
+            owned_state: None,
+        })
+    }
+
+    pub(crate) fn with_owned_state(mut self, dir: tempfile::TempDir) -> Self {
+        self.owned_state = Some(dir);
+        self
+    }
+
+    async fn check_health(&self) -> Result<()> {
+        if let Some(raw) = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .parse_error
+            .clone()
+        {
+            let tail = self.output();
+            bail!(
+                "mesh-node ({}) printed unrecognised line: {raw}\n{tail}",
+                self.dev.name()
+            );
+        }
+        let exited = {
+            let stored = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .exit_status;
+            match stored {
+                Some(status) => Some(status),
+                None => {
+                    let status = self.child.try_wait()?;
+                    if let Some(s) = status {
+                        self.state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .exit_status = Some(s);
+                    }
+                    status
+                }
+            }
+        };
+        if let Some(status) = exited {
+            drain_output(&self.state).await;
+            let tail = self.output();
+            bail!(
+                "mesh-node ({}) exited early with {status}\n{tail}",
+                self.dev.name()
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn invite(&self) -> Result<String> {
+        let deadline = Instant::now() + EXPECT_TIMEOUT;
+        loop {
+            if let Some(uri) = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .invite
+                .clone()
+            {
+                return Ok(uri);
+            }
+            self.check_health().await?;
+            if Instant::now() >= deadline {
+                let tail = self.output();
+                bail!(
+                    "timed out waiting for INVITE from {}\n{tail}",
+                    self.dev.name()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    pub async fn wait_path(&self, want: Path, peer_lan_ip: Ipv4Addr) -> Result<()> {
+        let deadline = Instant::now() + EXPECT_TIMEOUT;
+        loop {
+            let current = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .transports
+                .last()
+                .map(|(t, _)| t.path(peer_lan_ip));
+            if current == Some(want) {
+                return Ok(());
+            }
+            self.check_health().await?;
+            if Instant::now() >= deadline {
+                let tail = self.output();
+                bail!(
+                    "timed out waiting for {} to reach path {want} (last={current:?})\n{tail}",
+                    self.dev.name()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    pub async fn wait_transport(&self, want: Transport) -> Result<()> {
+        let deadline = Instant::now() + EXPECT_TIMEOUT;
+        loop {
+            let current = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .transports
+                .last()
+                .map(|(t, _)| *t);
+            if current == Some(want) {
+                return Ok(());
+            }
+            self.check_health().await?;
+            if Instant::now() >= deadline {
+                let tail = self.output();
+                bail!(
+                    "timed out waiting for {} to reach transport {want:?} (last={current:?})\n{tail}",
+                    self.dev.name()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    pub async fn settle(&self, peer_lan_ip: Ipv4Addr) -> Result<Path> {
+        let deadline = Instant::now() + EXPECT_TIMEOUT + SETTLE_WINDOW;
+        loop {
+            let latest = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .transports
+                .last()
+                .copied();
+            if let Some((transport, at)) = latest
+                && at.elapsed() >= SETTLE_WINDOW
+            {
+                return Ok(transport.path(peer_lan_ip));
+            }
+            self.check_health().await?;
+            if Instant::now() >= deadline {
+                let tail = self.output();
+                bail!(
+                    "timed out waiting for {} to settle (last={latest:?})\n{tail}",
+                    self.dev.name()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    pub fn saw(&self, path: Path, peer_lan_ip: Ipv4Addr) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transports
+            .iter()
+            .any(|(t, _)| t.path(peer_lan_ip) == path)
+    }
+
+    pub fn transports(&self) -> Vec<Transport> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transports
+            .iter()
+            .map(|(t, _)| *t)
+            .collect()
+    }
+
+    pub async fn wait_message(&self, text: &str) -> Result<()> {
+        let deadline = Instant::now() + EXPECT_TIMEOUT;
+        loop {
+            if self.message_count(text) > 0 {
+                return Ok(());
+            }
+            self.check_health().await?;
+            if Instant::now() >= deadline {
+                let tail = self.output();
+                bail!(
+                    "timed out waiting for message {text:?} on {}\n{tail}",
+                    self.dev.name()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    pub fn message_count(&self, text: &str) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .messages
+            .get(text)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.pid()
+    }
+
+    pub fn output(&self) -> String {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).tail()
+    }
+}

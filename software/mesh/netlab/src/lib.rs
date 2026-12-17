@@ -1,6 +1,14 @@
 pub mod path;
+#[cfg(target_os = "linux")]
+pub mod proc;
+#[cfg(target_os = "linux")]
+pub mod world;
 
 pub use path::{Event, Path, Transport, parse_line};
+#[cfg(target_os = "linux")]
+pub use proc::{EXPECT_TIMEOUT, Node, NodeArgs, RELAY_TCP, RELAY_UDP, Relay, SETTLE_WINDOW};
+#[cfg(target_os = "linux")]
+pub use world::{Kind, Site, World, connect_pair};
 
 #[cfg(target_os = "linux")]
 pub fn enabled() -> bool {

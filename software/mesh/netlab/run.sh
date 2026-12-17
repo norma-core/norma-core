@@ -16,9 +16,9 @@ else
         -v mesh-netlab-cargo:/usr/local/cargo/registry \
         -e CARGO_TARGET_DIR=/work/target/netlab-linux \
         -e MESH_NETLAB=1 \
-        -e "MESH_NETLAB_GRID=${MESH_NETLAB_GRID:-}" \
-        -e "RUST_LOG=${RUST_LOG:-}" \
-        -e "RUST_BACKTRACE=${RUST_BACKTRACE:-}" \
+        -e MESH_NETLAB_GRID \
+        -e RUST_LOG \
+        -e RUST_BACKTRACE \
         "${IMAGE_TAG}" \
         bash -c 'cargo build --release -p mesh-node -p mesh-relay && cargo test --release -p mesh-netlab "$@"' -- "$@"
 fi
