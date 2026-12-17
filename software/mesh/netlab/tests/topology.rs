@@ -140,11 +140,13 @@ async fn nearest_relay_is_chosen() -> Result<()> {
     checks.check("peer-b uses the relay in its own region", res_b);
     pair.hold_from(&mut checks, "on the nearest relay", SETTLE_WINDOW)
         .await;
+    pair.check_logs(&mut checks, "logs");
+    let near_only = vec![Transport::Relayed(near_addr)];
+    let far_then_near = vec![Transport::Relayed(far_addr), Transport::Relayed(near_addr)];
     for node in [&pair.a, &pair.b] {
         let seen = node.transports();
-        let moves = seen.windows(2).filter(|step| step[0] != step[1]).count();
         checks.require(
-            seen.last().copied() == Some(Transport::Relayed(near_addr)) && moves <= 1,
+            seen == near_only || seen == far_then_near,
             || {
                 format!(
                     "{} should end on the relay in its region {near_addr} after at most one move, got {seen:?}",
@@ -273,7 +275,10 @@ async fn full_mesh_of_eight_nodes() -> Result<()> {
             match node.node_id() {
                 Ok(id) => break id,
                 Err(err) if Instant::now() >= id_deadline => return Err(err),
-                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+                Err(_) => {
+                    node.check_health().await?;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
             }
         };
         ids.push(id);
@@ -310,6 +315,9 @@ async fn full_mesh_of_eight_nodes() -> Result<()> {
         start + SETTLE_WINDOW,
     )
     .await;
+    if !checks.is_clean() {
+        return mesh_report(checks, &nodes);
+    }
     for (i, node) in nodes.iter().enumerate() {
         for (j, id) in ids.iter().enumerate() {
             if i == j {
@@ -355,6 +363,10 @@ async fn full_mesh_of_eight_nodes() -> Result<()> {
         checks.check("errors", node.assert_no_errors());
         checks.check("logs", node.assert_clean_logs());
     }
+    mesh_report(checks, &nodes)
+}
+
+fn mesh_report(checks: Checks, nodes: &[Node]) -> Result<()> {
     if let Err(err) = checks.finish() {
         let mut report = err.to_string();
         for (i, node) in nodes.iter().enumerate() {
@@ -421,13 +433,14 @@ async fn v6_pair(
     };
     let pair = plan.connect(opts).await?;
     let mut checks = Checks::new();
-    checks.check("pair", pair.hold(Path::Direct, Path::Direct).await);
+    pair.check_held(&mut checks, Path::Direct, Path::Direct)
+        .await;
     let family = direct_family(&pair);
     eprintln!("{label}: direct path over IPv6 per side: {family:?}");
     if must_be_v6 {
         checks.require(family.iter().all(|side| *side == Some(true)), || {
             format!(
-                "an IPv6-only node is not on a direct IPv6 path: a={:?} b={:?}",
+                "a pair that can only learn IPv6 addresses is not on a direct IPv6 path: a={:?} b={:?}",
                 pair.a.transports(),
                 pair.b.transports()
             )
@@ -461,7 +474,7 @@ async fn dual_stack_homes_with_ipv6_relay_direct() -> Result<()> {
         RouterPreset::Home,
         RouterPreset::Home,
         true,
-        false,
+        true,
     )
     .await
 }

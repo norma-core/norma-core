@@ -177,7 +177,8 @@ In the two rejection tests the third node must still be running at the end, so a
 | `nearest_relay_is_chosen` | two relays, one in the pair's region; both ends settle on it after at most one move |
 | `region_reroute_keeps_session` | the route between two regions becomes 350 ms longer and then recovers |
 | `full_mesh_of_eight_nodes` | 8 nodes, 28 sessions, two relays; every node's path to every other node is checked for direct, downgrades, churn and traffic |
-| `dual_stack_homes_direct`, `dual_stack_homes_with_ipv6_relay_direct` | dual-stack homes (IPv4 NAT, IPv6 firewall), relay reached over IPv4 or IPv6 |
+| `dual_stack_homes_direct` | dual-stack homes (IPv4 NAT, IPv6 firewall), relay reached over IPv4; either address family may carry the direct path |
+| `dual_stack_homes_with_ipv6_relay_direct` | the same with the relay reached only over IPv6; the direct path must be IPv6 |
 | `ipv6_only_node_and_dual_stack_home_direct`, `ipv6_only_pair_direct` | IPv6-only nodes behind a firewall; the direct path must be IPv6 |
 
 IPv6 tests start nodes with `--listen [::]:0` and the relay on `[::]`.

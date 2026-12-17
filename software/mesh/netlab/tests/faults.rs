@@ -499,16 +499,22 @@ async fn failover(label: &str, kind: Kind, tcp: bool, loss: RelayLoss) -> Result
     }
     let killed = Instant::now();
     let limit = RECOVERY_FAST * 2;
-    pair.observe(
+    let seen_until = watch_health(
+        &[&pair.a, &pair.b],
+        &[&pair.world.relay, &backup],
+        &mut checks,
+        killed + Duration::from_secs(60),
+    )
+    .await;
+    pair.check_flows(
         &mut checks,
         "after the active relay was lost",
         killed,
-        Duration::from_secs(60),
+        seen_until,
         0.0,
         limit,
-    )
-    .await;
-    let (to_b, to_a) = pair.flows(killed, killed + Duration::from_secs(60));
+    );
+    let (to_b, to_a) = pair.flows(killed, seen_until);
     eprintln!(
         "{label}: in 60s after the relay was lost a->b delivered {} (longest silence {:?}), b->a delivered {} (longest silence {:?})",
         to_b.count, to_b.max_gap, to_a.count, to_a.max_gap
@@ -768,7 +774,7 @@ async fn saturated_link_keeps_the_session() -> Result<()> {
         start + Duration::from_secs(40),
     )
     .await;
-    let (to_b, to_a) = pair.flows(end - Duration::from_secs(10), end);
+    let (to_b, to_a) = pair.flows((end - Duration::from_secs(10)).max(start), end);
     eprintln!(
         "saturated_link_keeps_the_session: 400 kbit/s of single-datagram messages offered over 128 kbit/s; last 10s delivered a->b {} b->a {} of ~500; paths a={:?} b={:?}",
         to_b.count,

@@ -226,8 +226,12 @@ impl Pair {
 
     pub async fn hold(&self, want_a: Path, want_b: Path) -> Result<()> {
         let mut checks = Checks::new();
-        self.check_settled(&mut checks, "", want_a, want_b).await;
+        self.check_held(&mut checks, want_a, want_b).await;
         self.finish(checks).await
+    }
+
+    pub async fn check_held(&self, checks: &mut Checks, want_a: Path, want_b: Path) {
+        self.check_settled(checks, "", want_a, want_b).await;
     }
 
     pub async fn settle_on(&self, checks: &mut Checks, want_a: Path, want_b: Path) -> Result<()> {

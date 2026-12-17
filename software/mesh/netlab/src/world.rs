@@ -136,6 +136,9 @@ impl World {
     }
 
     pub async fn add_site_with(&self, name: &str, kind: Kind, opts: SiteOpts) -> Result<Site> {
+        if kind == Kind::DoubleNat && (opts.transit_mtu.is_some() || opts.region.is_some()) {
+            bail!("transit_mtu and region are not supported for double-nat sites");
+        }
         let outer = if kind == Kind::DoubleNat {
             Some(self.add_isp(&format!("{name}-outer")).await?)
         } else if let Some(mtu) = opts.transit_mtu {
