@@ -159,6 +159,7 @@ impl Client {
                 station.result
             )));
         }
+        let viewer_peer = station.viewer_peer_id;
         let station = station
             .registered
             .ok_or_else(|| Failure::stop(anyhow::anyhow!("registered station missing")))?;
@@ -169,6 +170,21 @@ impl Client {
             return Err(Failure::stop(anyhow::anyhow!(
                 "registered station identity, team or path mismatch"
             )));
+        }
+        // Bind Viewer delegation to the authenticated registration response.
+        // Another peer allowed to read queues cannot mint a browser lease.
+        if !viewer_peer.is_empty() {
+            let id = ncmesh::NodeId(
+                viewer_peer
+                    .as_ref()
+                    .try_into()
+                    .map_err(|_| Failure::stop(anyhow::anyhow!("invalid Cloud Viewer peer ID")))?,
+            );
+            if id == ncmesh::NodeId::ZERO || *self.viewer_peer.get_or_init(|| id) != id {
+                return Err(Failure::stop(anyhow::anyhow!(
+                    "invalid Cloud Viewer peer ID"
+                )));
+            }
         }
         *self.state.lock() = super::RegistrationState::Registered;
         log::info!("Station registered with Cloud at {}", registration.path);

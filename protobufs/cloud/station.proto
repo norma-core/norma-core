@@ -40,9 +40,12 @@ message ServerResponse {
 	StationResponse station = 11;
 }
 
+// On successful registration viewer_peer_id pins the Cloud Mesh peer
+// authorized to issue Viewer leases to this Station.
 message StationResponse {
-	StationResult result     = 1;
-	StationEntry  registered = 4;
+	StationResult result         = 1;
+	StationEntry  registered     = 4;
+	bytes         viewer_peer_id = 8;
 }
 
 // Registration echoes the Mesh ID and returns /stations/<mesh-id> with

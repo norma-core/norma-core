@@ -17,7 +17,7 @@ use normfs::{
 };
 use tokio::time::timeout;
 
-// A Cloud proxy dials Station by Mesh ID, then speaks ordinary HTTP over port 2.
+// A native Mesh client speaks HTTP over the regular port 2 listener.
 async fn http(mux: &MeshStreamMux, id: NodeId) -> SendRequest<Empty<Bytes>> {
     let stream = mux.connect(id, PORT_WEB).await.unwrap();
     let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
@@ -223,7 +223,7 @@ async fn check_queues(http: &mut SendRequest<Empty<Bytes>>, fs: &NormFS) {
 }
 
 #[tokio::test]
-async fn cloud_fetches_the_viewer_and_upgrades_to_normfs_on_the_same_mesh_stream() {
+async fn native_client_fetches_the_viewer_and_upgrades_to_normfs_on_the_same_mesh_stream() {
     timeout(Duration::from_secs(20), async {
         let dir = tempfile::tempdir().unwrap();
         let fs = Arc::new(
@@ -250,6 +250,7 @@ async fn cloud_fetches_the_viewer_and_upgrades_to_normfs_on_the_same_mesh_stream
             Some(config),
             fs.clone(),
             Some(ready),
+            tokio::sync::watch::channel(None).1,
             async { done.await.map_err(io::Error::other) },
         ));
         let peer = fs.get_mesh_peer_id();
@@ -257,6 +258,11 @@ async fn cloud_fetches_the_viewer_and_upgrades_to_normfs_on_the_same_mesh_stream
         mux.wait_peer_connected(peer, Duration::from_secs(10))
             .await
             .unwrap();
+        // Queue access alone never authorizes granting another peer access.
+        let mut control = mux.connect(peer, 3).await.unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _ = control.write_all(&[0; 4]).await;
+        assert!(matches!(control.read(&mut [0]).await, Ok(0) | Err(_)));
         let mut sender = http(&mux, peer).await;
         check_assets(&mut sender).await;
         check_queues(&mut sender, &fs).await;
@@ -298,7 +304,7 @@ async fn authenticated_session_outside_the_web_allow_list_gets_no_http_or_upgrad
         let station = tokio::spawn(endpoint.run_until(async move {
             tokio::select! {
                 result = done => result.map_err(io::Error::other),
-                result = serve(listener, station_fs, MeshAccess::Only(vec![]), &server_handle, invite) => result,
+                result = serve(listener, station_fs, MeshAccess::Only(vec![]), &server_handle, Some(invite)) => result,
             }
         }));
         let config = MeshServiceConfig::new(dir.path().join("client"), addr);

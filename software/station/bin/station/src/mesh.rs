@@ -5,6 +5,8 @@ use std::io;
 use std::net::{AddrParseError, SocketAddr};
 use std::sync::Arc;
 
+mod viewer;
+
 const DEFAULT_RELAY: &str = "mesh.normacore.dev:443";
 
 fn mesh_address(value: &str) -> Result<SocketAddr, AddrParseError> {
@@ -125,6 +127,7 @@ pub(super) async fn run(
     config: Option<MeshConfig>,
     fs: Arc<NormFS>,
     ready: Option<tokio::sync::oneshot::Sender<ncmesh::MeshAddress>>,
+    registrations: crate::cloud::Registrations,
     stop: impl Future<Output = io::Result<()>>,
 ) -> io::Result<()> {
     let Some(config) = config else {
@@ -132,7 +135,8 @@ pub(super) async fn run(
     };
     let mesh_id = fs.get_mesh_peer_id();
     let access = config.access.clone();
-    let endpoint = config.bind(fs.clone()).await?;
+    let endpoint = config.clone().bind(fs.clone()).await?;
+    let relay = endpoint.relay_addr()?;
     let mux = endpoint.mux().clone();
     let invite = endpoint.invite().clone();
     endpoint
@@ -146,13 +150,15 @@ pub(super) async fn run(
                 .listen(ncmesh::stream::PORT_WEB)
                 .await
                 .map_err(io::Error::other)?;
+            let leases = mux.listen(viewer::PORT).await.map_err(io::Error::other)?;
             log::info!("Station Mesh ID ncmesh://{}", mesh_id.to_b64url());
             if let Some(ready) = ready {
                 let _ = ready.send(invite.clone());
             }
             tokio::select! {
                 result = stop => result,
-                result = crate::web::mesh::serve(listener, fs, access, mux.handle(), invite) => result,
+                result = viewer::serve(leases, fs.clone(), config, relay, registrations) => result,
+                result = crate::web::mesh::serve(listener, fs.clone(), access, mux.handle(), Some(invite)) => result,
             }
         })
         .await

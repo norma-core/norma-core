@@ -1321,6 +1321,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         mesh,
         station.normfs.clone(),
         services.mesh_ready.take(),
+        services.registrations.clone(),
         wait_for_shutdown(stop),
     )
     .await;
@@ -1445,6 +1446,7 @@ fn stop_when_closed(
 }
 
 struct Services {
+    registrations: cloud::Registrations,
     mesh_ready: Option<tokio::sync::oneshot::Sender<ncmesh::MeshAddress>>,
     cloud: Option<tokio::task::JoinHandle<()>>,
     cloud_configuration: tokio::task::JoinHandle<()>,
@@ -1575,11 +1577,13 @@ async fn start_services(
         }));
     }
 
+    let registrations = cloud_clients.clone();
     let cloud = tokio::spawn(async move {
         cloud::run_configured(identity, cloud_clients).await;
     });
     let cloud_configuration = tokio::spawn(async move { configuration.watch().await });
     Ok(Services {
+        registrations,
         mesh_ready,
         cloud: Some(cloud),
         cloud_configuration,

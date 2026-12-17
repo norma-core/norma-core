@@ -29,7 +29,10 @@ pub(crate) enum RegistrationState {
     Stopped,
 }
 
+pub(crate) type Registrations = tokio::sync::watch::Receiver<Option<Arc<Client>>>;
+
 pub struct Client {
+    viewer_peer: std::sync::OnceLock<ncmesh::NodeId>,
     state: parking_lot::Mutex<RegistrationState>,
     origin: url::Url,
     authorization: hyper::header::HeaderValue,
@@ -57,10 +60,7 @@ impl Failure {
     }
 }
 
-pub(crate) async fn run_configured(
-    identity: StationIdentity,
-    mut clients: tokio::sync::watch::Receiver<Option<Arc<Client>>>,
-) {
+pub(crate) async fn run_configured(identity: StationIdentity, mut clients: Registrations) {
     loop {
         let client = clients.borrow_and_update().clone();
         if let Some(client) = client {
@@ -85,6 +85,10 @@ pub(crate) async fn run_configured(
 }
 
 impl Client {
+    pub(crate) fn viewer_peer(&self) -> Option<ncmesh::NodeId> {
+        self.viewer_peer.get().copied()
+    }
+
     pub fn new(config: &CloudConfig) -> anyhow::Result<Self> {
         Self::new_inner(config, false)
     }
@@ -109,6 +113,7 @@ impl Client {
             hyper::header::HeaderValue::from_str(&format!("Bearer {}", config.token))?;
         authorization.set_sensitive(true);
         Ok(Self {
+            viewer_peer: std::sync::OnceLock::new(),
             state: parking_lot::Mutex::new(RegistrationState::Registering),
             origin,
             authorization,

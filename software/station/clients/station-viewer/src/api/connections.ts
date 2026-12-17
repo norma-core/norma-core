@@ -1,5 +1,6 @@
 import { ErrEntryNotFound, ErrQueueNotFound, type NormFsClient, type StreamEntry } from '@/api/normfs';
 import { normfs } from '@/api/proto.js';
+import { cloudStationAddress } from '@/utils/platform';
 
 export const CONNECTIONS_QUEUE = 'normfs/connections';
 const LOG_PAGE_SIZE = 50;
@@ -22,12 +23,14 @@ export function meshAddressFromSetup(setup: normfs.ISetupResponse): string | und
 }
 
 export async function permanentInvite(client: Pick<NormFsClient, 'requestMeshInvite'>, expected: string): Promise<string> {
-  const reply = await client.requestMeshInvite();
-  if (meshAddressFromSetup(reply) !== expected ||
-      !reply.meshInvite || !/^ncmesh:\/\/[A-Za-z0-9_-]{4196}$/.test(reply.meshInvite)) {
+  const cloud = cloudStationAddress();
+  const reply = cloud ? undefined : await client.requestMeshInvite();
+  const link = reply ? reply.meshInvite : await window.stationMesh?.invite();
+  if ((reply ? meshAddressFromSetup(reply) : cloud) !== expected ||
+      !link || !/^ncmesh:\/\/[A-Za-z0-9_-]{4196}$/.test(link)) {
     throw new Error('Station did not return a private Mesh invite.');
   }
-  return reply.meshInvite;
+  return link;
 }
 
 function relayHops(via: Uint8Array, mask: number) {

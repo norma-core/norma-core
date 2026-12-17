@@ -13,13 +13,7 @@ export function cloudViewerBase(): string | undefined {
   return viewerBase.exec(new URL(document.baseURI).pathname)?.[0];
 }
 
-export function cloudViewerSocket(): { path: string; protocols: string[] } | undefined {
+export function cloudStationAddress(): string | undefined {
   const match = viewerBase.exec(cloudViewerBase() || '');
-  if (!match) return undefined;
-  return { path: `/stations/${match[1]}/viewer/ws`, protocols: ['norm-station-viewer', match[2]] };
-}
-
-export function openStationSocket(url: string): WebSocket {
-  const viewer = cloudViewerSocket();
-  return viewer ? new WebSocket(url, viewer.protocols) : new WebSocket(url);
+  return match ? 'ncmesh://' + match[1] : undefined;
 }

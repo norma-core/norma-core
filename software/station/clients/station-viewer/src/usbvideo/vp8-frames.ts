@@ -172,12 +172,24 @@ async function loadDecoderApi(attempt: number, signal: AbortSignal): Promise<Dec
   const base = new URL('libav', document.baseURI).href;
   // A failed module import stays cached under its URL; a retry asks for a new one.
   const loader = `${base}/libav-webm.mjs${attempt > 0 ? `?attempt=${attempt}` : ''}`;
-  const { default: LibAV } = await (import(/* @vite-ignore */ loader) as Promise<{ default: LibAVWrapper }>);
+  const mesh = window.stationMesh;
+  const source = mesh ? await mesh.assetUrl('/libav/libav-webm.mjs') : loader;
+  const { default: LibAV } = await (import(/* @vite-ignore */ source) as
+    Promise<{ default: LibAVWrapper & { VER: string } }>);
+  const libavOptions: Record<string, unknown> = { base, noworker: Boolean(cloudViewerBase()) };
+  if (mesh) {
+    // Blob URLs have no relative directory. Supply both files explicitly.
+    const variant = '/libav/libav-' + LibAV.VER + '-webm.wasm.';
+    [libavOptions.toImport, libavOptions.wasmurl] = await Promise.all([
+      mesh.assetUrl(variant + 'mjs'),
+      mesh.assetUrl(variant + 'wasm'),
+    ]);
+  }
   const quiet = quietLibAV(LibAV, signal);
   if (signal.aborted) {
     throw new Error('decoder load abandoned');
   }
-  await polyfill.load({ polyfill: false, LibAV: quiet, libavOptions: { base, noworker: Boolean(cloudViewerBase()) } });
+  await polyfill.load({ polyfill: false, LibAV: quiet, libavOptions });
   return {
     createDecoder: (init) => new polyfill.VideoDecoder(init),
     createChunk: (init) => new polyfill.EncodedVideoChunk(init),

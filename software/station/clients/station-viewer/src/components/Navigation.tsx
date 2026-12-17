@@ -87,7 +87,7 @@ function Navigation({ cloud }: { cloud: CloudSetup }) {
   const ThemeIcon = THEME_ICONS[themePreference];
 
   const cloudBase = cloudViewerBase();
-  const logoSrc = `${cloudBase ?? (isElectron() ? './' : '/')}logo.svg`;
+  const logoSrc = window.stationMesh?.logo ?? `${cloudBase ?? (isElectron() ? './' : '/')}logo.svg`;
 
   return (
     <div className="relative z-40 bg-surface-primary border-b-2 border-border-default">

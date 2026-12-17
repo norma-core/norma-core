@@ -10,15 +10,17 @@ import { createLiveCameraMetadataEnvelope, shouldLoadLiveCameraFrame } from "@/u
 import { resolveCaptureSession } from "@/usbvideo/capture-session.js";
 import { getLiveVideoEnvelope, isLiveVideoFollowing, syncLiveVideoStreams } from "@/usbvideo/live-video-stream.js";
 
-import { cloudViewerSocket, openStationSocket } from "@/utils/platform";
+import { cloudStationAddress } from "@/utils/platform";
+import { openStationChannel, type StationChannel } from "@/api/station-channel";
 import { meshAddressFromSetup } from "@/api/connections";
 import { ConnectionFeed } from "@/api/connection-feed";
 
-export const ErrConnectionNotOpen = new Error("WebSocket: Connection not open.");
+export const ErrConnectionNotOpen = new Error("NormFS: Connection not open.");
 
 export interface ConnectionStats {
   endpoint: string;
   meshAddress?: string;
+  connectionError?: string;
   status: 'connected' | 'connecting' | 'disconnected';
   packetsReceived: number;
   bytesReceived: number;
@@ -41,7 +43,7 @@ export interface LiveSnapshot {
 }
 
 class WebSocketManager extends EventTarget {
-  private ws: WebSocket | null = null;
+  private channel: StationChannel | null = null;
   private url: string;
   private reconnectInterval: number = 100; // 100ms
   private historyModeLeases = new Set<symbol>();
@@ -186,7 +188,7 @@ class WebSocketManager extends EventTarget {
 
     this.stopPolling();
 
-    console.log("WebSocket: Starting frame polling at 50Hz...");
+    console.log("NormFS: Starting frame polling at 50Hz...");
 
     // Poll immediately
     this.pollLatestFrame();
@@ -201,14 +203,14 @@ class WebSocketManager extends EventTarget {
 
   private stopPolling() {
     if (this.pollingInterval !== null) {
-      console.log("WebSocket: Stopping frame polling.");
+      console.log("NormFS: Stopping frame polling.");
       clearInterval(this.pollingInterval);
       this.pollingInterval = null;
     }
   }
 
   public isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN;
+    return this.channel?.open ?? false;
   }
 
   private isLiveMode(): boolean {
@@ -238,7 +240,7 @@ class WebSocketManager extends EventTarget {
     this.historyModeLeases.add(lease);
 
     if (entersHistoryMode) {
-      console.log("WebSocket: Suspending live state updates.");
+      console.log("NormFS: Suspending live state updates.");
       this.acquisitionGeneration += 1;
       this.cancelScheduledPollingResume();
       this.stopPolling();
@@ -258,7 +260,7 @@ class WebSocketManager extends EventTarget {
         return;
       }
 
-      console.log("WebSocket: Resuming live state updates.");
+      console.log("NormFS: Resuming live state updates.");
       this.acquisitionGeneration += 1;
       this.emitStats();
       if (this.isConnected()) {
@@ -310,101 +312,99 @@ class WebSocketManager extends EventTarget {
 
   public connect() {
     this.emitStats({ status: 'connecting', meshAddress: undefined });
-    
-    this.ws = openStationSocket(this.url);
-    this.ws.binaryType = "arraybuffer";
 
-    this.ws.onopen = () => {
-      console.log("WebSocket: Connection established.");
-      this.emitStats({
-        status: 'connected',
-        connectedAt: Date.now(),
-      });
-
-      const socket = this.ws;
-      void this.normFs.onOpen().then(setup => {
-        if (socket === this.ws && socket?.readyState === WebSocket.OPEN) {
-          this.emitStats({ meshAddress: meshAddressFromSetup(setup) });
-          this.connections.open();
-        }
-      }).catch(error => {
-        if (socket === this.ws && socket?.readyState === WebSocket.OPEN) {
-          console.error("NormFS setup failed", error);
-        }
-      });
-
-      if (this.isLiveMode()) {
-        this.startPolling();
-      }
-
-      // Initialize time sync using StreamFS ping
-      timeSyncManager.initialize((request) => {
-        const clientRequest: normfs.IClientRequest = {
-          ping: request
-        };
-        this.send(clientRequest);
-      });
-    };
-
-    this.ws.onmessage = async (event) => {
-      try {
-        const normFsResponse = normfs.ServerResponse.decode(new Uint8Array(event.data));
-
-        // Handle ping response for time sync
-        if (normFsResponse.ping) {
-          timeSyncManager.processPingResponse(normFsResponse.ping);
-        }
-
-        this.normFs.processStreamFsResponse(normFsResponse);
-      } catch (error) {
-        console.error("WebSocket: Error processing message:", error);
-      } finally {
+    this.channel = openStationChannel(this.url, {
+      opened: () => {
+        this.reconnectInterval = 100;
+        console.log("NormFS: Connection established.");
         this.emitStats({
-          packetsReceived: this.stats.packetsReceived + 1,
-          bytesReceived: this.stats.bytesReceived + event.data.byteLength,
+          status: 'connected',
+          connectionError: undefined,
+          connectedAt: Date.now(),
         });
-      }
-    };
 
-    this.ws.onclose = (event) => {
-      console.log("WebSocket: Connection closed.", event);
-      this.acquisitionGeneration += 1;
-      this.lastProcessedEntryId = null;
-      this.liveQueuePolicy.reset();
-      this.frameTimestamps = [];
-      this.connections.close();
-      this.normFs.onClose();
+        const socket = this.channel;
+        void this.normFs.onOpen().then(setup => {
+          if (socket === this.channel && socket?.open) {
+            this.emitStats({ meshAddress: cloudStationAddress() ?? meshAddressFromSetup(setup) });
+            this.connections.open();
+          }
+        }).catch(error => {
+          if (socket === this.channel && socket?.open) {
+            console.error("NormFS setup failed", error);
+          }
+        });
 
-      // Stop time sync when connection closes
-      timeSyncManager.stop();
+        if (this.isLiveMode()) {
+          this.startPolling();
+        }
 
-      // Stop polling
-      this.cancelScheduledPollingResume();
-      this.stopPolling();
-      syncLiveVideoStreams(this.url, []);
+        // Initialize time sync using StreamFS ping
+        timeSyncManager.initialize((request) => {
+          const clientRequest: normfs.IClientRequest = {
+            ping: request
+          };
+          this.send(clientRequest);
+        });
+      },
+      message: bytes => {
+        try {
+          const normFsResponse = normfs.ServerResponse.decode(bytes);
 
-      this.emitStats({ status: 'disconnected', connectedAt: null, meshAddress: undefined });
-      this.reconnect();
-    };
+          // Handle ping response for time sync
+          if (normFsResponse.ping) {
+            timeSyncManager.processPingResponse(normFsResponse.ping);
+          }
 
-    this.ws.onerror = (error) => {
-      console.error("WebSocket: Error:", error);
-      this.ws?.close();
-    };
+          this.normFs.processStreamFsResponse(normFsResponse);
+        } catch (error) {
+          console.error("NormFS: Error processing message:", error);
+        } finally {
+          this.emitStats({
+            packetsReceived: this.stats.packetsReceived + 1,
+            bytesReceived: this.stats.bytesReceived + bytes.byteLength,
+          });
+        }
+      },
+      closed: failure => {
+        this.channel = null;
+        this.acquisitionGeneration += 1;
+        this.lastProcessedEntryId = null;
+        this.liveQueuePolicy.reset();
+        this.frameTimestamps = [];
+        this.connections.close();
+        this.normFs.onClose();
+
+        // Stop time sync when connection closes
+        timeSyncManager.stop();
+
+        // Stop polling
+        this.cancelScheduledPollingResume();
+        this.stopPolling();
+        syncLiveVideoStreams(this.url, []);
+
+        this.emitStats({
+          status: 'disconnected', connectedAt: null, meshAddress: undefined,
+          connectionError: failure?.message,
+        });
+        if (failure?.retry !== false) this.reconnect();
+      },
+    });
   }
 
   private reconnect() {
-    console.log(`WebSocket: Reconnecting in ${this.reconnectInterval / 1000} seconds...`);
+    console.log(`NormFS: Reconnecting in ${this.reconnectInterval / 1000} seconds...`);
     setTimeout(() => {
       this.connect();
     }, this.reconnectInterval);
+    if (cloudStationAddress()) this.reconnectInterval = Math.min(5000, Math.max(1000, this.reconnectInterval * 2));
   }
 
   public send(request: normfs.IClientRequest) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (this.channel?.open) {
       const clientRequest = normfs.ClientRequest.create(request);
       const buffer = normfs.ClientRequest.encode(clientRequest).finish();
-      this.ws.send(buffer as unknown as ArrayBuffer);
+      this.channel.send(buffer);
     } else {
       throw ErrConnectionNotOpen;
     }
@@ -416,7 +416,7 @@ class WebSocketManager extends EventTarget {
 // With file:// protocol, window.location.host is empty — fall back to localhost
 const host = window.location.host;
 const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-const wsUrl = window.stationDesktop?.backendUrl ?? (host ? `${protocol}//${host}${cloudViewerSocket()?.path ?? "/api"}` : 'ws://127.0.0.1:8889/api');
-const webSocketManager = new WebSocketManager(wsUrl);
+const endpoint = cloudStationAddress() ?? window.stationDesktop?.backendUrl ?? (host ? `${protocol}//${host}/api` : 'ws://127.0.0.1:8889/api');
+const webSocketManager = new WebSocketManager(endpoint);
 
 export default webSocketManager;

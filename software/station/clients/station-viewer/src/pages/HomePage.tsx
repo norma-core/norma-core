@@ -109,6 +109,11 @@ function HomePage() {
 
   return (
     <div className="flex flex-1 flex-col">
+      {connectionStats?.connectionError && (
+        <div role="status" className="bg-surface-secondary px-4 py-2 text-sm text-accent-warning">
+          {connectionStats.connectionError}
+        </div>
+      )}
       {!liveDevicePlan.isImmersive && <div className="relative z-20 border-b-2 border-border-default bg-surface-primary">
         <div className="px-4 py-2 flex flex-wrap gap-x-4 gap-y-2 items-center">
           {connectionStats && (

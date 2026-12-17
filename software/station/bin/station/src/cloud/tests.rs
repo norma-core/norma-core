@@ -97,6 +97,7 @@ fn registration_response(body: &[u8], expected: ncmesh::NodeId) -> Vec<u8> {
         status: proto::ResponseStatus::RsOk as i32,
         station: Some(proto::StationResponse {
             result: proto::StationResult::StrOk as i32,
+            viewer_peer_id: Bytes::new(),
             registered: Some(proto::StationEntry {
                 id: station.id,
                 team_id: Bytes::copy_from_slice(Uuid::new_v4().as_bytes()),

@@ -944,7 +944,7 @@ in durable mode. Durable queues that previously allowed uploads can exceed
 their disk target while files are pending. With memory-only persistence, saved
 Cloud credentials can change live while storage stays in memory.
 
-### Cloud registration and proxy contract
+### Cloud registration and remote Viewer
 
 Station sends a protobuf registration to HTTPS `POST /exec`. The ID is the
 raw 48-byte `mesh_peer_id`. Cloud must derive that ID from the supplied
@@ -967,11 +967,20 @@ reuse the signed request and transaction UUID for up to 23 hours before
 Station signs a fresh request. The **Registered** status confirms that
 Cloud accepted the registration. Reachability depends on Mesh.
 
-For remote viewing, Cloud authenticates the user, checks workspace and
-Station permissions, and dials the registered ID on virtual port 2. Serve
-the Viewer under `/stations/<mesh-id>/viewer/<session>/` by setting the
-page's base URL and stripping that prefix for asset requests. Terminate
-the browser's `/stations/<mesh-id>/viewer/ws` handshake at Cloud and open a
-WebSocket to Station at `/api`. Keep browser credentials at Cloud. Cloud
-must enforce read-only grants on each NormFS request and close sessions
-on revocation. An allowed Mesh peer has full queue access.
+Cloud returns its Mesh ID in `viewer_peer_id` as part of the authenticated
+registration. Station accepts [Viewer leases](../../../../protobufs/cloud/viewer.proto)
+on Mesh port 3 only from that peer, subject to the configured Mesh allowlist.
+Each lease gives one browser a temporary Station address. Revocation, a
+registration change or ten seconds without renewal closes its streams.
+The lease ends after at most 30 minutes.
+
+The browser uses ncmesh over WebRTC to reach a relay. Station serves the
+embedded Viewer build on port 2 of the temporary address. Live data,
+camera feeds and commands use native NormFS streams on port 1. Cloud
+authenticates workspace members and supplies the connection bootstrap.
+It never forwards Viewer files or queue traffic. Local Viewer and the
+native WebSocket API keep using the regular listeners.
+
+The Connections page shows the permanent Station ID. The **Invite** action
+explicitly requests a permanent pairing link. A peer with that link and
+allowlist access can connect independently of a Cloud session.
