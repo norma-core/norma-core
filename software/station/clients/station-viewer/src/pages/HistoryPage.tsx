@@ -4,7 +4,7 @@ import webSocketManager from '@/api/websocket';
 import { getQueueType } from '@/api/queue-utils';
 import DatasetExportHelper from '@/components/history/DatasetExportHelper';
 import HistoryElement from '@/components/history/HistoryElement';
-import ConnectionList from '@/components/connections/ConnectionList';
+import HistoryConnection from '@/components/history/HistoryConnection';
 import Timeline from '@/components/Timeline';
 import TimelineControls from '@/components/TimelineControls';
 import {
@@ -729,20 +729,11 @@ function HistoryPage() {
                     />
                   )}
                   {parsedFrame.connections && (
-                    <section
-                      className="mb-2 overflow-hidden rounded bg-surface-secondary p-2"
-                      data-queue-type="connections"
-                      data-queue-id={parsedFrame.connections.queueId}
-                    >
-                      <div className="mb-2 flex flex-wrap items-center gap-2 font-mono text-xs">
-                        <span className="text-accent-info">#{connectionsIndex + 1}</span>
-                        <span className="text-sm text-accent-warning">normfs/connections</span>
-                        <span className="text-text-label">→</span>
-                        <span className="text-accent-success">{formatPtrBytes(parsedFrame.connections.ptr)}</span>
-                        <span className="ml-auto text-text-secondary">{parsedFrame.connections.data.activeCount} active</span>
-                      </div>
-                      <ConnectionList rows={[parsedFrame.connections.data]} history />
-                    </section>
+                    <HistoryConnection
+                      key={parsedFrame.connections.data.entry.toString()}
+                      entry={parsedFrame.connections}
+                      index={connectionsIndex}
+                    />
                   )}
                   {parsedFrame.otherEntries && Object.entries(parsedFrame.otherEntries).map(([queueId, entry], idx) => (
                     <HistoryElement

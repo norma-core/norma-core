@@ -3,7 +3,7 @@ import { ArrowDownLeft, ArrowUpRight, ChevronRight, CircleDot, CornerDownRight, 
 import type { ConnectionRow } from '@/api/connections';
 import ConnectionDetails, { elapsed, shortAddress } from './ConnectionDetails';
 
-function Change({ value }: { value: string }) {
+export function ConnectionChange({ value }: { value: string }) {
   const Icon = value === 'Connected' ? ArrowDownLeft : value === 'Disconnected' ? ArrowUpRight : Repeat2;
   const color = value === 'Connected' ? 'text-accent-success'
     : value === 'Disconnected' ? 'text-accent-danger' : 'text-accent-data';
@@ -14,7 +14,7 @@ function Change({ value }: { value: string }) {
   );
 }
 
-function Path({ row }: { row: ConnectionRow }) {
+export function ConnectionPath({ row }: { row: ConnectionRow }) {
   const relay = row.path === 'Relayed';
   const Icon = relay ? Waypoints : row.peer ? CircleDot : Server;
   const count = row.hops.length;
@@ -68,10 +68,10 @@ function Connection({ row, history, recent }: ListMode & { row: ConnectionRow })
           {row.port != null && <span className="ml-1 font-mono text-xs text-text-label" title="Virtual port">:{row.port}</span>}
         </span>
         <span className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1 lg:contents">
-          <Path row={row} />
+          <ConnectionPath row={row} />
           {recent ? <span className="text-xs text-text-secondary">{row.reason}</span> : history ? (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 lg:flex-col lg:items-start">
-              <Change value={row.change} />
+              <ConnectionChange value={row.change} />
               {row.reason && <span className="text-xs text-text-label">{row.reason}</span>}
             </span>
           ) : (
