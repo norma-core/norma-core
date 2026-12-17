@@ -1,4 +1,4 @@
-export async function copyToClipboard(text: string): Promise<void> {
+export async function copyToClipboard(text: string, container: HTMLElement = document.body): Promise<void> {
   if (navigator.clipboard && window.isSecureContext) {
     await navigator.clipboard.writeText(text);
     return;
@@ -16,17 +16,25 @@ export async function copyToClipboard(text: string): Promise<void> {
 
   textarea.readOnly = true;
 
-  document.body.appendChild(textarea);
-
-  textarea.select();
-  textarea.setSelectionRange(0, text.length);
-
+  // A modal makes fields outside the dialog inert. Some browsers still
+  // return true from execCommand even when no selected text was copied.
+  const previous = document.activeElement;
+  let handled = false;
+  textarea.addEventListener('copy', event => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    handled = true;
+  }, { once: true });
+  container.appendChild(textarea);
   try {
-    const success = document.execCommand('copy');
-    if (!success) {
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    if (document.activeElement !== textarea || !document.execCommand('copy') || !handled) {
       throw new Error('Copy command failed');
     }
   } finally {
-    document.body.removeChild(textarea);
+    textarea.remove();
+    if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
   }
 }

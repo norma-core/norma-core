@@ -21,7 +21,7 @@ function InviteDialog({ address, close }: { address: string; close: () => void }
       const link = await permanentInvite(webSocketManager.normFs, address);
       if (!dialog.current?.open) return;
       try {
-        await copyToClipboard(link);
+        await copyToClipboard(link, dialog.current);
         setState('copied');
       } catch {
         // Sandboxed Viewers and insecure LAN origins can deny clipboard access.
