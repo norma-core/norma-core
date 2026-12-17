@@ -230,7 +230,7 @@ jobs:
   mesh-netlab:
     name: Linux amd64 (mesh-netlab NAT tests)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -250,7 +250,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Run mesh-netlab
-        run: software/mesh/netlab/run.sh -- --test-threads=1
+        run: software/mesh/netlab/run.sh --no-fail-fast -- --test-threads=1
 
       - name: Upload NAT grid
         if: always()
