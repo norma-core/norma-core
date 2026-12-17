@@ -48,6 +48,12 @@ class CloseReason(enum.IntEnum):
     CR_TIMED_OUT = 6
     CR_WEBSOCKET_CLOSE = 7
 
+class ClientTransport(enum.IntEnum):
+    CCT_UNKNOWN = 0
+    CCT_UDP = 1
+    CCT_TCP = 2
+    CCT_WEBRTC = 3
+
 
 # messages
 @dataclasses.dataclass
@@ -134,6 +140,7 @@ class Path:
     local_id: typing.Optional[bytes] = None
     via: typing.Optional[bytes] = None
     tcp_mask: int = 0
+    client_transport: ClientTransport = ClientTransport(0)
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -161,6 +168,8 @@ class Path:
             res += 1 + bytes_len_size + bytes_len
         if self.tcp_mask != 0:
             res += 1 + gremlin.sizes.size_varint(self.tcp_mask)
+        if self.client_transport != ClientTransport(0):
+            res += 1 + (((self.client_transport.value | 1).bit_length() + 6) // 7)
         return res
 
     def encode(self) -> bytes:
@@ -187,6 +196,8 @@ class Path:
             target.append_bytes(b'2', self.via)
         if self.tcp_mask != 0:
             target.append_uint32(b'8', self.tcp_mask)
+        if self.client_transport != ClientTransport(0):
+            target.append_int32(b'@', self.client_transport.value)
 
 
 class PathReader:
@@ -198,6 +209,7 @@ class PathReader:
         self._local_id: typing.Optional[memoryview] = None
         self._via: typing.Optional[memoryview] = None
         self._tcp_mask: int = 0
+        self._client_transport: ClientTransport = ClientTransport(0)
 
         if not src:
             return
@@ -235,6 +247,10 @@ class PathReader:
                     result = self._buf.read_uint32(offset)
                     offset += result.size
                     self._tcp_mask = result.value
+                case 8:
+                    result = self._buf.read_int32(offset)
+                    offset += result.size
+                    self._client_transport = ClientTransport(result.value)
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -258,6 +274,9 @@ class PathReader:
 
     def get_tcp_mask(self) -> int:
         return self._tcp_mask
+
+    def get_client_transport(self) -> ClientTransport:
+        return self._client_transport
 
 
 @dataclasses.dataclass

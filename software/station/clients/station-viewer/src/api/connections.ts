@@ -4,7 +4,7 @@ import { cloudStationAddress } from '@/utils/platform';
 
 export const CONNECTIONS_QUEUE = 'normfs/connections';
 const LOG_PAGE_SIZE = 50;
-const { Kind, Service, Transport, Probe, CloseReason } = normfs.connections;
+const { Kind, Service, Transport, ClientTransport, Probe, CloseReason } = normfs.connections;
 type Reader = Pick<NormFsClient, 'readRange'>;
 
 function hex(bytes: Uint8Array): string {
@@ -33,14 +33,23 @@ export async function permanentInvite(client: Pick<NormFsClient, 'requestMeshInv
   return link;
 }
 
-function relayHops(via: Uint8Array, mask: number) {
+function relayHops(via: Uint8Array, mask: number, client: normfs.connections.ClientTransport) {
   const count = via.length / 8;
   if (!Number.isInteger(count) || count > 4 || mask >>> count) return [];
   const hops: { id: string; link: string }[] = [];
   for (let i = 0; i < count; i++) {
     const id = hex(via.subarray(i * 8, i * 8 + 8));
     if (id === '0000000000000000' || hops.some(h => h.id === id)) return [];
-    hops.push({ id, link: mask & (1 << i) ? 'TCP' : 'UDP' });
+    const tcp = (mask & (1 << i)) !== 0;
+    let link = tcp ? 'TCP' : 'UDP';
+    if (i === 0) {
+      // An older trace without a TCP flag could have arrived on a data channel.
+      if (client === ClientTransport.CCT_UNKNOWN) link = tcp ? 'TCP' : '';
+      else if ((client === ClientTransport.CCT_TCP) !== tcp) return [];
+      else if (client === ClientTransport.CCT_WEBRTC) link = 'WebRTC';
+      else if (client !== ClientTransport.CCT_UDP && !tcp) link = '';
+    }
+    hops.push({ id, link });
   }
   return hops;
 }
@@ -117,7 +126,7 @@ export function decodeConnection({ id, data }: StreamEntry) {
     remote: route.remote,
     local: route.local,
     path, link,
-    hops: relayed ? relayHops(route.via, route.tcpMask) : [],
+    hops: relayed ? relayHops(route.via, route.tcpMask, route.clientTransport) : [],
     port: event.virtualPort || undefined,
     stream: event.virtualPort ? event.streamId.toString() : undefined,
     rtt: measurement?.probe === Probe.CP_REPLY ? `${measurement.rttMs ?? 0} ms`

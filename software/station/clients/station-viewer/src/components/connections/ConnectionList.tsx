@@ -19,8 +19,9 @@ export function ConnectionPath({ row }: { row: ConnectionRow }) {
   const Icon = relay ? Waypoints : row.peer ? CircleDot : Server;
   const count = row.hops.length;
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] text-text-secondary">
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 whitespace-nowrap text-[13px] text-text-secondary">
       <Icon size={14} className={relay ? 'text-accent-info' : row.peer ? 'text-accent-success' : 'text-text-label'} />
+      {row.hops[0]?.link === 'WebRTC' && <span className="font-medium text-accent-info">WebRTC ·</span>}
       {relay && count ? `${count} relay${count > 1 ? 's' : ''}` : row.path}
     </span>
   );

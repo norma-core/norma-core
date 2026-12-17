@@ -69234,6 +69234,24 @@ export const normfs = $root.normfs = (() => {
             return values;
         })();
 
+        /**
+         * ClientTransport enum.
+         * @name normfs.connections.ClientTransport
+         * @enum {number}
+         * @property {number} CCT_UNKNOWN=0 CCT_UNKNOWN value
+         * @property {number} CCT_UDP=1 CCT_UDP value
+         * @property {number} CCT_TCP=2 CCT_TCP value
+         * @property {number} CCT_WEBRTC=3 CCT_WEBRTC value
+         */
+        connections.ClientTransport = (function() {
+            const valuesById = {}, values = Object.create(valuesById);
+            values[valuesById[0] = "CCT_UNKNOWN"] = 0;
+            values[valuesById[1] = "CCT_UDP"] = 1;
+            values[valuesById[2] = "CCT_TCP"] = 2;
+            values[valuesById[3] = "CCT_WEBRTC"] = 3;
+            return values;
+        })();
+
         connections.Path = (function() {
 
             /**
@@ -69247,6 +69265,7 @@ export const normfs = $root.normfs = (() => {
              * @property {Uint8Array|null} [localId] Path localId
              * @property {Uint8Array|null} [via] Path via
              * @property {number|null} [tcpMask] Path tcpMask
+             * @property {normfs.connections.ClientTransport|null} [clientTransport] Path clientTransport
              */
 
             /**
@@ -69321,6 +69340,14 @@ export const normfs = $root.normfs = (() => {
             Path.prototype.tcpMask = 0;
 
             /**
+             * Path clientTransport.
+             * @member {normfs.connections.ClientTransport} clientTransport
+             * @memberof normfs.connections.Path
+             * @instance
+             */
+            Path.prototype.clientTransport = 0;
+
+            /**
              * Creates a new Path instance using the specified properties.
              * @function create
              * @memberof normfs.connections.Path
@@ -69362,6 +69389,8 @@ export const normfs = $root.normfs = (() => {
                     writer.uint32(/* id 6, wireType 2 =*/50).bytes(message.via);
                 if (message.tcpMask != null && Object.hasOwnProperty.call(message, "tcpMask"))
                     writer.uint32(/* id 7, wireType 0 =*/56).uint32(message.tcpMask);
+                if (message.clientTransport != null && Object.hasOwnProperty.call(message, "clientTransport"))
+                    writer.uint32(/* id 8, wireType 0 =*/64).int32(message.clientTransport);
                 return writer;
             };
 
@@ -69440,6 +69469,10 @@ export const normfs = $root.normfs = (() => {
                             message.tcpMask = reader.uint32();
                             break;
                         }
+                    case 8: {
+                            message.clientTransport = reader.int32();
+                            break;
+                        }
                     default:
                         reader.skipType(tag & 7, long);
                         break;
@@ -69513,6 +69546,16 @@ export const normfs = $root.normfs = (() => {
                 if (message.tcpMask != null && Object.hasOwnProperty.call(message, "tcpMask"))
                     if (!$util.isInteger(message.tcpMask))
                         return "tcpMask: integer expected";
+                if (message.clientTransport != null && Object.hasOwnProperty.call(message, "clientTransport"))
+                    switch (message.clientTransport) {
+                    default:
+                        return "clientTransport: enum value expected";
+                    case 0:
+                    case 1:
+                    case 2:
+                    case 3:
+                        break;
+                    }
                 return null;
             };
 
@@ -69583,6 +69626,30 @@ export const normfs = $root.normfs = (() => {
                         message.via = object.via;
                 if (object.tcpMask != null)
                     message.tcpMask = object.tcpMask >>> 0;
+                switch (object.clientTransport) {
+                default:
+                    if (typeof object.clientTransport === "number") {
+                        message.clientTransport = object.clientTransport;
+                        break;
+                    }
+                    break;
+                case "CCT_UNKNOWN":
+                case 0:
+                    message.clientTransport = 0;
+                    break;
+                case "CCT_UDP":
+                case 1:
+                    message.clientTransport = 1;
+                    break;
+                case "CCT_TCP":
+                case 2:
+                    message.clientTransport = 2;
+                    break;
+                case "CCT_WEBRTC":
+                case 3:
+                    message.clientTransport = 3;
+                    break;
+                }
                 return message;
             };
 
@@ -69629,6 +69696,7 @@ export const normfs = $root.normfs = (() => {
                             object.via = $util.newBuffer(object.via);
                     }
                     object.tcpMask = 0;
+                    object.clientTransport = options.enums === String ? "CCT_UNKNOWN" : 0;
                 }
                 if (message.transport != null && Object.hasOwnProperty.call(message, "transport"))
                     object.transport = options.enums === String ? $root.normfs.connections.Transport[message.transport] === undefined ? message.transport : $root.normfs.connections.Transport[message.transport] : message.transport;
@@ -69644,6 +69712,8 @@ export const normfs = $root.normfs = (() => {
                     object.via = options.bytes === String ? $util.base64.encode(message.via, 0, message.via.length) : options.bytes === Array ? Array.prototype.slice.call(message.via) : message.via;
                 if (message.tcpMask != null && Object.hasOwnProperty.call(message, "tcpMask"))
                     object.tcpMask = message.tcpMask;
+                if (message.clientTransport != null && Object.hasOwnProperty.call(message, "clientTransport"))
+                    object.clientTransport = options.enums === String ? $root.normfs.connections.ClientTransport[message.clientTransport] === undefined ? message.clientTransport : $root.normfs.connections.ClientTransport[message.clientTransport] : message.clientTransport;
                 return object;
             };
 

@@ -13,7 +13,9 @@ from pathlib import Path
 from target.gen_python.protobuf.normfs.normfs import (
     ClientRequest, MeshShare, ServerResponseReader, SetupRequest, StampReader,
 )
-from target.gen_python.protobuf.normfs.normfs_connections import EventReader, Kind, Service, Transport
+from target.gen_python.protobuf.normfs.normfs_connections import (
+    ClientTransport, EventReader, Kind, Service, Transport,
+)
 
 from .client import Client, new_station_client
 from .kinematics import MODELS_QUEUE, read_models
@@ -171,6 +173,7 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(event.get_kind(), Kind.CK_CONNECTED)
             self.assertEqual(event.get_service(), Service.CS_NORMFS)
             self.assertEqual(event.get_path().get_transport(), Transport.CT_TCP)
+            self.assertEqual(event.get_path().get_client_transport(), ClientTransport.CCT_UNKNOWN)
 
     @unittest.skipUnless(HAS_MESH, "install the ncmesh Python package")
     async def test_direct_and_tcp_share_queues(self):
@@ -189,6 +192,7 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                 for client in (tcp, direct):
                     event = await self.connection_tail(client, 3)
                     self.assertEqual(event.get_path().get_transport(), Transport.CT_DIRECT_UDP)
+                    self.assertEqual(event.get_path().get_client_transport(), ClientTransport.CCT_UNKNOWN)
 
     @unittest.skipUnless(HAS_MESH, "install the ncmesh Python package")
     async def test_two_peers_share_an_invite_then_reconnect_by_id(self):
@@ -239,4 +243,5 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status.endpoint, self.relay)
                     event = await self.connection_tail(client, 2)
                     self.assertEqual(event.get_path().get_transport(), Transport.CT_RELAY_UDP)
+                    self.assertEqual(event.get_path().get_client_transport(), ClientTransport.CCT_UDP)
                     await self.round_trip(client, client)

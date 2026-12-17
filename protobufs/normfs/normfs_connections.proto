@@ -66,19 +66,29 @@ enum CloseReason {
     CR_WEBSOCKET_CLOSE = 7;
 }
 
+// Link from the sending peer to the first relay. A missing report cannot
+// distinguish WebRTC from UDP. This is diagnostic information from the relay.
+enum ClientTransport {
+    CCT_UNKNOWN = 0;
+    CCT_UDP     = 1;
+    CCT_TCP     = 2;
+    CCT_WEBRTC  = 3;
+}
+
 // Last observed inbound path. An address is a numeric host and port,
 // with brackets around IPv6. Only the endpoints authenticate each other.
 // via lists up to four 8-byte relay IDs from peer to server. An empty
 // list on a relayed path means the report was unavailable. Bit i of
 // tcp_mask marks TCP into relay i, counting from the least significant bit.
 message Path {
-    Transport transport = 1;
-    string    remote    = 2; // peer socket for direct traffic, nearest relay otherwise
-    string    local     = 3; // local listener, when available
-    bytes     peer_id   = 4; // authenticated remote Mesh ID, 48 bytes, absent on plain TCP
-    bytes     local_id  = 5; // receiving Mesh ID, 48 bytes
-    bytes     via       = 6;
-    uint32    tcp_mask  = 7;
+    Transport       transport        = 1; // link into this server
+    string          remote           = 2; // peer socket for direct traffic, nearest relay otherwise
+    string          local            = 3; // local listener, when available
+    bytes           peer_id          = 4; // authenticated remote Mesh ID, 48 bytes, absent on plain TCP
+    bytes           local_id         = 5; // receiving Mesh ID, 48 bytes
+    bytes           via              = 6;
+    uint32          tcp_mask         = 7;
+    ClientTransport client_transport = 8; // link into via[0] when reported
 }
 
 // Each record stands alone, including the final path on disconnect. No

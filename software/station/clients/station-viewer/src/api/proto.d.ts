@@ -22039,6 +22039,14 @@ export namespace normfs {
             CR_WEBSOCKET_CLOSE = 7
         }
 
+        /** ClientTransport enum. */
+        enum ClientTransport {
+            CCT_UNKNOWN = 0,
+            CCT_UDP = 1,
+            CCT_TCP = 2,
+            CCT_WEBRTC = 3
+        }
+
         /** Properties of a Path. */
         interface IPath {
 
@@ -22062,6 +22070,9 @@ export namespace normfs {
 
             /** Path tcpMask */
             tcpMask?: (number|null);
+
+            /** Path clientTransport */
+            clientTransport?: (normfs.connections.ClientTransport|null);
         }
 
         /** Represents a Path. */
@@ -22093,6 +22104,9 @@ export namespace normfs {
 
             /** Path tcpMask. */
             public tcpMask: number;
+
+            /** Path clientTransport. */
+            public clientTransport: normfs.connections.ClientTransport;
 
             /**
              * Creates a new Path instance using the specified properties.

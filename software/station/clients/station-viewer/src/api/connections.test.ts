@@ -6,7 +6,7 @@ import { normfs } from './proto.js';
 
 vi.mock('./websocket.js', () => ({ default: {} }));
 
-const { Event, Kind, Service, Transport, Probe, CloseReason } = normfs.connections;
+const { Event, Kind, Service, Transport, ClientTransport, Probe, CloseReason } = normfs.connections;
 const source = new Uint8Array(48).fill(255);
 
 function entry(fields: normfs.connections.IEvent, id = 0n) {
@@ -66,6 +66,7 @@ describe('Connections', () => {
         remote: '[::1]:443',
         via: Uint8Array.from({ length: 24 }, (_, i) => i),
         tcpMask: 2,
+        clientTransport: ClientTransport.CCT_UDP,
       },
       virtualPort: 1,
       streamId: Long.MAX_UNSIGNED_VALUE,
@@ -81,6 +82,39 @@ describe('Connections', () => {
     expect([row.rtt, row.loss]).toEqual(['0 ms', '0.15%']);
     expect(matchesConnection(row, '08090A0B0C0D0E0F')).toBe(true);
     expect(matchesConnection(row, '[::1]:443')).toBe(true);
+  });
+
+  it('labels the sending WebRTC client on another peer’s session, stream and saved close', () => {
+    for (const kind of [Kind.CK_CONNECTED, Kind.CK_PATH_CHANGED, Kind.CK_STATUS, Kind.CK_DISCONNECTED]) {
+      for (const service of [Service.CS_MESH_SESSION, Service.CS_NORMFS, Service.CS_HTTP]) {
+        const row = decodeConnection(entry({
+          kind, service,
+          path: {
+            transport: Transport.CT_RELAY_UDP, clientTransport: ClientTransport.CCT_WEBRTC,
+            via: Uint8Array.from({ length: 16 }, (_, i) => i), tcpMask: 2,
+          },
+        }));
+        expect(row.hops.map(hop => hop.link)).toEqual(['WebRTC', 'TCP']);
+        expect(row.link).toBe('UDP');
+        expect(row.path).toBe('Relayed');
+      }
+    }
+  });
+
+  it('does not guess WebRTC from a relay, service or virtual port', () => {
+    const via = source.slice(0, 8);
+    const route = { transport: Transport.CT_RELAY_TCP, via };
+    const read = (path: normfs.connections.IPath) => decodeConnection(entry({ service: Service.CS_HTTP, virtualPort: 2, path }));
+    expect(read(route).hops[0].link).toBe('');
+    expect(read({ ...route, tcpMask: 1 }).hops[0].link).toBe('TCP');
+    expect(read({ ...route, tcpMask: 1, clientTransport: ClientTransport.CCT_TCP }).hops[0].link).toBe('TCP');
+    expect(read({ ...route, clientTransport: ClientTransport.CCT_WEBRTC }).hops[0].link).toBe('WebRTC');
+    expect(read({ ...route, clientTransport: ClientTransport.CCT_TCP }).hops).toEqual([]);
+    expect(read({ ...route, tcpMask: 1, clientTransport: ClientTransport.CCT_UDP }).hops).toEqual([]);
+    expect(read({ ...route, via: new Uint8Array(), clientTransport: ClientTransport.CCT_WEBRTC }).hops).toEqual([]);
+    expect(read({ ...route, clientTransport: 99 as normfs.connections.ClientTransport }).hops[0].link).toBe('');
+    expect(read({ ...route, tcpMask: 1, clientTransport: ClientTransport.CCT_WEBRTC }).hops).toEqual([]);
+    expect(read({ transport: Transport.CT_DIRECT_UDP, via, clientTransport: ClientTransport.CCT_WEBRTC }).hops).toEqual([]);
   });
 
   it('does not present missing relay IDs as direct or missing probes as zero loss', async () => {
