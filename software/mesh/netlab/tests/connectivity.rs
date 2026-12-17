@@ -382,7 +382,19 @@ async fn large_messages(label: &str, a: Kind, b: Kind, want_a: Path, want_b: Pat
         mtu: Some(1280),
         ..Default::default()
     };
-    let plan = Plan::with_sites(label, a, small(), b, small()).await?;
+    large_messages_through(label, a, small(), b, small(), want_a, want_b).await
+}
+
+async fn large_messages_through(
+    label: &str,
+    a: Kind,
+    opts_a: SiteOpts,
+    b: Kind,
+    opts_b: SiteOpts,
+    want_a: Path,
+    want_b: Path,
+) -> Result<()> {
+    let plan = Plan::with_sites(label, a, opts_a, b, opts_b).await?;
     let pair = plan
         .connect(PairOpts {
             message_a: Some("a".repeat(8000)),
@@ -394,7 +406,7 @@ async fn large_messages(label: &str, a: Kind, b: Kind, want_a: Path, want_b: Pat
     let mut checks = Checks::new();
     pair.observe(
         &mut checks,
-        "8000-byte messages over a 1280 MTU path",
+        "8000-byte messages over a small MTU path",
         Instant::now(),
         Duration::from_secs(10),
         0.9,
@@ -447,6 +459,48 @@ async fn large_messages_small_mtu_tcp_relay() -> Result<()> {
         Path::RelayTcp,
     )
     .await
+}
+
+async fn large_messages_narrow_hop(label: &str, mtu: u32, blackhole: bool) -> Result<()> {
+    let narrow = || SiteOpts {
+        transit_mtu: Some(mtu),
+        pmtu_blackhole: blackhole,
+        ..Default::default()
+    };
+    large_messages_through(
+        label,
+        Kind::Easy,
+        narrow(),
+        Kind::Easy,
+        narrow(),
+        Path::Direct,
+        Path::Direct,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn large_messages_pmtu_blackhole_1280() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    large_messages_narrow_hop("large_messages_pmtu_blackhole_1280", 1280, true).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn large_messages_reported_mtu_1100() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    large_messages_narrow_hop("large_messages_reported_mtu_1100", 1100, false).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn large_messages_pmtu_blackhole_1100() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    large_messages_narrow_hop("large_messages_pmtu_blackhole_1100", 1100, true).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -523,6 +577,8 @@ impl Trio {
             send_interval_ms: 250,
             fast_keepalive: false,
             no_direct_upgrade: false,
+            listen_v6: false,
+            also_connect: Vec::new(),
         };
         let dirs = [
             tempfile::tempdir()?,

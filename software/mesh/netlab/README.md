@@ -20,6 +20,7 @@ software/mesh/netlab/run.sh --test faults
 software/mesh/netlab/run.sh --test lifecycle
 software/mesh/netlab/run.sh --test simulator
 software/mesh/netlab/run.sh --test access
+software/mesh/netlab/run.sh --test topology
 
 # Record the 9x9 NAT pair grid (81 ordered pairs, about 20 minutes) without failing on mismatches
 MESH_NETLAB_GRID=record software/mesh/netlab/run.sh --test grid -- --nocapture
@@ -121,6 +122,9 @@ Where a test replaces a phase of the older Docker simulation in `software/mesh/s
 | `shared_cgnat_pair_relay` | two homes behind one carrier NAT that does not hairpin |
 | `invite_across_nat_direct`, `invite_over_tcp_relay` | invite enrolment across NAT and over the TCP relay (sim phases 1 and 4) |
 | `large_messages_small_mtu_direct`, `_relay`, `_tcp_relay` | 8000-byte messages over a 1280 MTU path |
+| `large_messages_pmtu_blackhole_1280` | the same through a 1280 MTU hop that never reports its MTU |
+| `large_messages_reported_mtu_1100` | a 1100 MTU hop that does report its MTU |
+| `large_messages_pmtu_blackhole_1100` | a 1100 MTU hop that never reports its MTU. Mesh sends datagrams of up to 1200 bytes and does not probe the path, so this one states the wanted behaviour, not the current one |
 | `steady_traffic_has_no_gaps` | 40 s of undisturbed traffic, both directions |
 | `simultaneous_dial_makes_one_session` | both nodes dial each other at once and end with one session |
 | `three_nodes_through_one_listener` | one listener, one direct and one relayed dialer; the listener's path to each named peer is checked for the expected tier, downgrades and churn |
@@ -146,6 +150,10 @@ In the two rejection tests the third node must still be running at the end, so a
 | `relay_loss_keeps_direct_path` | relay dies under a direct pair |
 | `relay_rtt_migration`, `tcp_relay_rtt_migration` | both ends move to the faster relay exactly once and stay (sim phase 3) |
 | `relay_failover`, `tcp_relay_failover` | active relay dies under a relayed pair |
+| `relay_unreachable_for_one_side_moves_both` | only one side loses its route to the active relay; both must move to the other relay |
+| `address_renewal_behind_nat_keeps_session`, `address_renewal_on_same_lan_keeps_session` | a node gets a new address on the same network |
+| `rate_capped_link_carries_traffic_below_the_cap` | 256 kbit/s of traffic over links capped at 1 Mbit/s |
+| `saturated_link_keeps_the_session` | 400 kbit/s of single-datagram messages offered over links capped at 128 kbit/s; only session survival and some delivery are required, the rest is printed |
 | `udp_block_then_unblock_mid_session` | all UDP blocked for one side mid-session (falls back to the TCP relay), then allowed again (returns to direct) |
 | `one_way_udp_blackhole_falls_back` | one side stops hearing the other on the direct path while the reverse direction still works |
 | `nat_rebinding_keeps_session` | a symmetric NAT forgets its mappings while the interface stays up; the peer has a public address |
@@ -158,6 +166,21 @@ In the two rejection tests the third node must still be running at the end, so a
 | `roam_to_other_network`, `roam_fast_keepalive` | interface replugged to another site |
 | `roam_between_two_interfaces` | second interface with 50 ms latency, first one dropped, direct within 30 s |
 | `idle_direct_survives_nat_timeout`, `idle_relay_survives_nat_timeout` | one message per 35 s through NATs with a 30 s UDP timeout |
+| `idle_tcp_relay_survives_nat_timeout` | the same over the TCP relay through NATs with a 30 s TCP idle timeout |
+
+### Topology (`tests/topology.rs`)
+
+| Test | Covers |
+|---|---|
+| `cross_region_pair_direct` | direct path between regions 190 ms apart |
+| `cross_region_pair_relayed` | relay-only pair with the relay in a third region |
+| `nearest_relay_is_chosen` | two relays, one in the pair's region; both ends settle on it after at most one move |
+| `region_reroute_keeps_session` | the route between two regions becomes 350 ms longer and then recovers |
+| `full_mesh_of_eight_nodes` | 8 nodes, 28 sessions, two relays; every node's path to every other node is checked for direct, downgrades, churn and traffic |
+| `dual_stack_homes_direct`, `dual_stack_homes_with_ipv6_relay_direct` | dual-stack homes (IPv4 NAT, IPv6 firewall), relay reached over IPv4 or IPv6 |
+| `ipv6_only_node_and_dual_stack_home_direct`, `ipv6_only_pair_direct` | IPv6-only nodes behind a firewall; the direct path must be IPv6 |
+
+IPv6 tests start nodes with `--listen [::]:0` and the relay on `[::]`.
 
 ### Lifecycle (`tests/lifecycle.rs`)
 
@@ -184,6 +207,12 @@ These run no mesh code. They prove the simulated network behaves as named, so a 
 | `nat_filtering_matches_kind` | after one outbound packet, `Open` accepts any host, `EasyAf` any port of the contacted host, `Easy` and `Hard` neither |
 | `configured_udp_timeout_expires_mappings` | `SiteOpts::udp_timeouts` really expires a mapping, which the idle tests rely on |
 | `nat_flush_changes_hard_mapping` | flushing NAT state changes a symmetric NAT's mapping, which the rebinding test relies on |
+| `region_links_add_latency_and_reroute` | region links add the stated latency and a broken link reroutes through the third region |
+| `pmtu_blackhole_drops_large_datagrams_silently` | a narrow hop drops large datagrams with and without reporting its MTU, as configured |
+| `configured_tcp_timeout_expires_connections` | `SiteOpts::tcp_timeout` really expires an idle TCP connection |
+| `rate_cap_limits_throughput` | a rate cap limits delivered bytes |
+| `address_renewal_changes_the_lan_address` | renewal gives a new address that still reaches the internet |
+| `ipv6_sites_route_filter_and_punch` | IPv6 sites route untranslated, drop unsolicited inbound, and open for simultaneous sends |
 | `nat_mapping_matches_kind` | easy kinds keep one mapping per socket, hard kinds change it per destination, `Public` does not translate |
 | `easy_nat_drops_unsolicited_inbound` | port-restricted filtering is enforced |
 | `private_lans_are_isolated` | one site cannot reach another site's private addresses |
@@ -217,7 +246,7 @@ Expected path for every pair (listener path / dialer path):
 ## Not Covered
 
 - Port mapping (NAT-PMP, PCP, UPnP): `mesh` has no implementation.
-- IPv6: `mesh-node` listens on `0.0.0.0:0`.
+- NAT64: an IPv6-only node reaching an IPv4-only relay or peer.
 - Direct paths through a hairpinning carrier NAT: `patchbay` 0.8.0 does not deliver a hole punch between two homes behind one carrier NAT even with `hairpin(true)`, checked with plain UDP sockets and no mesh code.
 - Stream traffic through `mesh-node proxy`: needs a station on the far side to accept streams, and no mesh binary provides one.
 - The raw `MRY` relay rate-cap probe of sim phase 5: `software/mesh/sim/` stays in place for now.

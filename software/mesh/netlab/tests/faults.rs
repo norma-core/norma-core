@@ -462,7 +462,13 @@ async fn tcp_relay_rtt_migration() -> Result<()> {
     .await
 }
 
-async fn failover(label: &str, kind: Kind, tcp: bool) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RelayLoss {
+    Dies,
+    UnreachableForDialer,
+}
+
+async fn failover(label: &str, kind: Kind, tcp: bool, loss: RelayLoss) -> Result<()> {
     let plan = Plan::new(label, kind, kind).await?;
     let backup = plan.world.add_relay("backup", None, &[]).await?;
     let main_addr = relay_addr(tcp, &plan.world.relay);
@@ -479,17 +485,23 @@ async fn failover(label: &str, kind: Kind, tcp: bool) -> Result<()> {
         other => bail!("peer-a is not on a relay: {other:?}"),
     };
     let survivor = if active == backup_addr {
-        backup.kill();
         main_addr
     } else {
-        pair.world.relay.kill();
         backup_addr
     };
+    match (loss, active.ip()) {
+        (RelayLoss::Dies, _) if active == backup_addr => backup.kill(),
+        (RelayLoss::Dies, _) => pair.world.relay.kill(),
+        (RelayLoss::UnreachableForDialer, std::net::IpAddr::V4(ip)) => {
+            install_udp_cut(&pair.site_b.router, ip).await?;
+        }
+        (RelayLoss::UnreachableForDialer, other) => bail!("active relay {other} is not IPv4"),
+    }
     let killed = Instant::now();
     let limit = RECOVERY_FAST * 2;
     pair.observe(
         &mut checks,
-        "after the active relay died",
+        "after the active relay was lost",
         killed,
         Duration::from_secs(60),
         0.0,
@@ -498,7 +510,7 @@ async fn failover(label: &str, kind: Kind, tcp: bool) -> Result<()> {
     .await;
     let (to_b, to_a) = pair.flows(killed, killed + Duration::from_secs(60));
     eprintln!(
-        "{label}: in 60s after the relay died a->b delivered {} (longest silence {:?}), b->a delivered {} (longest silence {:?})",
+        "{label}: in 60s after the relay was lost a->b delivered {} (longest silence {:?}), b->a delivered {} (longest silence {:?})",
         to_b.count, to_b.max_gap, to_a.count, to_a.max_gap
     );
     pair.hold_from(&mut checks, "on the surviving relay", SETTLE_WINDOW)
@@ -525,7 +537,7 @@ async fn relay_failover() -> Result<()> {
     if !mesh_netlab::enabled() {
         return Ok(());
     }
-    failover("relay_failover", Kind::Hard, false).await
+    failover("relay_failover", Kind::Hard, false, RelayLoss::Dies).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -533,7 +545,13 @@ async fn tcp_relay_failover() -> Result<()> {
     if !mesh_netlab::enabled() {
         return Ok(());
     }
-    failover("tcp_relay_failover", Kind::UdpBlocked, true).await
+    failover(
+        "tcp_relay_failover",
+        Kind::UdpBlocked,
+        true,
+        RelayLoss::Dies,
+    )
+    .await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -689,6 +707,10 @@ async fn nat_rebinding_keeps_relayed_session() -> Result<()> {
 }
 
 async fn impaired_direct_pair(label: &str, link: LinkCondition) -> Result<Pair> {
+    impaired_pair(label, link, PairOpts::default()).await
+}
+
+async fn impaired_pair(label: &str, link: LinkCondition, opts: PairOpts) -> Result<Pair> {
     let plan = Plan::new(label, Kind::Easy, Kind::Easy).await?;
     for dev in [&plan.dev_a, &plan.dev_b] {
         dev.default_iface()
@@ -696,7 +718,145 @@ async fn impaired_direct_pair(label: &str, link: LinkCondition) -> Result<Pair> 
             .set_condition(link, LinkDirection::Both)
             .await?;
     }
-    plan.connect(PairOpts::default()).await
+    plan.connect(opts).await
+}
+
+fn bulk() -> PairOpts {
+    PairOpts {
+        message_a: Some("a".repeat(8000)),
+        message_b: Some("b".repeat(8000)),
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rate_capped_link_carries_traffic_below_the_cap() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let pair = impaired_pair(
+        "rate_capped_link_carries_traffic_below_the_cap",
+        LinkCondition::new().rate_kbit(1000),
+        bulk(),
+    )
+    .await?;
+    pair.hold(Path::Direct, Path::Direct).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn saturated_link_keeps_the_session() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let pair = impaired_pair(
+        "saturated_link_keeps_the_session",
+        LinkCondition::new().rate_kbit(128),
+        PairOpts {
+            message_a: Some("a".repeat(1000)),
+            message_b: Some("b".repeat(1000)),
+            send_interval_ms: Some(20),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let mut checks = Checks::new();
+    let start = Instant::now();
+    let end = watch_health(
+        &[&pair.a, &pair.b],
+        &[&pair.world.relay],
+        &mut checks,
+        start + Duration::from_secs(40),
+    )
+    .await;
+    let (to_b, to_a) = pair.flows(end - Duration::from_secs(10), end);
+    eprintln!(
+        "saturated_link_keeps_the_session: 400 kbit/s of single-datagram messages offered over 128 kbit/s; last 10s delivered a->b {} b->a {} of ~500; paths a={:?} b={:?}",
+        to_b.count,
+        to_a.count,
+        pair.a.transports(),
+        pair.b.transports()
+    );
+    checks.require(to_b.count > 0 && to_a.count > 0, || {
+        format!(
+            "no message got through a saturated link in the last 10s (a->b {}, b->a {})",
+            to_b.count, to_a.count
+        )
+    });
+    pair.check_sessions(&mut checks, "session survives a saturated link");
+    pair.finish(checks).await
+}
+
+async fn address_renewal(label: &str, plan: Plan, want: Path) -> Result<()> {
+    let mut pair = plan.connect(fast()).await?;
+    let mut checks = Checks::new();
+    pair.settle_on(&mut checks, want, want).await?;
+    let old = pair.b.dev.ip();
+    let new = pair
+        .b
+        .dev
+        .default_iface()
+        .ok_or_else(|| anyhow!("peer-b has no default iface"))?
+        .renew_ip()
+        .await?;
+    let renewed = Instant::now();
+    if want == Path::Local {
+        pair.ip_b = new;
+    }
+    eprintln!("{label}: peer-b address {old:?} -> {new}");
+    pair.observe(
+        &mut checks,
+        "after peer-b got a new address on the same network",
+        renewed,
+        RECOVERY_FAST + Duration::from_secs(5),
+        0.0,
+        RECOVERY_FAST,
+    )
+    .await;
+    checks.check(
+        "both sides are on the expected path again",
+        pair.reach_within(want, DIRECT_RETURN).await,
+    );
+    if want == Path::Local {
+        pair.check_peer_address(&mut checks, "after the renewal", &pair.a, new);
+    }
+    pair.hold_from(&mut checks, "after the address renewal", SETTLE_WINDOW)
+        .await;
+    pair.check_sessions(&mut checks, "session survives an address renewal");
+    pair.finish(checks).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn address_renewal_behind_nat_keeps_session() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let label = "address_renewal_behind_nat_keeps_session";
+    let plan = Plan::new(label, Kind::Easy, Kind::Easy).await?;
+    address_renewal(label, plan, Path::Direct).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn address_renewal_on_same_lan_keeps_session() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let label = "address_renewal_on_same_lan_keeps_session";
+    let plan = Plan::same_lan(label, Kind::Easy, SiteOpts::default()).await?;
+    address_renewal(label, plan, Path::Local).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn relay_unreachable_for_one_side_moves_both() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    failover(
+        "relay_unreachable_for_one_side_moves_both",
+        Kind::Hard,
+        false,
+        RelayLoss::UnreachableForDialer,
+    )
+    .await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -848,9 +1008,18 @@ async fn lossy_relay_carries_traffic() -> Result<()> {
 }
 
 async fn idle_pair(label: &str, kind: Kind, want: Path) -> Result<()> {
-    let tight = || SiteOpts {
-        udp_timeouts: Some((20, 30)),
-        ..Default::default()
+    let tight = || {
+        if kind == Kind::UdpBlocked {
+            SiteOpts {
+                tcp_timeout: Some(30),
+                ..Default::default()
+            }
+        } else {
+            SiteOpts {
+                udp_timeouts: Some((20, 30)),
+                ..Default::default()
+            }
+        }
     };
     let plan = Plan::with_sites(label, kind, tight(), kind, tight()).await?;
     let pair = plan
@@ -864,7 +1033,7 @@ async fn idle_pair(label: &str, kind: Kind, want: Path) -> Result<()> {
     let mut checks = Checks::new();
     pair.observe(
         &mut checks,
-        "one message every 35s through a NAT with a 30s UDP timeout",
+        "one message every 35s through a NAT with a 30s idle timeout",
         start,
         Duration::from_secs(78),
         0.8,
@@ -890,4 +1059,17 @@ async fn idle_relay_survives_nat_timeout() -> Result<()> {
         return Ok(());
     }
     idle_pair("idle_relay_survives_nat_timeout", Kind::Hard, Path::Relay).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn idle_tcp_relay_survives_nat_timeout() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    idle_pair(
+        "idle_tcp_relay_survives_nat_timeout",
+        Kind::UdpBlocked,
+        Path::RelayTcp,
+    )
+    .await
 }

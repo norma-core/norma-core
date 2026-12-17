@@ -64,6 +64,8 @@ async fn unknown_transport_line_fails_the_wait_and_names_the_line() -> Result<()
             send_interval_ms: 250,
             fast_keepalive: false,
             no_direct_upgrade: false,
+            listen_v6: false,
+            also_connect: Vec::new(),
         },
     )
     .await?;

@@ -48,6 +48,8 @@ async fn early_exit_fails_fast() -> anyhow::Result<()> {
             send_interval_ms: 250,
             fast_keepalive: false,
             no_direct_upgrade: false,
+            listen_v6: false,
+            also_connect: Vec::new(),
         },
     )
     .await?;

@@ -261,13 +261,18 @@ impl Drop for Relay {
 
 impl Relay {
     pub(crate) async fn start(dev: Device, extra_args: &[&str]) -> Result<Self> {
+        Self::start_on(dev, false, extra_args).await
+    }
+
+    pub(crate) async fn start_on(dev: Device, v6: bool, extra_args: &[&str]) -> Result<Self> {
+        let any = if v6 { "[::]" } else { "0.0.0.0" };
         let bin = find_binary("MESH_RELAY_BIN", "mesh-relay")?;
         let mut cmd = Command::new(&bin);
         cmd.env("RUST_LOG", "info")
             .arg("--listen")
-            .arg(format!("0.0.0.0:{RELAY_UDP}"))
+            .arg(format!("{any}:{RELAY_UDP}"))
             .arg("--tcp-listen")
-            .arg(format!("0.0.0.0:{RELAY_TCP}"))
+            .arg(format!("{any}:{RELAY_TCP}"))
             .arg("--stats-interval-secs")
             .arg("0")
             .args(extra_args)
@@ -320,6 +325,22 @@ impl Relay {
             }
             tokio::time::sleep(POLL_INTERVAL).await;
         }
+    }
+
+    pub fn udp_v6(&self) -> Result<SocketAddr> {
+        let ip = self
+            .dev
+            .ip6()
+            .ok_or_else(|| anyhow!("relay device has no IPv6 address"))?;
+        Ok(SocketAddr::new(IpAddr::V6(ip), RELAY_UDP))
+    }
+
+    pub fn tcp_v6(&self) -> Result<SocketAddr> {
+        let ip = self
+            .dev
+            .ip6()
+            .ok_or_else(|| anyhow!("relay device has no IPv6 address"))?;
+        Ok(SocketAddr::new(IpAddr::V6(ip), RELAY_TCP))
     }
 
     pub fn udp(&self) -> SocketAddr {
@@ -401,6 +422,8 @@ pub struct NodeArgs {
     pub send_interval_ms: u64,
     pub fast_keepalive: bool,
     pub no_direct_upgrade: bool,
+    pub listen_v6: bool,
+    pub also_connect: Vec<String>,
 }
 
 pub struct Node {
@@ -473,6 +496,12 @@ impl Node {
         }
         if let Some(uri) = &args.connect {
             cmd.arg("--connect").arg(uri);
+        }
+        for uri in &args.also_connect {
+            cmd.arg("--connect").arg(uri);
+        }
+        if args.listen_v6 {
+            cmd.arg("--listen").arg("[::]:0");
         }
         if args.open_peers {
             cmd.arg("--open-peers");
@@ -1028,8 +1057,10 @@ impl Node {
             self.check_health().await?;
             if Instant::now() >= deadline {
                 let tail = self.output();
+                let shown: String = text.chars().take(32).collect();
                 bail!(
-                    "timed out waiting for {min_count} {text:?} messages on {} (got {})\n{tail}",
+                    "timed out waiting for {min_count} {shown:?} ({} bytes) messages on {} (got {})\n{tail}",
+                    text.len(),
                     self.dev.name(),
                     self.message_count(text)
                 );

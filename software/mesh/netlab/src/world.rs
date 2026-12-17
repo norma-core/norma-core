@@ -4,8 +4,8 @@ use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, bail};
 use patchbay::{
-    Device, Firewall, IpSupport, Ipv4Net, Lab, LinkCondition, LinkDirection, Nat, NatConfig,
-    NatFiltering, NatMapping, Router, RouterBuilder, RouterPreset,
+    DefaultRegions, Device, Firewall, IpSupport, Ipv4Net, Lab, LinkCondition, LinkDirection, Nat,
+    NatConfig, NatFiltering, NatMapping, Region, Router, RouterBuilder, RouterPreset,
 };
 
 use crate::proc::{Node, NodeArgs, Relay};
@@ -55,24 +55,80 @@ pub struct World {
     pub relay: Relay,
     pub dc: Router,
     pub lab: Lab,
+    pub regions: Option<DefaultRegions>,
 }
 
 impl World {
     pub async fn new(label: &str) -> Result<Self> {
+        Self::build(label, false, false).await
+    }
+
+    pub async fn with_regions(label: &str) -> Result<Self> {
+        Self::build(label, true, false).await
+    }
+
+    pub async fn dual_stack(label: &str) -> Result<Self> {
+        Self::build(label, false, true).await
+    }
+
+    async fn build(label: &str, regions: bool, v6: bool) -> Result<Self> {
         let lab = Lab::builder().label(label).build().await?;
-        let dc = lab
-            .add_router("dc")
-            .preset(RouterPreset::PublicV4)
-            .ip_support(IpSupport::V4Only)
-            .build()
-            .await?;
+        let regions = if regions {
+            Some(lab.add_default_regions().await?)
+        } else {
+            None
+        };
+        let mut dc = lab.add_router("dc");
+        dc = if v6 {
+            dc.preset(RouterPreset::Public)
+        } else {
+            dc.preset(RouterPreset::PublicV4)
+                .ip_support(IpSupport::V4Only)
+        };
+        if let Some(regions) = &regions {
+            dc = dc.region(&regions.us);
+        }
+        let dc = dc.build().await?;
         let relay_dev = lab
             .add_device("relay")
             .iface("eth0", dc.id())
             .build()
             .await?;
-        let relay = Relay::start(relay_dev, &[]).await?;
-        Ok(Self { relay, dc, lab })
+        let relay = Relay::start_on(relay_dev, v6, &[]).await?;
+        Ok(Self {
+            relay,
+            dc,
+            lab,
+            regions,
+        })
+    }
+
+    pub async fn add_dc(&self, name: &str, region: &Region) -> Result<Router> {
+        self.lab
+            .add_router(name)
+            .preset(RouterPreset::PublicV4)
+            .ip_support(IpSupport::V4Only)
+            .region(region)
+            .build()
+            .await
+    }
+
+    pub async fn add_relay_at(&self, name: &str, dc: &Router) -> Result<Relay> {
+        let dev = self
+            .lab
+            .add_device(name)
+            .iface("eth0", dc.id())
+            .build()
+            .await?;
+        Relay::start(dev, &[]).await
+    }
+
+    pub async fn add_v6_site(&self, name: &str, preset: RouterPreset) -> Result<Site> {
+        let router = self.lab.add_router(name).preset(preset).build().await?;
+        Ok(Site {
+            router,
+            outer: None,
+        })
     }
 
     pub async fn add_site(&self, name: &str, kind: Kind) -> Result<Site> {
@@ -82,11 +138,34 @@ impl World {
     pub async fn add_site_with(&self, name: &str, kind: Kind, opts: SiteOpts) -> Result<Site> {
         let outer = if kind == Kind::DoubleNat {
             Some(self.add_isp(&format!("{name}-outer")).await?)
+        } else if let Some(mtu) = opts.transit_mtu {
+            let mut transit = self
+                .lab
+                .add_router(&format!("{name}-transit"))
+                .preset(RouterPreset::PublicV4)
+                .ip_support(IpSupport::V4Only)
+                .mtu(mtu);
+            if let Some(region) = &opts.region {
+                transit = transit.region(region);
+            }
+            Some(transit.build().await?)
         } else {
             None
         };
         let builder = self.lab.add_router(name);
+        if opts.tcp_timeout.is_some() && kind != Kind::UdpBlocked {
+            bail!("tcp_timeout is only supported for udp-blocked sites");
+        }
         let mut builder = match (kind, opts.udp_timeouts) {
+            (Kind::UdpBlocked, None) if opts.tcp_timeout.is_some() => builder
+                .nat(
+                    NatConfig::builder()
+                        .mapping(NatMapping::EndpointIndependent)
+                        .filtering(NatFiltering::AddressAndPortDependent)
+                        .tcp_established_timeout(opts.tcp_timeout.unwrap_or_default())
+                        .build()?,
+                )
+                .firewall(Firewall::Corporate),
             (Kind::Easy | Kind::Hard, Some((single, stream))) => builder.nat(
                 NatConfig::builder()
                     .mapping(if kind == Kind::Easy {
@@ -111,7 +190,21 @@ impl World {
         if let Some(cidr) = opts.downstream_cidr {
             builder = builder.downstream_cidr(cidr);
         }
+        if opts.pmtu_blackhole {
+            builder = builder.block_icmp_frag_needed();
+        }
+        if let Some(region) = &opts.region
+            && outer.is_none()
+        {
+            builder = builder.region(region);
+        }
         let router = builder.ip_support(IpSupport::V4Only).build().await?;
+        if opts.pmtu_blackhole {
+            crate::fault::install_pmtu_blackhole(&router).await?;
+            if let Some(outer) = &outer {
+                crate::fault::install_pmtu_blackhole(outer).await?;
+            }
+        }
         Ok(Site { router, outer })
     }
 
@@ -204,6 +297,10 @@ pub struct SiteOpts {
     pub mtu: Option<u32>,
     pub downstream_cidr: Option<Ipv4Net>,
     pub udp_timeouts: Option<(u32, u32)>,
+    pub tcp_timeout: Option<u32>,
+    pub pmtu_blackhole: bool,
+    pub transit_mtu: Option<u32>,
+    pub region: Option<Region>,
 }
 
 #[derive(Clone)]
@@ -233,6 +330,7 @@ pub struct PairOpts {
     pub no_direct_upgrade: bool,
     pub invite: bool,
     pub mutual: bool,
+    pub listen_v6: bool,
     pub send_interval_ms: Option<u64>,
     pub message_a: Option<String>,
     pub message_b: Option<String>,
@@ -281,6 +379,8 @@ pub async fn connect_pair_with(
             send_interval_ms,
             fast_keepalive: opts.fast_keepalive,
             no_direct_upgrade: opts.no_direct_upgrade,
+            listen_v6: opts.listen_v6,
+            also_connect: Vec::new(),
         },
     )
     .await?
@@ -303,6 +403,8 @@ pub async fn connect_pair_with(
             send_interval_ms,
             fast_keepalive: opts.fast_keepalive,
             no_direct_upgrade: opts.no_direct_upgrade,
+            listen_v6: opts.listen_v6,
+            also_connect: Vec::new(),
         },
     )
     .await?

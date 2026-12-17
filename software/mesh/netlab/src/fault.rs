@@ -57,6 +57,12 @@ pub async fn install_udp_cut(router: &Router, target_ip: Ipv4Addr) -> Result<()>
     feed(child, Some(&script), router.name()).await
 }
 
+pub async fn install_pmtu_blackhole(router: &Router) -> Result<()> {
+    let script = "table ip pmtu {\n    chain forward {\n        type filter hook forward priority -10; policy accept;\n        icmp type destination-unreachable icmp code 4 drop\n    }\n    chain output {\n        type filter hook output priority -10; policy accept;\n        icmp type destination-unreachable icmp code 4 drop\n    }\n}\n";
+    let child = router.as_root().spawn_command(nft_stdin())?;
+    feed(child, Some(script), router.name()).await
+}
+
 pub async fn remove_udp_cut(router: &Router) -> Result<()> {
     let mut cmd = Command::new("nft");
     cmd.args(["delete", "table", "ip", "cut"])

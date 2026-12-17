@@ -44,7 +44,9 @@ pub async fn watch_health(
 }
 
 pub fn lan_ip(site: &Site, dev: &Device) -> Result<Ipv4Addr> {
-    if site.router.nat_config().is_some() {
+    if site.router.ip_support() == Some(patchbay::IpSupport::V6Only) {
+        Ok(Ipv4Addr::UNSPECIFIED)
+    } else if site.router.nat_config().is_some() {
         dev.ip().ok_or_else(|| anyhow!("{} has no ip", dev.name()))
     } else {
         Ok(Ipv4Addr::UNSPECIFIED)
