@@ -6,16 +6,51 @@ const { Kind } = normfs.connections;
 type Client = Pick<NormFsClient, 'readLastEntry' | 'read'>;
 type Listener = () => void;
 
+interface LiveRow extends ConnectionRow {
+  previousProbe?: Pick<ConnectionRow, 'rtt' | 'loss' | 'hops'> & { until: number };
+}
+
+// On a Mesh key refresh the hop report and the first probe arrive separately.
+// Keep only the last successful sample on the same connection and route.
+// Never extend its grace period when a second partial report arrives.
+function previousProbe(first: LiveRow, row: ConnectionRow): LiveRow['previousProbe'] {
+  if (row.kind !== Kind.CK_PATH_CHANGED || row.rtt || row.loss || !row.peer ||
+      first.peer !== row.peer || first.station !== row.station ||
+      first.path !== row.path || first.link !== row.link ||
+      first.remote !== row.remote || first.local !== row.local) return;
+  const sample = first.previousProbe ?? (first.rtt && first.rtt !== 'Timeout' && first.loss
+    ? { rtt: first.rtt, loss: first.loss, hops: first.hops, until: row.monotonicMs + 8_000 }
+    : undefined);
+  if (!sample || row.monotonicMs >= sample.until) return;
+  if (row.hops.length && (sample.hops.length !== row.hops.length || row.hops.some((hop, i) =>
+    hop.id !== sample.hops[i].id || hop.link !== sample.hops[i].link))) return;
+  return sample;
+}
+
+// Elapsed time and the grace period use the Station clock. The stored events
+// and the History view always show the measurements in the original records.
+export function liveRowAt(row: LiveRow, now?: number) {
+  const prior = row.previousProbe && now !== undefined && now < row.previousProbe.until
+    ? row.previousProbe : undefined;
+  return {
+    ...row,
+    lastSample: !!prior,
+    rtt: prior?.rtt ?? row.rtt,
+    loss: prior?.loss ?? row.loss,
+    duration: row.duration + (now === undefined ? 0 : Math.max(0, now - row.monotonicMs)),
+  };
+}
+
 interface FeedState {
   count?: number;
-  live?: { rows: ConnectionRow[]; updated: number };
+  live?: { rows: LiveRow[]; updated: number };
   recent?: ConnectionRow[];
   error?: boolean;
 }
 
 class ConnectionList {
   private start?: ConnectionRow;
-  private active = new Map<string, ConnectionRow>();
+  private active = new Map<string, LiveRow>();
   private peers: ConnectionRow[] = [];
   private sockets: ConnectionRow[] = [];
 
@@ -42,15 +77,17 @@ class ConnectionList {
     } else {
       // Preserve the actual open time across a wall clock correction.
       const first = this.active.get(row.id);
-      this.active.set(row.id, first ? { ...row, time: first.time } : row);
+      this.active.set(row.id, first ? {
+        ...row, time: first.time, previousProbe: previousProbe(first, row),
+      } : row);
       if (row.session) this.peers = this.peers.filter(item => item.peer !== row.peer);
     }
   }
 
   state(count: number): FeedState {
     if (this.active.size !== count) return { count, error: true };
-    const groups = new Map<string, ConnectionRow[]>();
-    const sockets: ConnectionRow[] = [];
+    const groups = new Map<string, LiveRow[]>();
+    const sockets: LiveRow[] = [];
     for (const row of this.active.values()) {
       if (!row.peer) {
         sockets.push(row);

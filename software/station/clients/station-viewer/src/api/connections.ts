@@ -123,7 +123,7 @@ export function decodeConnection({ id, data }: StreamEntry) {
   };
 }
 
-export type ConnectionRow = ReturnType<typeof decodeConnection>;
+export type ConnectionRow = ReturnType<typeof decodeConnection> & { lastSample?: boolean };
 
 export interface ConnectionLogPage {
   rows: ConnectionRow[];

@@ -2,7 +2,7 @@
 
 import Long from 'long';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ConnectionFeed } from './connection-feed';
+import { ConnectionFeed, liveRowAt } from './connection-feed';
 import { NormFsClient } from './normfs';
 import { normfs } from './proto.js';
 
@@ -178,4 +178,47 @@ it('publishes the setup enum only after checking the version and clears a pendin
   const mismatch = client.onOpen();
   client.processStreamFsResponse(normfs.ServerResponse.create({ setup: { version: Long.fromNumber(2) } }));
   await expect(mismatch).rejects.toThrow('version');
+});
+
+it('holds the last live sample through a key refresh but never masks a changed path, timeout, or expired sample', async () => {
+  const client = new Socket();
+  const feed = new ConnectionFeed(client);
+  const leave = feed.subscribeList(() => {});
+  feed.open();
+  const path = {
+    peerId, remote: '192.0.2.1:443', transport: Transport.CT_RELAY_TCP,
+    via: new Uint8Array(8).fill(1),
+  };
+  const initial = {
+    ...socket(1, 1), service: Service.CS_MESH_SESSION, path,
+    monotonicStampNs: Long.fromNumber(1_000_000_000),
+    measurement: { probe: normfs.connections.Probe.CP_REPLY, rttMs: Long.fromNumber(65), lossBp: 0 },
+  };
+  client.reply(0, RR_ENTRY, 260, initial);
+  client.reply(0, RR_END);
+  await Promise.resolve();
+  client.reply(1, RR_START);
+  client.reply(1, RR_ENTRY, 259, { kind: Kind.CK_STARTED });
+  client.reply(1, RR_ENTRY, 260, initial);
+  const at = (now: number) => liveRowAt(feed.getState().live!.rows[0], now);
+  const changed = {
+    ...initial, kind: Kind.CK_PATH_CHANGED, measurement: undefined,
+    monotonicStampNs: Long.fromNumber(121_000_000_000),
+  };
+  client.reply(1, RR_ENTRY, 261, { ...changed, path: { ...path, via: undefined } });
+  expect(at(121_000)).toMatchObject({ rtt: '65 ms', loss: '0%', lastSample: true });
+  client.reply(1, RR_ENTRY, 262, { ...changed, monotonicStampNs: Long.fromNumber(121_065_000_000) });
+  expect(at(124_000)).toMatchObject({ rtt: '65 ms', loss: '0%', lastSample: true });
+  expect(at(130_000).rtt).toBeUndefined();
+  client.reply(1, RR_ENTRY, 263, { ...changed, path: { ...path, via: new Uint8Array(8).fill(2) } });
+  expect(at(124_500).rtt).toBeUndefined();
+  client.reply(1, RR_ENTRY, 264, { ...initial, kind: Kind.CK_STATUS });
+  client.reply(1, RR_ENTRY, 265, { ...changed, path: { ...path, remote: '192.0.2.2:443' } });
+  expect(at(124_700).loss).toBeUndefined();
+  client.reply(1, RR_ENTRY, 266, { ...initial, kind: Kind.CK_STATUS });
+  client.reply(1, RR_ENTRY, 267, { ...changed, measurement: { probe: normfs.connections.Probe.CP_TIMEOUT, lossBp: 625 } });
+  expect(at(125_000)).toMatchObject({ rtt: 'Timeout', loss: '6.25%', lastSample: false });
+  leave();
+  feed.close();
+  client.onClose();
 });

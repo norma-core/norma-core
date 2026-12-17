@@ -771,6 +771,7 @@ export const drivers = $root.drivers = (() => {
      * @property {number} QDT_STATION_COMMANDS=1 QDT_STATION_COMMANDS value
      * @property {number} QDT_STATION_STARTUPS=2 QDT_STATION_STARTUPS value
      * @property {number} QDT_INFERENCE_TAGS_RX=3 QDT_INFERENCE_TAGS_RX value
+     * @property {number} QDT_NORMFS_CONNECTIONS=4 QDT_NORMFS_CONNECTIONS value
      * @property {number} QDT_ST3215_SERIAL_TX=10 QDT_ST3215_SERIAL_TX value
      * @property {number} QDT_ST3215_SERIAL_RX=11 QDT_ST3215_SERIAL_RX value
      * @property {number} QDT_ST3215_META=12 QDT_ST3215_META value
@@ -809,6 +810,7 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[1] = "QDT_STATION_COMMANDS"] = 1;
         values[valuesById[2] = "QDT_STATION_STARTUPS"] = 2;
         values[valuesById[3] = "QDT_INFERENCE_TAGS_RX"] = 3;
+        values[valuesById[4] = "QDT_NORMFS_CONNECTIONS"] = 4;
         values[valuesById[10] = "QDT_ST3215_SERIAL_TX"] = 10;
         values[valuesById[11] = "QDT_ST3215_SERIAL_RX"] = 11;
         values[valuesById[12] = "QDT_ST3215_META"] = 12;
@@ -1468,6 +1470,7 @@ export const inference = $root.inference = (() => {
                     case 1:
                     case 2:
                     case 3:
+                    case 4:
                     case 10:
                     case 11:
                     case 12:
@@ -1551,6 +1554,10 @@ export const inference = $root.inference = (() => {
                 case "QDT_INFERENCE_TAGS_RX":
                 case 3:
                     message.type = 3;
+                    break;
+                case "QDT_NORMFS_CONNECTIONS":
+                case 4:
+                    message.type = 4;
                     break;
                 case "QDT_ST3215_SERIAL_TX":
                 case 10:

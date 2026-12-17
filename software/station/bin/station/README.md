@@ -523,7 +523,9 @@ Expand a row to copy the full peer ID or socket address and inspect the
 inbound path, round-trip time and probe loss when available. Station
 verifies the peer ID. Relays report their own short IDs, so the list can
 be incomplete or inaccurate. Traffic in the other direction can follow a
-different path.
+different path. During a Mesh key refresh, the active list can show the
+last measured RTT and loss for up to eight seconds while a new probe
+arrives on the same path. A timeout or a known route change clears them.
 
 **Recently disconnected peers** shows the last observed path, time and
 reason when known. Closing one stream leaves its peer online. **Event log**
@@ -531,6 +533,15 @@ shows starts, connections, upgrades, path changes, measurements and
 disconnects. Use **Load older events** to search further back. If a record
 cannot be decoded, Viewer counts it as unreadable and continues through
 the log. This leaves the stored records untouched.
+
+**History** shows the `normfs/connections` event referenced by the selected
+inference frame, starting with the Station startup marker. Frames store a
+queue offset, so several events between frames can share one History
+interval. Use **Event log** to see every event. Frames recorded before
+Station tracked this queue have no connection reference.
+
+Cloud checks reachability with NormFS ping and pong on a single Mesh
+stream on port 1. Viewer assets and WebSockets use port 2.
 
 All authorized queue readers, including Mesh and Cloud clients, can read
 the full IDs and socket addresses in `normfs/connections`. Viewer reads

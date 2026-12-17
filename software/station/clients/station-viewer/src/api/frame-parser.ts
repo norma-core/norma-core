@@ -1,4 +1,5 @@
 import Long from 'long';
+import { decodeConnection, type ConnectionRow } from './connections';
 import { airgradient_open_air_o_1pst, arduino_nicla_sense_env, dmesg, hikmicro, ina226, yahboom_dogzilla_lite, drivers, inference, motors_mirroring, normvla, pwm_output, wifi_lamp, st3215, sysinfo, usbvideo, vesc_trampa, victron_smartsolar_mppt, arduino_nicla_sense_me } from '@/api/proto.js';
 import { ErrEntryNotFound, NormFsClient, type StreamEntry } from "./normfs.js";
 import { getGlobalTimeAdjustmentNs, isTimeSyncActive } from '@/api/time-sync.js';
@@ -40,6 +41,7 @@ export interface Frame {
   hikmicroThermal?: FrameEntry<hikmicro.IRxEnvelope>[];
   mirroring?: FrameEntry<motors_mirroring.IRxEnvelope>;
   sysinfo?: FrameEntry<sysinfo.IEnvelope>;
+  connections?: FrameEntry<ConnectionRow>;
   arduinoNiclaSenseEnv?: FrameEntry<arduino_nicla_sense_env.IRxEnvelope>;
   arduinoNiclaSenseMe?: FrameEntry<arduino_nicla_sense_me.IRxEnvelope>[];
   ina226?: FrameEntry<ina226.IRxEnvelope>[];
@@ -65,7 +67,7 @@ export interface Frame {
 }
 
 // Find entry in previous frame with matching queue and pointer
-type DecodedEntry = st3215.IInferenceState | st3215.ITxEnvelope | usbvideo.IRxEnvelope | usbvideo.ITxEnvelope | hikmicro.IRxEnvelope | motors_mirroring.IRxEnvelope | sysinfo.IEnvelope | arduino_nicla_sense_env.IRxEnvelope | ina226.IRxEnvelope | airgradient_open_air_o_1pst.IRxEnvelope | victron_smartsolar_mppt.IRxEnvelope | dmesg.IRxEnvelope | yahboom_dogzilla_lite.IInferenceState | normvla.IFrame | vesc_trampa.IInferenceState | vesc_trampa.IRxEnvelope | vesc_trampa.ITxEnvelope | pwm_output.IRxEnvelope | pwm_output.ITxEnvelope | wifi_lamp.IRxEnvelope | wifi_lamp.ITxEnvelope | arduino_nicla_sense_me.IRxEnvelope | null;
+type DecodedEntry = ConnectionRow | st3215.IInferenceState | st3215.ITxEnvelope | usbvideo.IRxEnvelope | usbvideo.ITxEnvelope | hikmicro.IRxEnvelope | motors_mirroring.IRxEnvelope | sysinfo.IEnvelope | arduino_nicla_sense_env.IRxEnvelope | ina226.IRxEnvelope | airgradient_open_air_o_1pst.IRxEnvelope | victron_smartsolar_mppt.IRxEnvelope | dmesg.IRxEnvelope | yahboom_dogzilla_lite.IInferenceState | normvla.IFrame | vesc_trampa.IInferenceState | vesc_trampa.IRxEnvelope | vesc_trampa.ITxEnvelope | pwm_output.IRxEnvelope | pwm_output.ITxEnvelope | wifi_lamp.IRxEnvelope | wifi_lamp.ITxEnvelope | arduino_nicla_sense_me.IRxEnvelope | null;
 
 interface ParseFrameOptions {
   queueAllowlist?: ReadonlySet<string> | null;
@@ -85,6 +87,11 @@ function findPreviousEntry(
   ptr: Uint8Array
 ): { decoded: DecodedEntry; rawData: Uint8Array | null } | null {
   if (!previousFrame) return null;
+
+  const log = previousFrame.connections;
+  if (log?.queueId === queue && log.ptr.length === ptr.length && log.ptr.every((b, i) => b === ptr[i])) {
+    return { decoded: log.data, rawData: log.rawData ?? null };
+  }
 
   // Check st3215
   if (previousFrame.st3215?.queueId === queue) {
@@ -370,6 +377,12 @@ export async function parseFrame(
         return Promise.resolve(null);
       }
 
+      // Live connections already follow the event log independently. Only
+      // History should fetch the exact event referenced by this snapshot.
+      if (entry.type === drivers.QueueDataType.QDT_NORMFS_CONNECTIONS && !retainRawData) {
+        return Promise.resolve(null);
+      }
+
       if (options.queueAllowlist && !options.queueAllowlist.has(entry.queue)) {
         return Promise.resolve(null);
       }
@@ -450,6 +463,13 @@ export async function parseFrame(
           let decoded = null;
 
           switch (entry.type) {
+            case drivers.QueueDataType.QDT_NORMFS_CONNECTIONS:
+              try {
+                decoded = decodeConnection(streamEntry);
+              } catch {
+                // Preserve an unreadable event as raw data, like other History queues.
+              }
+              break;
             case drivers.QueueDataType.QDT_ST3215_INFERENCE:
               try {
                 decoded = st3215.InferenceState.decode(streamEntry.data);
@@ -659,6 +679,15 @@ export async function parseFrame(
 
       if (result.decoded) {
         switch (result.type) {
+          case drivers.QueueDataType.QDT_NORMFS_CONNECTIONS:
+            frame.connections = {
+              queueId: result.queue,
+              ptr: result.ptr,
+              data: result.decoded as ConnectionRow,
+              rawData: result.rawData,
+              queueType: result.type,
+            };
+            break;
           case drivers.QueueDataType.QDT_ST3215_INFERENCE:
             frame.st3215 = {
               queueId: result.queue,

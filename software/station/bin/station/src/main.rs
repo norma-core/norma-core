@@ -1459,7 +1459,6 @@ async fn start_station(
     args: &Args,
 ) -> Result<(Services, Option<normfs::server::mesh::MeshConfig>), Box<dyn std::error::Error>> {
     let mesh = args.mesh.resolve(station.config.mesh.as_ref())?;
-    station.normfs.start_connection_log().await?;
     station.start_main_queue().await?;
     log::info!("Main queue started");
 
@@ -1477,6 +1476,20 @@ async fn start_station(
         inference::Inference::start(station.normfs.clone(), station.engine.snapshot_gate.clone())
             .await;
     *station.engine.inference.lock() = Some(inference);
+
+    // Subscribe before NormFS writes CK_STARTED. Even a Station with no drivers
+    // needs a History pointer before the first client connects.
+    let connections = station.normfs.resolve(normfs::CONNECTIONS_QUEUE);
+    station
+        .normfs
+        .ensure_queue_exists_for_write(&connections)
+        .await?;
+    station.engine.register_queue(
+        &connections,
+        station_proto::drivers::QueueDataType::QdtNormfsConnections,
+        vec![],
+    );
+    station.normfs.start_connection_log().await?;
 
     station.start_cloud_flush();
 
@@ -1619,6 +1632,67 @@ async fn shutdown_station(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn history_tracks_the_startup_and_following_connection_events() {
+        use normfs::{ReadPosition, UintN, connections::Service};
+        use prost::Message;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("station.yaml");
+        std::fs::write(&config, "drivers:\n  system-info: false\ninference: []\n").unwrap();
+        let mut args = Args::parse_from(["station", "--normfs-persistence-mode", "memory-only"]);
+        args.config = config;
+        args.normfs_base_folder = dir.path().join("data");
+        let mut station = Station::new(&args).await.unwrap();
+        let (services, _) = start_station(&mut station, &args).await.unwrap();
+        let fs = &station.normfs;
+        let connections = fs.resolve(normfs::CONNECTIONS_QUEUE);
+        let snapshots = fs.resolve(inference::QUEUE_ID);
+
+        // A quiet Station must have a historical pointer even before the first client.
+        let check = async |offset: u64| {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    if fs.get_last_id(&snapshots).is_ok() {
+                        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+                        fs.read(
+                            &snapshots,
+                            ReadPosition::ShiftFromTail(UintN::zero()),
+                            1,
+                            1,
+                            tx,
+                        )
+                        .await
+                        .unwrap();
+                        let entry = rx.recv().await.unwrap();
+                        let frame =
+                            station_proto::inference::InferenceRx::decode(entry.data).unwrap();
+                        if frame.entries.iter().any(|entry| {
+                            entry.queue == connections.as_str()
+                                && entry.r#type
+                                    == station_proto::drivers::QueueDataType::QdtNormfsConnections
+                                        as i32
+                                && entry.ptr == UintN::from(offset).value_to_bytes()
+                        }) {
+                            break;
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+        };
+        let boot = check(0).await;
+        let socket = fs.track_socket(Service::Http, None, None).await.unwrap();
+        let connected = check(1).await;
+        drop(socket);
+        let disconnected = check(2).await;
+        shutdown_station(&station, Some(services)).await.unwrap();
+        boot.expect("startup marker absent from History");
+        connected.expect("open absent from History");
+        disconnected.expect("close absent from History");
+    }
 
     #[tokio::test]
     async fn closing_the_input_asks_for_a_shutdown() {

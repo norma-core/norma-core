@@ -4,6 +4,7 @@ import webSocketManager from '@/api/websocket';
 import { getQueueType } from '@/api/queue-utils';
 import DatasetExportHelper from '@/components/history/DatasetExportHelper';
 import HistoryElement from '@/components/history/HistoryElement';
+import ConnectionList from '@/components/connections/ConnectionList';
 import Timeline from '@/components/Timeline';
 import TimelineControls from '@/components/TimelineControls';
 import {
@@ -91,7 +92,8 @@ function HistoryPage() {
   const st3215TxIndex = normvlaIndex + normvlaCount;
   const wifiLampRxIndex = st3215TxIndex + st3215TxCount;
   const wifiLampTxIndex = wifiLampRxIndex + wifiLampRxCount;
-  const otherEntriesIndex = wifiLampTxIndex + wifiLampTxCount;
+  const connectionsIndex = wifiLampTxIndex + wifiLampTxCount;
+  const otherEntriesIndex = connectionsIndex + (parsedFrame?.connections ? 1 : 0);
 
   return (
     <div className="w-full h-full flex flex-col">
@@ -383,6 +385,15 @@ function HistoryPage() {
                             <div className="text-text-label font-mono">
                               {formatPtrBytes(parsedFrame.wifiLampTx.ptr)}
                             </div>
+                          </div>
+                        )}
+                        {parsedFrame.connections && (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-3">
+                              <span className="break-all font-mono text-accent-warning">{parsedFrame.connections.queueId}</span>
+                              <span className="rounded bg-accent-data/10 px-1 py-0.5 text-xs text-accent-data">CONNECTIONS</span>
+                            </div>
+                            <div className="font-mono text-text-label">{formatPtrBytes(parsedFrame.connections.ptr)}</div>
                           </div>
                         )}
                         {parsedFrame.otherEntries && Object.entries(parsedFrame.otherEntries).map(([queueId, entry]) => (
@@ -716,6 +727,22 @@ function HistoryPage() {
                       dataQueueType="wifi-lamp-tx"
                       dataQueueId={parsedFrame.wifiLampTx.queueId}
                     />
+                  )}
+                  {parsedFrame.connections && (
+                    <section
+                      className="mb-2 overflow-hidden rounded bg-surface-secondary p-2"
+                      data-queue-type="connections"
+                      data-queue-id={parsedFrame.connections.queueId}
+                    >
+                      <div className="mb-2 flex flex-wrap items-center gap-2 font-mono text-xs">
+                        <span className="text-accent-info">#{connectionsIndex + 1}</span>
+                        <span className="text-sm text-accent-warning">normfs/connections</span>
+                        <span className="text-text-label">→</span>
+                        <span className="text-accent-success">{formatPtrBytes(parsedFrame.connections.ptr)}</span>
+                        <span className="ml-auto text-text-secondary">{parsedFrame.connections.data.activeCount} active</span>
+                      </div>
+                      <ConnectionList rows={[parsedFrame.connections.data]} history />
+                    </section>
                   )}
                   {parsedFrame.otherEntries && Object.entries(parsedFrame.otherEntries).map(([queueId, entry], idx) => (
                     <HistoryElement

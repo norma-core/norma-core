@@ -106,7 +106,7 @@ export default function ConnectionDetails({ row, live }: { row: ConnectionRow; l
     ['Open after event', live ? undefined : row.activeCount],
     ['Virtual port', row.port],
     ['Stream ID', row.stream],
-    ...(row.peer ? [['Round trip', row.rtt ?? 'Unmeasured'], ['Probe loss', row.loss ?? 'Unmeasured']] : []),
+    ...(row.peer ? [[row.lastSample ? 'Last round trip' : 'Round trip', row.rtt ?? 'Unmeasured'], [row.lastSample ? 'Last probe loss' : 'Probe loss', row.loss ?? 'Unmeasured']] : []),
   ];
   return (
     <div className="grid gap-6 border-t border-border-default bg-surface-base/50 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">

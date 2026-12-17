@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Cable, Database, Globe, Network, RefreshCw, Search, X } from 'lucide-react';
+import { liveRowAt } from '@/api/connection-feed';
 import { matchesConnection, type ConnectionRow } from '@/api/connections';
 import webSocketManager from '@/api/websocket';
 import MeshAddress from '@/components/MeshAddress';
@@ -37,9 +38,7 @@ function Connections({ address }: { address?: string }) {
   const skipped = history ? log?.unreadable ?? 0 : 0;
   const matches = (row: ConnectionRow) => (!path || row.path === path) && matchesConnection(row, query);
   const visible = view?.rows.filter(matches) ?? [];
-  const rows = history ? visible : visible.map(row => ({
-    ...row, duration: row.duration + (now === undefined ? 0 : Math.max(0, now - row.monotonicMs)),
-  }));
+  const rows = history ? visible : visible.map(row => liveRowAt(row, now));
   const offline = recent?.filter(matches) ?? [];
   const peers = offline.filter(row => row.session);
   const sockets = offline.filter(row => !row.session);

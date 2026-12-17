@@ -75,7 +75,10 @@ function Connection({ row, history, recent }: ListMode & { row: ConnectionRow })
               {row.reason && <span className="text-xs text-text-label">{row.reason}</span>}
             </span>
           ) : (
-            <span className="font-mono text-xs text-text-secondary">
+            <span
+              className="font-mono text-xs text-text-secondary"
+              title={row.lastSample ? 'Last measurement while Mesh refreshes this path' : undefined}
+            >
               {row.rtt ?? '—'} <span className="text-text-muted">/</span> {row.loss ?? '—'}
             </span>
           )}

@@ -237,6 +237,7 @@ export namespace drivers {
         QDT_STATION_COMMANDS = 1,
         QDT_STATION_STARTUPS = 2,
         QDT_INFERENCE_TAGS_RX = 3,
+        QDT_NORMFS_CONNECTIONS = 4,
         QDT_ST3215_SERIAL_TX = 10,
         QDT_ST3215_SERIAL_RX = 11,
         QDT_ST3215_META = 12,
