@@ -9,7 +9,7 @@ use mesh_netlab::fault::{
 };
 use mesh_netlab::{
     Checks, Kind, Pair, PairOpts, Path, Plan, RECOVERY_DEFAULT, RECOVERY_FAST, Relay,
-    SETTLE_WINDOW, SiteOpts, Transport, World, connect_pair_with,
+    SETTLE_WINDOW, SiteOpts, Transport, World, connect_pair_with, watch_health,
 };
 use patchbay::{IfaceConfig, LinkCondition, LinkDirection};
 
@@ -516,6 +516,7 @@ async fn failover(label: &str, kind: Kind, tcp: bool) -> Result<()> {
         );
     }
     pair.check_sessions(&mut checks, "session survives relay failover");
+    checks.check("backup relay", backup.check_health());
     pair.finish(checks).await
 }
 
@@ -797,8 +798,13 @@ async fn lossy_relay_carries_traffic() -> Result<()> {
         format!("first messages took {handshake:?} over a 10% loss relay (limit 10s)")
     });
     let start = Instant::now();
-    tokio::time::sleep(Duration::from_secs(20)).await;
-    let end = Instant::now();
+    let end = watch_health(
+        &[&node_a, &node_b],
+        &[&lossy],
+        &mut checks,
+        start + Duration::from_secs(20),
+    )
+    .await;
     for (node, text) in [(&node_a, "from-b"), (&node_b, "from-a")] {
         let flow = node.flow(text, start, end);
         checks.require(

@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
 use mesh_netlab::fault::install_host_firewall;
-use mesh_netlab::{Checks, Kind, Node, NodeArgs, PairOpts, Path, Plan, SiteOpts, Transport, World};
+use mesh_netlab::{
+    Checks, Kind, Node, NodeArgs, PairOpts, Path, Plan, SiteOpts, Transport, World, watch_health,
+};
 use patchbay::Ipv4Net;
 
 #[ctor::ctor(unsafe)]
@@ -645,8 +647,13 @@ async fn three_nodes_through_one_listener() -> Result<()> {
     let mut checks = Checks::new();
     trio.check_settled(&mut checks).await;
     let start = Instant::now();
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    let end = Instant::now();
+    let end = watch_health(
+        &[&trio.hub, &trio.easy, &trio.hard],
+        &[&trio.world.relay],
+        &mut checks,
+        start + Duration::from_secs(10),
+    )
+    .await;
     for (node, text) in [
         (&trio.hub, "from-easy"),
         (&trio.hub, "from-hard"),
@@ -685,8 +692,13 @@ async fn losing_one_peer_does_not_disturb_the_other() -> Result<()> {
     let sessions = trio.hub.connect_count();
     trio.hard.kill();
     let start = Instant::now();
-    tokio::time::sleep(Duration::from_secs(25)).await;
-    let end = Instant::now();
+    let end = watch_health(
+        &[&trio.hub, &trio.easy],
+        &[&trio.world.relay],
+        &mut checks,
+        start + Duration::from_secs(25),
+    )
+    .await;
     trio.check_flow(&mut checks, &trio.hub, "from-easy", start, end);
     trio.check_flow(&mut checks, &trio.easy, "from-hub", start, end);
     let extra = trio.easy.transport_count().saturating_sub(moves);

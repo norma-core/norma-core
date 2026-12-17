@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use mesh_netlab::{
     Checks, EXPECT_TIMEOUT, Kind, Node, Pair, PairOpts, Path, Plan, SETTLE_WINDOW, World,
+    watch_health,
 };
 
 const RESUME_LIMIT: Duration = Duration::from_secs(10);
@@ -78,8 +79,13 @@ async fn check_resumed(
         sides[0].node.transport_count(),
         sides[1].node.transport_count(),
     ];
-    tokio::time::sleep(SETTLE_WINDOW).await;
-    let end = Instant::now();
+    let end = watch_health(
+        &[sides[0].node, sides[1].node],
+        &[],
+        checks,
+        Instant::now() + SETTLE_WINDOW,
+    )
+    .await;
     for (side, mark) in sides.iter().zip(marks) {
         let name = side.node.dev.name();
         let first = side.node.flow(side.hears, since, since + RESUME_LIMIT);

@@ -8,12 +8,40 @@ use patchbay::Device;
 
 use crate::checks::Checks;
 use crate::path::Path;
-use crate::proc::{Flow, Node};
+use crate::proc::{Flow, Node, Relay};
 use crate::world::{Kind, PairOpts, Site, SiteOpts, World, connect_pair_with};
 
 pub const SECOND: Duration = Duration::from_secs(1);
 pub const RECOVERY_FAST: Duration = Duration::from_secs(5);
 pub const RECOVERY_DEFAULT: Duration = Duration::from_secs(23);
+
+pub async fn watch_health(
+    nodes: &[&Node],
+    relays: &[&Relay],
+    checks: &mut Checks,
+    until: Instant,
+) -> Instant {
+    loop {
+        let mut health = Checks::new();
+        for node in nodes {
+            health.check("health", node.check_health().await);
+        }
+        for relay in relays {
+            health.check("health", relay.check_health());
+        }
+        let now = Instant::now();
+        if !health.is_clean() {
+            for failure in health.failures() {
+                checks.require(false, || failure.clone());
+            }
+            return now.min(until);
+        }
+        if now >= until {
+            return until;
+        }
+        tokio::time::sleep((until - now).min(Duration::from_millis(250))).await;
+    }
+}
 
 pub fn lan_ip(site: &Site, dev: &Device) -> Result<Ipv4Addr> {
     if site.router.nat_config().is_some() {
@@ -314,21 +342,7 @@ impl Pair {
     }
 
     async fn watch(&self, checks: &mut Checks, until: Instant) -> Instant {
-        loop {
-            let mut health = Checks::new();
-            self.check_health(&mut health).await;
-            let now = Instant::now();
-            if !health.is_clean() {
-                for failure in health.failures() {
-                    checks.require(false, || failure.clone());
-                }
-                return now.min(until);
-            }
-            if now >= until {
-                return until;
-            }
-            tokio::time::sleep((until - now).min(Duration::from_millis(250))).await;
-        }
+        watch_health(&[&self.a, &self.b], &[&self.world.relay], checks, until).await
     }
 
     pub async fn hold_from(&self, checks: &mut Checks, what: &str, window: Duration) {
