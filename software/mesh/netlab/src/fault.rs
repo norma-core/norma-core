@@ -66,3 +66,34 @@ pub async fn remove_udp_cut(router: &Router) -> Result<()> {
     let child = router.as_root().spawn_command(cmd)?;
     feed(child, None, router.name()).await
 }
+
+pub async fn install_udp_drop_from(router: &Router, source_ip: Ipv4Addr) -> Result<()> {
+    let script = format!(
+        "table ip oneway {{\n    chain forward {{\n        type filter hook forward priority -10; policy accept;\n        ip saddr {source_ip} ip protocol udp drop\n    }}\n}}\n"
+    );
+    let child = router.as_root().spawn_command(nft_stdin())?;
+    feed(child, Some(&script), router.name()).await
+}
+
+pub async fn install_udp_block(router: &Router) -> Result<()> {
+    let script = "\
+table ip udpblock {
+    chain forward {
+        type filter hook forward priority -10; policy accept;
+        ip protocol udp drop
+    }
+}
+";
+    let child = router.as_root().spawn_command(nft_stdin())?;
+    feed(child, Some(script), router.name()).await
+}
+
+pub async fn remove_udp_block(router: &Router) -> Result<()> {
+    let mut cmd = Command::new("nft");
+    cmd.args(["delete", "table", "ip", "udpblock"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = router.as_root().spawn_command(cmd)?;
+    feed(child, None, router.name()).await
+}

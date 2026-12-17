@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nftables \
     iproute2 \
     uidmap \
+    conntrack \
     nasm \
     libclang-dev \
     clang \

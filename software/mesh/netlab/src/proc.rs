@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path as FsPath, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -124,6 +125,8 @@ struct ProcState {
     messages: HashMap<String, Vec<Instant>>,
     closed: Vec<String>,
     problems: Vec<String>,
+    errors: Vec<String>,
+    peers: Vec<(String, Vec<Transport>)>,
     parse_error: Option<String>,
     stdout_done: bool,
     stderr_done: bool,
@@ -134,6 +137,19 @@ impl ProcState {
     fn tail(&self) -> String {
         let start = self.lines.len().saturating_sub(TAIL_LINES);
         self.lines[start..].join("\n")
+    }
+}
+
+fn record_peer(state: &mut ProcState, line: &str, transport: Transport) {
+    let Some(peer) = line
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix("peer="))
+    else {
+        return;
+    };
+    match state.peers.iter_mut().find(|(id, _)| id == peer) {
+        Some((_, seen)) => seen.push(transport),
+        None => state.peers.push((peer.to_string(), vec![transport])),
     }
 }
 
@@ -158,9 +174,11 @@ fn spawn_readers(
                         Ok(Some(Event::Connected(t))) => {
                             guard.connects += 1;
                             guard.transports.push((t, Instant::now()));
+                            record_peer(&mut guard, &line, t);
                         }
                         Ok(Some(Event::Migrated(t))) => {
                             guard.transports.push((t, Instant::now()));
+                            record_peer(&mut guard, &line, t);
                         }
                         Ok(Some(Event::Message(text))) => {
                             guard.messages.entry(text).or_default().push(Instant::now());
@@ -190,6 +208,9 @@ fn spawn_readers(
             let mut reader = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = reader.next_line().await {
                 let mut guard = st.lock().unwrap_or_else(|e| e.into_inner());
+                if line.contains("ERROR") || line.contains("panicked") {
+                    guard.errors.push(line.clone());
+                }
                 if line.contains("WARN") || line.contains("ERROR") || line.contains("panicked") {
                     guard.problems.push(line.clone());
                 }
@@ -224,6 +245,7 @@ pub struct Relay {
     child: OwnedChild,
     state: Arc<Mutex<ProcState>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    killed: AtomicBool,
 }
 
 impl Drop for Relay {
@@ -259,6 +281,7 @@ impl Relay {
             child: owned,
             state,
             tasks,
+            killed: AtomicBool::new(false),
         };
         relay.wait_ready().await?;
         Ok(relay)
@@ -315,7 +338,34 @@ impl Relay {
     }
 
     pub fn kill(&self) {
+        self.killed.store(true, Ordering::SeqCst);
         self.child.kill();
+    }
+
+    pub fn check_health(&self) -> Result<()> {
+        if !self.killed.load(Ordering::SeqCst)
+            && let Some(status) = self.child.try_wait()?
+        {
+            bail!(
+                "mesh-relay ({}) exited with {status}\n{}",
+                self.dev.name(),
+                self.output()
+            );
+        }
+        let errors = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .errors
+            .clone();
+        if let Some(first) = errors.first() {
+            bail!(
+                "mesh-relay ({}) logged {} error line(s), first: {first}",
+                self.dev.name(),
+                errors.len()
+            );
+        }
+        Ok(())
     }
 
     pub fn output(&self) -> String {
@@ -351,6 +401,8 @@ pub struct Node {
     state: Arc<Mutex<ProcState>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     owned_state: Option<tempfile::TempDir>,
+    started_at: Instant,
+    stopped: AtomicBool,
 }
 
 impl Drop for Node {
@@ -444,6 +496,8 @@ impl Node {
             state: proc_state,
             tasks,
             owned_state: None,
+            started_at: Instant::now(),
+            stopped: AtomicBool::new(false),
         })
     }
 
@@ -453,13 +507,13 @@ impl Node {
     }
 
     pub async fn check_health(&self) -> Result<()> {
-        if let Some(raw) = self
+        let parse_error = self
             .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .parse_error
-            .clone()
-        {
+            .clone();
+        if let Some(raw) = parse_error {
             let tail = self.output();
             bail!(
                 "mesh-node ({}) printed unrecognised line: {raw}\n{tail}",
@@ -486,7 +540,9 @@ impl Node {
                 }
             }
         };
-        if let Some(status) = exited {
+        if let Some(status) = exited
+            && !self.stopped.load(Ordering::SeqCst)
+        {
             drain_output(&self.state).await;
             let tail = self.output();
             bail!(
@@ -652,6 +708,22 @@ impl Node {
         }
     }
 
+    pub fn settled_path(&self, peer_lan_ip: Ipv4Addr) -> Result<Path> {
+        let latest = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transports
+            .last()
+            .copied();
+        match latest {
+            Some((transport, at)) if at.elapsed() >= SETTLE_WINDOW => {
+                Ok(transport.path(peer_lan_ip))
+            }
+            _ => bail!("{} has not settled", self.dev.name()),
+        }
+    }
+
     pub fn saw(&self, path: Path, peer_lan_ip: Ipv4Addr) -> bool {
         self.state
             .lock()
@@ -717,6 +789,69 @@ impl Node {
             .unwrap_or_else(|e| e.into_inner())
             .problems
             .clone()
+    }
+
+    pub fn shareable_uri(&self) -> Result<String> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .lines
+            .iter()
+            .find_map(|line| {
+                line.split_whitespace()
+                    .find_map(|token| token.strip_prefix("shareable="))
+            })
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("{} did not log its shareable address", self.dev.name()))
+    }
+
+    pub fn kill(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.child.kill();
+    }
+
+    pub fn started_at(&self) -> Instant {
+        self.started_at
+    }
+
+    pub fn errors(&self) -> Vec<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .errors
+            .clone()
+    }
+
+    pub fn assert_no_errors(&self) -> Result<()> {
+        let errors = self.errors();
+        if let Some(first) = errors.first() {
+            bail!(
+                "{} logged {} error line(s), first: {first}",
+                self.dev.name(),
+                errors.len()
+            );
+        }
+        Ok(())
+    }
+
+    pub fn assert_no_tcp_relay(&self) -> Result<()> {
+        let seen = self.transports();
+        if seen.iter().any(|t| matches!(t, Transport::RelayedTcp(_))) {
+            bail!(
+                "{} used the TCP relay although its network does not block UDP; transports={seen:?}",
+                self.dev.name()
+            );
+        }
+        Ok(())
+    }
+
+    pub fn peer_transports(&self) -> Vec<Vec<Transport>> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .peers
+            .iter()
+            .map(|(_, seen)| seen.clone())
+            .collect()
     }
 
     pub fn assert_clean_logs(&self) -> Result<()> {
@@ -866,6 +1001,7 @@ impl Node {
     }
 
     pub async fn terminate(&self) -> Result<ExitStatus> {
+        self.stopped.store(true, Ordering::SeqCst);
         self.child.signal_term()?;
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -886,6 +1022,7 @@ impl Node {
 
     pub async fn restart(mut self) -> Result<Node> {
         self.child.kill();
+        tokio::time::sleep(Duration::from_millis(150)).await;
         let dev = self.dev.clone();
         let args = self.args.clone();
         let state_path = self.state_path.clone();

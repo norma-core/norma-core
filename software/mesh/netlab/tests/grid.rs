@@ -5,7 +5,9 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use mesh_netlab::{Kind, PairOpts, Path, Plan};
+use std::time::Instant;
+
+use mesh_netlab::{Checks, Kind, PairOpts, Path, Plan, SETTLE_WINDOW};
 
 #[ctor::ctor(unsafe)]
 fn init() {
@@ -43,7 +45,7 @@ fn expected_pair(a: Kind, b: Kind) -> Option<(Path, Path)> {
     None
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct PairPaths {
     path_a: Path,
     path_b: Path,
@@ -52,6 +54,7 @@ struct PairPaths {
     churn_a: usize,
     churn_b: usize,
     reconnects: usize,
+    notes: Vec<String>,
 }
 
 impl PairPaths {
@@ -70,6 +73,9 @@ impl PairPaths {
         if self.reconnects > 0 {
             let _ = write!(cell, " (reconnects {})", self.reconnects);
         }
+        for note in &self.notes {
+            let _ = write!(cell, " ({note})");
+        }
         cell
     }
 }
@@ -80,7 +86,37 @@ async fn run_pair(a: Kind, b: Kind) -> Result<PairPaths> {
         .await?
         .connect(PairOpts::default())
         .await?;
-    let (path_a, path_b) = tokio::try_join!(pair.a.settle(pair.ip_b), pair.b.settle(pair.ip_a))?;
+    let (path_a, path_b) = pair.settle_both().await?;
+    let mut notes = Vec::new();
+    let now = Instant::now();
+    let mut flow = Checks::new();
+    pair.check_flows(
+        &mut flow,
+        "settled",
+        now - SETTLE_WINDOW,
+        now,
+        0.9,
+        pair.gap_limit(),
+    );
+    if !flow.is_clean() {
+        eprintln!(
+            "grid ({}, {}) traffic: {:?}",
+            a.name(),
+            b.name(),
+            flow.failures()
+        );
+        notes.push("traffic gap".to_string());
+    }
+    if a != Kind::UdpBlocked && pair.a.assert_no_tcp_relay().is_err() {
+        notes.push("listener used tcp relay".to_string());
+    }
+    if b != Kind::UdpBlocked && pair.b.assert_no_tcp_relay().is_err() {
+        notes.push("dialer used tcp relay".to_string());
+    }
+    let errors = pair.a.errors().len() + pair.b.errors().len();
+    if errors > 0 || pair.world.relay.check_health().is_err() {
+        notes.push(format!("error lines {errors}"));
+    }
     Ok(PairPaths {
         path_a,
         path_b,
@@ -92,6 +128,7 @@ async fn run_pair(a: Kind, b: Kind) -> Result<PairPaths> {
             + pair.b.connect_count().saturating_sub(1)
             + pair.a.closed().len()
             + pair.b.closed().len(),
+        notes,
     })
 }
 
@@ -191,6 +228,9 @@ async fn nat_grid() -> Result<()> {
                                 paths.path_a,
                                 paths.path_b
                             ));
+                        }
+                        for note in &paths.notes {
+                            mismatches.push(format!("({}, {}): {note}", a.name(), b.name()));
                         }
                         if paths.churn_a > 0 || paths.churn_b > 0 {
                             mismatches.push(format!(

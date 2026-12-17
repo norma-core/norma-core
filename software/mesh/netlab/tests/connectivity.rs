@@ -399,7 +399,7 @@ async fn large_messages(label: &str, a: Kind, b: Kind, want_a: Path, want_b: Pat
         Duration::from_secs(1),
     )
     .await;
-    checks.finish()
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -469,67 +469,122 @@ async fn steady_traffic_has_no_gaps() -> Result<()> {
     .await;
     pair.check_paths(&mut checks, "after 40s", Path::Direct, Path::Direct);
     pair.check_undisturbed(&mut checks, "after 40s");
-    checks.finish()
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn three_nodes_through_one_listener() -> Result<()> {
+async fn simultaneous_dial_makes_one_session() -> Result<()> {
     if !mesh_netlab::enabled() {
         return Ok(());
     }
-    let world = World::new("three_nodes_through_one_listener").await?;
-    let site_hub = world.add_site("site-hub", Kind::Easy).await?;
-    let site_easy = world.add_site("site-easy", Kind::Easy).await?;
-    let site_hard = world.add_site("site-hard", Kind::Hard).await?;
-    let dev_hub = site_hub.add_peer(&world, "peer-hub").await?;
-    let dev_easy = site_easy.add_peer(&world, "peer-easy").await?;
-    let dev_hard = site_hard.add_peer(&world, "peer-hard").await?;
-    let ip_hub = dev_hub.ip().ok_or_else(|| anyhow!("peer-hub has no ip"))?;
-    let args = |name: &str, connect: Option<String>| NodeArgs {
-        name: name.to_string(),
-        relays: vec![world.relay.udp()],
-        tcp_relays: vec![world.relay.tcp()],
-        open_peers: connect.is_none(),
-        connect,
-        print_invite: false,
-        message: format!("from-{name}"),
-        send_interval_ms: 250,
-        fast_keepalive: false,
-        no_direct_upgrade: false,
-    };
-    let dir_hub = tempfile::tempdir()?;
-    let dir_easy = tempfile::tempdir()?;
-    let dir_hard = tempfile::tempdir()?;
-    let uri = Node::address(&dev_hub, dir_hub.path(), "hub").await?;
-    let hub = Node::start(&dev_hub, dir_hub.path(), args("hub", None)).await?;
-    let easy = Node::start(&dev_easy, dir_easy.path(), args("easy", Some(uri.clone()))).await?;
-    let hard = Node::start(&dev_hard, dir_hard.path(), args("hard", Some(uri))).await?;
-    let (res_easy, res_hard) = tokio::join!(
-        easy.wait_stable(Path::Direct, ip_hub),
-        hard.wait_stable(Path::Relay, ip_hub)
-    );
-    let mut checks = Checks::new();
-    checks.check("peer-easy path", res_easy);
-    checks.check("peer-hard path", res_hard);
-    checks.check("hub hears easy", hub.wait_message("from-easy").await);
-    checks.check("hub hears hard", hub.wait_message("from-hard").await);
-    checks.check("easy hears hub", easy.wait_message("from-hub").await);
-    checks.check("hard hears hub", hard.wait_message("from-hub").await);
-    let start = Instant::now();
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    let end = Instant::now();
-    for (node, text) in [
-        (&hub, "from-easy"),
-        (&hub, "from-hard"),
-        (&easy, "from-hub"),
-        (&hard, "from-hub"),
-    ] {
-        let flow = node.flow(text, start, end);
+    let pair = Plan::new(
+        "simultaneous_dial_makes_one_session",
+        Kind::Easy,
+        Kind::Easy,
+    )
+    .await?
+    .connect(PairOpts {
+        mutual: true,
+        ..Default::default()
+    })
+    .await?;
+    pair.hold(Path::Direct, Path::Direct).await
+}
+
+struct Trio {
+    hub: Node,
+    easy: Node,
+    hard: Node,
+    ip_hub: Ipv4Addr,
+    world: World,
+    _dirs: [tempfile::TempDir; 3],
+}
+
+impl Trio {
+    async fn start(label: &str) -> Result<Self> {
+        let world = World::new(label).await?;
+        let site_hub = world.add_site("site-hub", Kind::Easy).await?;
+        let site_easy = world.add_site("site-easy", Kind::Easy).await?;
+        let site_hard = world.add_site("site-hard", Kind::Hard).await?;
+        let dev_hub = site_hub.add_peer(&world, "peer-hub").await?;
+        let dev_easy = site_easy.add_peer(&world, "peer-easy").await?;
+        let dev_hard = site_hard.add_peer(&world, "peer-hard").await?;
+        let ip_hub = dev_hub.ip().ok_or_else(|| anyhow!("peer-hub has no ip"))?;
+        let args = |name: &str, connect: Option<String>| NodeArgs {
+            name: name.to_string(),
+            relays: vec![world.relay.udp()],
+            tcp_relays: vec![world.relay.tcp()],
+            open_peers: connect.is_none(),
+            connect,
+            print_invite: false,
+            message: format!("from-{name}"),
+            send_interval_ms: 250,
+            fast_keepalive: false,
+            no_direct_upgrade: false,
+        };
+        let dirs = [
+            tempfile::tempdir()?,
+            tempfile::tempdir()?,
+            tempfile::tempdir()?,
+        ];
+        let uri = Node::address(&dev_hub, dirs[0].path(), "hub").await?;
+        let hub = Node::start(&dev_hub, dirs[0].path(), args("hub", None)).await?;
+        let easy = Node::start(&dev_easy, dirs[1].path(), args("easy", Some(uri.clone()))).await?;
+        let hard = Node::start(&dev_hard, dirs[2].path(), args("hard", Some(uri))).await?;
+        Ok(Self {
+            hub,
+            easy,
+            hard,
+            ip_hub,
+            world,
+            _dirs: dirs,
+        })
+    }
+
+    async fn check_settled(&self, checks: &mut Checks) {
+        let (res_easy, res_hard) = tokio::join!(
+            self.easy.wait_stable(Path::Direct, self.ip_hub),
+            self.hard.wait_stable(Path::Relay, self.ip_hub)
+        );
+        checks.check("peer-easy path", res_easy);
+        checks.check("peer-hard path", res_hard);
+        checks.check("hub hears easy", self.hub.wait_message("from-easy").await);
+        checks.check("hub hears hard", self.hub.wait_message("from-hard").await);
+        checks.check("easy hears hub", self.easy.wait_message("from-hub").await);
+        checks.check("hard hears hub", self.hard.wait_message("from-hub").await);
+        let per_peer = self.hub.peer_transports();
+        let mut finals: Vec<Path> = per_peer
+            .iter()
+            .filter_map(|seen| seen.last().map(|t| t.path(Ipv4Addr::UNSPECIFIED)))
+            .collect();
+        finals.sort_by_key(|path| path.tier());
+        checks.require(finals == [Path::Direct, Path::Relay], || {
+            format!(
+                "hub should be direct to one peer and relayed to the other, per-peer transports={per_peer:?}"
+            )
+        });
+        for seen in &per_peer {
+            let downgrades = seen
+                .windows(2)
+                .filter(|pair| {
+                    pair[1].path(Ipv4Addr::UNSPECIFIED).tier()
+                        > pair[0].path(Ipv4Addr::UNSPECIFIED).tier()
+                })
+                .count();
+            checks.require(downgrades == 0, || {
+                format!("hub downgraded a peer path {downgrades} time(s) with no network change: {seen:?}")
+            });
+        }
+    }
+
+    fn check_flow(&self, checks: &mut Checks, node: &Node, text: &str, from: Instant, to: Instant) {
+        let flow = node.flow(text, from, to);
+        let expected = to.duration_since(from).as_secs_f64() * 4.0;
         checks.require(
-            flow.count >= 36 && flow.max_gap <= Duration::from_secs(1),
+            flow.count as f64 >= (expected * 0.9).floor() && flow.max_gap <= Duration::from_secs(1),
             || {
                 format!(
-                    "{} received {} of ~40 {text:?} messages, longest silence {:?}",
+                    "{} received {} of ~{expected:.0} {text:?} messages, longest silence {:?}",
                     node.dev.name(),
                     flow.count,
                     flow.max_gap
@@ -537,26 +592,86 @@ async fn three_nodes_through_one_listener() -> Result<()> {
             },
         );
     }
-    checks.require(hub.connect_count() == 2 && hub.closed().is_empty(), || {
-        format!(
-            "hub connected {} time(s) for 2 peers, closed={:?}",
-            hub.connect_count(),
-            hub.closed()
-        )
-    });
-    for node in [&hub, &easy, &hard] {
+
+    async fn finish(&self, mut checks: Checks, nodes: &[&Node]) -> Result<()> {
+        for node in nodes {
+            checks.check("health", node.check_health().await);
+            checks.check("errors", node.assert_no_errors());
+        }
+        checks.check("health", self.world.relay.check_health());
+        if let Err(err) = checks.finish() {
+            bail!(
+                "{err}\n--- hub {:?} ---\n{}\n--- easy {:?} ---\n{}\n--- hard {:?} ---\n{}",
+                self.hub.peer_transports(),
+                self.hub.output(),
+                self.easy.transports(),
+                self.easy.output(),
+                self.hard.transports(),
+                self.hard.output()
+            );
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn three_nodes_through_one_listener() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let trio = Trio::start("three_nodes_through_one_listener").await?;
+    let mut checks = Checks::new();
+    trio.check_settled(&mut checks).await;
+    let start = Instant::now();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let end = Instant::now();
+    for (node, text) in [
+        (&trio.hub, "from-easy"),
+        (&trio.hub, "from-hard"),
+        (&trio.easy, "from-hub"),
+        (&trio.hard, "from-hub"),
+    ] {
+        trio.check_flow(&mut checks, node, text, start, end);
+    }
+    checks.require(
+        trio.hub.connect_count() == 2 && trio.hub.closed().is_empty(),
+        || {
+            format!(
+                "hub connected {} time(s) for 2 peers, closed={:?}",
+                trio.hub.connect_count(),
+                trio.hub.closed()
+            )
+        },
+    );
+    for node in [&trio.hub, &trio.easy, &trio.hard] {
         checks.check("logs", node.assert_clean_logs());
     }
-    if let Err(err) = checks.finish() {
-        bail!(
-            "{err}\n--- hub {:?} ---\n{}\n--- easy {:?} ---\n{}\n--- hard {:?} ---\n{}",
-            hub.transports(),
-            hub.output(),
-            easy.transports(),
-            easy.output(),
-            hard.transports(),
-            hard.output()
-        );
+    trio.finish(checks, &[&trio.hub, &trio.easy, &trio.hard])
+        .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn losing_one_peer_does_not_disturb_the_other() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
     }
-    Ok(())
+    let trio = Trio::start("losing_one_peer_does_not_disturb_the_other").await?;
+    let mut checks = Checks::new();
+    trio.check_settled(&mut checks).await;
+    let moves = trio.easy.transport_count();
+    trio.hard.kill();
+    let start = Instant::now();
+    tokio::time::sleep(Duration::from_secs(25)).await;
+    let end = Instant::now();
+    trio.check_flow(&mut checks, &trio.hub, "from-easy", start, end);
+    trio.check_flow(&mut checks, &trio.easy, "from-hub", start, end);
+    let extra = trio.easy.transport_count().saturating_sub(moves);
+    checks.require(extra == 0, || {
+        format!(
+            "peer-easy changed path {extra} time(s) after the other peer died; transports={:?}",
+            trio.easy.transports()
+        )
+    });
+    checks.check("peer-easy session", trio.easy.assert_single_session());
+    trio.finish(checks, &[&trio.hub, &trio.easy]).await
 }

@@ -22,6 +22,14 @@ impl Checks {
         }
     }
 
+    pub fn is_clean(&self) -> bool {
+        self.failures.is_empty()
+    }
+
+    pub fn failures(&self) -> &[String] {
+        &self.failures
+    }
+
     pub fn finish(self) -> Result<()> {
         if self.failures.is_empty() {
             return Ok(());

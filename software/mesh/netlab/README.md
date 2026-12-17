@@ -19,6 +19,7 @@ software/mesh/netlab/run.sh --test connectivity easy_easy_direct
 software/mesh/netlab/run.sh --test faults
 software/mesh/netlab/run.sh --test lifecycle
 software/mesh/netlab/run.sh --test simulator
+software/mesh/netlab/run.sh --test access
 
 # Record the 9x9 NAT pair grid (81 ordered pairs, about 20 minutes) without failing on mismatches
 MESH_NETLAB_GRID=record software/mesh/netlab/run.sh --test grid -- --nocapture
@@ -32,7 +33,7 @@ Override the binaries under test with `MESH_NODE_BIN` and `MESH_RELAY_BIN` if ne
 ## Linux Host Requirements
 
 - Build prerequisites: `nasm`, `libclang-dev`, `linux-libc-dev`
-- Runtime tools: `nftables` (`nft`), `iproute2` (`tc`), and `uidmap` (`newuidmap` / `newgidmap` for `as_root()` nftables tests)
+- Runtime tools: `nftables` (`nft`), `iproute2` (`tc`), `uidmap` (`newuidmap` / `newgidmap` for `as_root()` nftables tests), and `conntrack` (NAT rebinding tests)
 - Unprivileged user namespaces enabled:
   - `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (Ubuntu 24.04+)
   - `sudo sysctl -w kernel.unprivileged_userns_clone=1` (kernels that disable unprivileged userns by default)
@@ -59,8 +60,15 @@ Paths are ordered `Local` < `Direct` < `Relay` < `RelayTcp`. On a pair whose net
 | A migration that stays in the same tier | `Node::assert_no_churn` |
 | A second `CONNECTED` or any `CLOSED` line | `Node::assert_single_session` |
 | A `WARN`, `ERROR` or panic line on stderr | `Node::assert_clean_logs` |
+| Any use of the TCP relay by a node whose network does not block UDP | `Node::assert_no_tcp_relay` |
+| Less than 90% of the test messages delivered, or a silence over 1 s, while the path is held | `Pair::check_flows` |
 
-`Pair::hold` applies all five to both nodes and reports every violation at once. Tests that inject a fault call it first, so a fallback is only counted when the fault caused it.
+`Pair::hold` applies all of these to both nodes and reports every violation at once. Tests that inject a fault run the same checks first (`Pair::settle_on`), record any violation, and then carry on, so one run reports both the pre-fault state and what the fault did.
+
+These hold in every phase of every test, including after a fault (`Pair::finish`, `Pair::observe`, `Pair::hold_from`):
+
+- no node or relay exits unexpectedly, and no node prints a line the parser does not recognise (`Node::check_health`, `Relay::check_health`);
+- no `ERROR` or panic line from a node or the relay (`Node::assert_no_errors`). Warnings are allowed after a fault.
 
 After a fault, traffic is measured in both directions from the arrival times of the 250 ms test messages (`Node::flow`). `Pair::observe` fails when the longest silence or the delivered share is outside the bound:
 
@@ -70,7 +78,7 @@ After a fault, traffic is measured in both directions from the arrival times of 
 | `RECOVERY_DEFAULT` | 23 s | default 15 s keepalive + 4.5 s dead timeout, with margin |
 | `DIRECT_RETURN` | 45 s | default 30 s direct-upgrade retry + probe time |
 
-Both nodes and both directions are always checked, and the session must survive every fault without a `CLOSED` line or a reconnect.
+Both nodes and both directions are always checked, and the session must survive every fault without a `CLOSED` line or a reconnect. When a test expects a path to come back, it then holds that path for `SETTLE_WINDOW` with traffic flowing and no further path change.
 
 ## NAT Kinds
 
@@ -114,7 +122,16 @@ Where a test replaces a phase of the older Docker simulation in `software/mesh/s
 | `invite_across_nat_direct`, `invite_over_tcp_relay` | invite enrolment across NAT and over the TCP relay (sim phases 1 and 4) |
 | `large_messages_small_mtu_direct`, `_relay`, `_tcp_relay` | 8000-byte messages over a 1280 MTU path |
 | `steady_traffic_has_no_gaps` | 40 s of undisturbed traffic, both directions |
-| `three_nodes_through_one_listener` | one listener, one direct and one relayed dialer |
+| `simultaneous_dial_makes_one_session` | both nodes dial each other at once and end with one session |
+| `three_nodes_through_one_listener` | one listener, one direct and one relayed dialer; the listener's path to each peer is checked separately |
+| `losing_one_peer_does_not_disturb_the_other` | one dialer is killed, the other keeps its path and traffic |
+
+### Access (`tests/access.rs`)
+
+| Test | Covers |
+|---|---|
+| `single_use_invite_cannot_be_replayed` | a third node reusing a spent invite never connects and does not disturb the enrolled pair |
+| `dialer_without_invite_is_rejected` | a third node dialling the listener's plain address never connects |
 
 ### Faults & Impairments (`tests/faults.rs`)
 
@@ -124,8 +141,13 @@ Where a test replaces a phase of the older Docker simulation in `software/mesh/s
 | `direct_cut_default_timers` | the same cut at default timers |
 | `cut_then_restore_returns_to_direct` | cut, then lift the cut |
 | `relay_loss_keeps_direct_path` | relay dies under a direct pair |
-| `relay_rtt_migration` | both ends move to the faster relay (sim phase 3) |
-| `relay_failover` | active relay dies under a relayed pair |
+| `relay_rtt_migration`, `tcp_relay_rtt_migration` | both ends move to the faster relay exactly once and stay (sim phase 3) |
+| `relay_failover`, `tcp_relay_failover` | active relay dies under a relayed pair |
+| `udp_block_then_unblock_mid_session` | all UDP blocked for one side mid-session (falls back to the TCP relay), then allowed again (returns to direct) |
+| `one_way_udp_blackhole_falls_back` | one side stops hearing the other on the direct path while the reverse direction still works |
+| `nat_rebinding_keeps_session` | a symmetric NAT forgets its mappings while the interface stays up |
+| `direct_upgrade_over_slow_reordering_links` | direct path over 60 ms links with jitter, 5% reordering and 2% duplication |
+| `lossy_direct_path_stays_direct` | 3% loss each way must not cause fallback to the relay |
 | `lossy_relay_carries_traffic` | 10% loss both ways on the relay link, delivery measured (sim phase 5) |
 | `link_flap_recovers` | 3 s link loss |
 | `roam_to_other_network`, `roam_fast_keepalive` | interface replugged to another site |
@@ -139,7 +161,9 @@ Where a test replaces a phase of the older Docker simulation in `software/mesh/s
 | `restart_dialer_reconnects`, `restart_listener_reconnects`, `restart_both_reconnects` | a killed node restarts with its state and the pair reconnects |
 | `restart_relayed_dialer_reconnects` | the same on a relay-only pair |
 | `restart_dialer_with_relay_down_uses_known_address` | restart while the relay is down, peer has a public address |
-| `graceful_shutdown_notifies_peer` | `SIGTERM` exits cleanly and the peer reports `CLOSED` within 2 s |
+| `graceful_restart_reconnects` | `SIGTERM`, then restart |
+| `restart_after_invite_enrolment_reconnects` | a node enrolled by invite restarts with the spent invite and reconnects from stored keys |
+| `graceful_shutdown_notifies_peer` | `SIGTERM` exits cleanly and the peer reports one `CLOSED` with reason 0 within 2 s |
 
 ### Simulator Sanity (`tests/simulator.rs`)
 
@@ -147,17 +171,39 @@ These run no mesh code. They prove the simulated network behaves as named, so a 
 
 | Test | Proves |
 |---|---|
-| `udp_blocked_site_blocks_udp_and_allows_tcp_443` | `UdpBlocked` drops UDP and passes TCP 443 |
+| `udp_blocked_site_blocks_udp_and_allows_tcp_443` | `UdpBlocked` drops UDP, including to the relay port, and passes TCP 443 |
+| `nat_filtering_matches_kind` | after one outbound packet, `Open` accepts any host, `EasyAf` any port of the contacted host, `Easy` and `Hard` neither |
+| `configured_udp_timeout_expires_mappings` | `SiteOpts::udp_timeouts` really expires a mapping, which the idle tests rely on |
+| `nat_flush_changes_hard_mapping` | flushing NAT state changes a symmetric NAT's mapping, which the rebinding test relies on |
 | `nat_mapping_matches_kind` | easy kinds keep one mapping per socket, hard kinds change it per destination, `Public` does not translate |
 | `easy_nat_drops_unsolicited_inbound` | port-restricted filtering is enforced |
 | `private_lans_are_isolated` | one site cannot reach another site's private addresses |
 | `shared_carrier_nat_cannot_be_punched` | two homes behind one carrier NAT share its address and cannot hole-punch, so relay is the correct path |
 
+### Harness Self-Tests (`tests/harness.rs`, `tests/unrecognised.rs`, `tests/smoke.rs`)
+
+`unknown_transport_line_fails_the_wait_and_names_the_line` runs a fake node that prints an unknown transport and proves the wait fails naming that line.
+
 ### NAT Pair Grid (`tests/grid.rs`)
 
 `nat_grid` runs all 81 ordered pairs of `Kind::ALL`: rows listen, columns dial.
 
-Every cell is pinned. A hard NAT facing `Public`, `Open` or `EasyAf` is expected to go direct, because the hard side can reach the other side's stable address. Each cell also records downgrades, same-tier churn and reconnects, and any of them is a mismatch in asserting mode.
+Every cell is pinned. A hard NAT facing `Public`, `Open` or `EasyAf` is expected to go direct, because the hard side can reach the other side's stable address.
+
+Expected path for every pair (listener path / dialer path):
+
+| listens \ dials | public | open | easy | easy-af | hard | cgnat | cgnat-hard | double-nat | udp-blocked |
+|---|---|---|---|---|---|---|---|---|---|
+| public | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | relay / relay-tcp |
+| open | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | relay / relay-tcp |
+| easy | direct / direct | direct / direct | direct / direct | direct / direct | relay / relay | direct / direct | relay / relay | direct / direct | relay / relay-tcp |
+| easy-af | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | direct / direct | relay / relay-tcp |
+| hard | direct / direct | direct / direct | relay / relay | direct / direct | relay / relay | relay / relay | relay / relay | relay / relay | relay / relay-tcp |
+| cgnat | direct / direct | direct / direct | direct / direct | direct / direct | relay / relay | direct / direct | relay / relay | direct / direct | relay / relay-tcp |
+| cgnat-hard | direct / direct | direct / direct | relay / relay | direct / direct | relay / relay | relay / relay | relay / relay | relay / relay | relay / relay-tcp |
+| double-nat | direct / direct | direct / direct | direct / direct | direct / direct | relay / relay | direct / direct | relay / relay | direct / direct | relay / relay-tcp |
+| udp-blocked | relay-tcp / relay | relay-tcp / relay | relay-tcp / relay | relay-tcp / relay | relay-tcp / relay | relay-tcp / relay | relay-tcp / relay | relay-tcp / relay | relay-tcp / relay-tcp |
+ Both sides must be settled at the same moment before a cell is read. Each cell also records downgrades, same-tier churn, reconnects, a traffic gap while settled, use of the TCP relay on a network that does not block UDP, and error lines; any of them is a mismatch in asserting mode.
 
 ## Not Covered
 

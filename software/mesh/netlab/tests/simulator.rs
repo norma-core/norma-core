@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use mesh_netlab::{Kind, World};
+use mesh_netlab::{Kind, RELAY_UDP, SiteOpts, World};
 use patchbay::Device;
 
 const REFLECT: u16 = 3478;
@@ -36,7 +36,14 @@ async fn udp_blocked_site_blocks_udp_and_allows_tcp_443() -> Result<()> {
     if let Ok(mapped) = dev_blocked.probe_udp_mapping(target) {
         bail!("UDP left the udp-blocked site (seen as {mapped})");
     }
-    if let Ok(mapped) = dev_blocked.probe_udp_mapping(world.relay.udp()) {
+    let host = world.add_dc_host("relay-port-host").await?;
+    let _relay_port_reflector = host.spawn_reflector(any(RELAY_UDP)).await?;
+    let host_ip = host.ip().ok_or_else(|| anyhow!("dc host has no ip"))?;
+    let relay_port = SocketAddr::from((host_ip, RELAY_UDP));
+    dev_easy
+        .probe_udp_mapping(relay_port)
+        .map_err(|err| anyhow!("UDP to the relay port must pass from an easy site: {err}"))?;
+    if let Ok(mapped) = dev_blocked.probe_udp_mapping(relay_port) {
         bail!("UDP to the relay port left the udp-blocked site (seen as {mapped})");
     }
     let tcp = world.relay.tcp();
@@ -209,6 +216,140 @@ async fn shared_carrier_nat_cannot_be_punched() -> Result<()> {
     let heard = (task_a.await??, task_b.await??);
     if heard != (false, false) {
         bail!("hole punch crossed a carrier NAT that does not hairpin: heard {heard:?}");
+    }
+    Ok(())
+}
+
+fn send_from(dev: &Device, to: SocketAddr, payload: &'static [u8]) -> Result<()> {
+    dev.run_sync(move || {
+        let sock = UdpSocket::bind(any(0))?;
+        for _ in 0..3 {
+            sock.send_to(payload, to)?;
+        }
+        Ok(())
+    })
+}
+
+fn listen_after_outbound(dev: Device, port: u16, contacted: SocketAddr) -> Result<(bool, bool)> {
+    dev.run_sync(move || {
+        let sock = UdpSocket::bind(any(port))?;
+        sock.set_read_timeout(Some(Duration::from_millis(100)))?;
+        sock.send_to(b"PROBE", contacted)?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut seen = (false, false);
+        let mut buf = [0u8; 128];
+        while Instant::now() < deadline {
+            if let Ok((n, _)) = sock.recv_from(&mut buf) {
+                match &buf[..n] {
+                    b"SAME" => seen.0 = true,
+                    b"OTHER" => seen.1 = true,
+                    _ => {}
+                }
+            }
+        }
+        Ok(seen)
+    })
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nat_filtering_matches_kind() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let world = World::new("sim_nat_filtering").await?;
+    let other = world.add_dc_host("other-host").await?;
+    let _reflector = world.relay.dev.spawn_reflector(any(REFLECT)).await?;
+    let contacted = SocketAddr::new(world.relay.udp().ip(), REFLECT);
+    let mut failures = Vec::new();
+    for (kind, want) in [
+        (Kind::Open, (true, true)),
+        (Kind::EasyAf, (true, false)),
+        (Kind::Easy, (false, false)),
+        (Kind::Hard, (false, false)),
+    ] {
+        let site = world
+            .add_site(&format!("site-{}", kind.name()), kind)
+            .await?;
+        let dev = site
+            .add_peer(&world, &format!("peer-{}", kind.name()))
+            .await?;
+        let mapped = learn_mapping(&dev, 41010, contacted)?;
+        let listener =
+            tokio::task::spawn_blocking(move || listen_after_outbound(dev, 41010, contacted));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        send_from(&world.relay.dev, mapped, b"SAME")?;
+        send_from(&other, mapped, b"OTHER")?;
+        let got = listener.await??;
+        if got != want {
+            failures.push(format!(
+                "{}: after one outbound packet, heard (another port on the contacted host, another host) = {got:?}, expected {want:?}",
+                kind.name()
+            ));
+        }
+    }
+    if !failures.is_empty() {
+        bail!(
+            "simulated NAT filtering does not behave as named:\n{}",
+            failures.join("\n")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn configured_udp_timeout_expires_mappings() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let world = World::new("sim_udp_timeout").await?;
+    let _reflector = world.relay.dev.spawn_reflector(any(REFLECT)).await?;
+    let target = SocketAddr::new(world.relay.udp().ip(), REFLECT);
+    let short = world
+        .add_site_with(
+            "site-short",
+            Kind::Hard,
+            SiteOpts {
+                udp_timeouts: Some((2, 4)),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let plain = world.add_site("site-plain", Kind::Hard).await?;
+    let dev_short = short.add_peer(&world, "peer-short").await?;
+    let dev_plain = plain.add_peer(&world, "peer-plain").await?;
+    let short_first = learn_mapping(&dev_short, 41020, target)?;
+    let short_again = learn_mapping(&dev_short, 41020, target)?;
+    let plain_first = learn_mapping(&dev_plain, 41020, target)?;
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    let short_later = learn_mapping(&dev_short, 41020, target)?;
+    let plain_later = learn_mapping(&dev_plain, 41020, target)?;
+    if short_first != short_again {
+        bail!("a live mapping changed between two probes: {short_first} then {short_again}");
+    }
+    if short_later == short_first {
+        bail!("a 4s UDP timeout did not expire the mapping {short_first} after 7s idle");
+    }
+    if plain_later != plain_first {
+        bail!("a default-timeout mapping changed after 7s idle: {plain_first} then {plain_later}");
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nat_flush_changes_hard_mapping() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let world = World::new("sim_nat_flush").await?;
+    let _reflector = world.relay.dev.spawn_reflector(any(REFLECT)).await?;
+    let target = SocketAddr::new(world.relay.udp().ip(), REFLECT);
+    let site = world.add_site("site-hard", Kind::Hard).await?;
+    let dev = site.add_peer(&world, "peer-hard").await?;
+    let before = learn_mapping(&dev, 41030, target)?;
+    site.router.flush_nat_state().await?;
+    let after = learn_mapping(&dev, 41030, target)?;
+    if before == after {
+        bail!("flushing NAT state kept the mapping {before}, so a rebinding test proves nothing");
     }
     Ok(())
 }

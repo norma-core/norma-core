@@ -158,6 +158,14 @@ impl World {
         })
     }
 
+    pub async fn add_dc_host(&self, name: &str) -> Result<Device> {
+        self.lab
+            .add_device(name)
+            .iface("eth0", self.dc.id())
+            .build()
+            .await
+    }
+
     pub async fn add_relay(
         &self,
         name: &str,
@@ -224,6 +232,7 @@ pub struct PairOpts {
     pub fast_keepalive: bool,
     pub no_direct_upgrade: bool,
     pub invite: bool,
+    pub mutual: bool,
     pub send_interval_ms: Option<u64>,
     pub message_a: Option<String>,
     pub message_b: Option<String>,
@@ -253,6 +262,11 @@ pub async fn connect_pair_with(
     } else {
         Some(Node::address(a, dir_a.path(), a.name()).await?)
     };
+    let uri_b = if opts.mutual {
+        Some(Node::address(b, dir_b.path(), b.name()).await?)
+    } else {
+        None
+    };
     let node_a = Node::start(
         a,
         dir_a.path(),
@@ -260,7 +274,7 @@ pub async fn connect_pair_with(
             name: a.name().to_string(),
             relays: relays_a,
             tcp_relays: tcp_relays_a,
-            connect: None,
+            connect: uri_b,
             open_peers: !opts.invite,
             print_invite: opts.invite,
             message: message_a.clone(),
@@ -283,7 +297,7 @@ pub async fn connect_pair_with(
             relays: relays_b,
             tcp_relays: tcp_relays_b,
             connect: Some(uri_a),
-            open_peers: false,
+            open_peers: opts.mutual,
             print_invite: false,
             message: message_b.clone(),
             send_interval_ms,

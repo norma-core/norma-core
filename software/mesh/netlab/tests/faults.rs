@@ -1,12 +1,15 @@
 #![cfg(target_os = "linux")]
 
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use mesh_netlab::fault::{install_udp_cut, remove_udp_cut};
+use mesh_netlab::fault::{
+    install_udp_block, install_udp_cut, install_udp_drop_from, remove_udp_block, remove_udp_cut,
+};
 use mesh_netlab::{
-    Checks, Kind, Pair, PairOpts, Path, Plan, RECOVERY_DEFAULT, RECOVERY_FAST, SETTLE_WINDOW,
-    SiteOpts, Transport, World, connect_pair_with,
+    Checks, Kind, Pair, PairOpts, Path, Plan, RECOVERY_DEFAULT, RECOVERY_FAST, Relay,
+    SETTLE_WINDOW, SiteOpts, Transport, World, connect_pair_with,
 };
 use patchbay::{IfaceConfig, LinkCondition, LinkDirection};
 
@@ -74,7 +77,7 @@ async fn cut_falls_back(label: &str, opts: PairOpts, recovery: Duration) -> Resu
     .await;
     pair.check_paths(&mut checks, "after fallback", Path::Relay, Path::Relay);
     pair.check_sessions(&mut checks, "session survives the cut");
-    pair.finish(checks)
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -124,7 +127,7 @@ async fn cut_then_restore_returns_to_direct() -> Result<()> {
     pair.hold_from(&mut checks, "after returning to direct", SETTLE_WINDOW)
         .await;
     pair.check_sessions(&mut checks, "session survives cut and restore");
-    pair.finish(checks)
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -164,7 +167,7 @@ async fn relay_loss_keeps_direct_path() -> Result<()> {
             )
         });
     }
-    pair.finish(checks)
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -207,7 +210,7 @@ async fn link_flap_recovers() -> Result<()> {
     pair.hold_from(&mut checks, "after the flap", SETTLE_WINDOW)
         .await;
     pair.check_sessions(&mut checks, "session survives a 3s link flap");
-    pair.finish(checks)
+    pair.finish(checks).await
 }
 
 async fn roam(label: &str, opts: PairOpts, recovery: Duration) -> Result<()> {
@@ -252,10 +255,15 @@ async fn roam(label: &str, opts: PairOpts, recovery: Duration) -> Result<()> {
             pair.a.transports()
         )
     });
+    let new_wan = site_z
+        .router
+        .uplink_ip()
+        .ok_or_else(|| anyhow!("site-z has no uplink ip"))?;
+    pair.check_peer_address(&mut checks, "after the roam", &pair.a, new_wan);
     pair.hold_from(&mut checks, "after the roam", SETTLE_WINDOW)
         .await;
     pair.check_sessions(&mut checks, "session survives the roam");
-    pair.finish(checks)
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -313,60 +321,91 @@ async fn roam_between_two_interfaces() -> Result<()> {
     );
     checks.check("peer-a is direct to the remaining interface", res_a);
     checks.check("peer-b is direct over the remaining interface", res_b);
-    let settled = Instant::now();
-    pair.check_flows(
+    pair.observe(
         &mut checks,
         "while moving to the remaining interface",
         roamed,
-        settled.max(roamed + RECOVERY_DEFAULT),
+        RECOVERY_DEFAULT + Duration::from_secs(5),
         0.0,
         RECOVERY_DEFAULT,
-    );
-    pair.observe(
-        &mut checks,
-        "on the remaining interface",
-        Instant::now(),
-        Duration::from_secs(10),
-        0.9,
-        SECOND,
     )
     .await;
+    let mobile_wan = mobile
+        .router
+        .uplink_ip()
+        .ok_or_else(|| anyhow!("site-mobile has no uplink ip"))?;
+    pair.check_peer_address(
+        &mut checks,
+        "on the remaining interface",
+        &pair.a,
+        mobile_wan,
+    );
+    pair.check_paths(
+        &mut checks,
+        "on the remaining interface",
+        Path::Direct,
+        Path::Direct,
+    );
+    pair.hold_from(&mut checks, "on the remaining interface", SETTLE_WINDOW)
+        .await;
     pair.check_sessions(&mut checks, "session survives losing an interface");
-    pair.finish(checks)
+    pair.finish(checks).await
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn relay_rtt_migration() -> Result<()> {
-    if !mesh_netlab::enabled() {
-        return Ok(());
+fn relayed(tcp: bool, addr: SocketAddr) -> Transport {
+    if tcp {
+        Transport::RelayedTcp(addr)
+    } else {
+        Transport::Relayed(addr)
     }
-    let plan = Plan::new("relay_rtt_migration", Kind::CgnatHard, Kind::Easy).await?;
+}
+
+fn relay_addr(tcp: bool, relay: &Relay) -> SocketAddr {
+    if tcp { relay.tcp() } else { relay.udp() }
+}
+
+fn relay_lists(tcp: bool, a: Vec<SocketAddr>, b: Vec<SocketAddr>) -> PairOpts {
+    let (udp_a, tcp_a, udp_b, tcp_b) = if tcp {
+        (vec![], a, vec![], b)
+    } else {
+        (a, vec![], b, vec![])
+    };
+    PairOpts {
+        relays_a: Some(udp_a),
+        tcp_relays_a: Some(tcp_a),
+        relays_b: Some(udp_b),
+        tcp_relays_b: Some(tcp_b),
+        fast_keepalive: true,
+        ..Default::default()
+    }
+}
+
+async fn rtt_migration(label: &str, kind_a: Kind, kind_b: Kind, tcp: bool) -> Result<()> {
+    let plan = Plan::new(label, kind_a, kind_b).await?;
     let slow = plan
         .world
         .add_relay("slow", Some(LinkCondition::new().latency_ms(45)), &[])
         .await?;
-    let fast_relay = plan.world.relay.udp();
+    let slow_addr = relay_addr(tcp, &slow);
+    let fast_addr = relay_addr(tcp, &plan.world.relay);
     let pair = plan
-        .connect(PairOpts {
-            relays_a: Some(vec![slow.udp(), fast_relay]),
-            tcp_relays_a: Some(vec![]),
-            relays_b: Some(vec![slow.udp()]),
-            tcp_relays_b: Some(vec![]),
-            fast_keepalive: true,
-            ..Default::default()
-        })
+        .connect(relay_lists(
+            tcp,
+            vec![slow_addr, fast_addr],
+            vec![slow_addr],
+        ))
         .await?;
     let mut checks = Checks::new();
     let (res_a, res_b) = tokio::join!(
-        pair.a.wait_transport(Transport::Relayed(fast_relay)),
-        pair.b.wait_transport(Transport::Relayed(fast_relay))
+        pair.a.wait_transport(relayed(tcp, fast_addr)),
+        pair.b.wait_transport(relayed(tcp, fast_addr))
     );
     checks.check("peer-a moves to the faster relay", res_a);
     checks.check("peer-b moves to the faster relay", res_b);
     for node in [&pair.a, &pair.b] {
         let seen = node.transports();
         checks.require(
-            seen.first().copied() == Some(Transport::Relayed(slow.udp())),
+            seen.first().copied() == Some(relayed(tcp, slow_addr)),
             || {
                 format!(
                     "{} did not start on the slow relay: {seen:?}",
@@ -379,63 +418,71 @@ async fn relay_rtt_migration() -> Result<()> {
             || format!("{} unexpectedly went direct: {seen:?}", node.dev.name()),
         );
     }
-    pair.observe(
-        &mut checks,
-        "after moving to the faster relay",
-        Instant::now(),
-        Duration::from_secs(10),
-        0.9,
-        SECOND,
-    )
-    .await;
-    for (node, peer_ip) in [(&pair.a, pair.ip_b), (&pair.b, pair.ip_a)] {
+    pair.hold_from(&mut checks, "on the faster relay", SETTLE_WINDOW)
+        .await;
+    for node in [&pair.a, &pair.b] {
+        let seen = node.transports();
         checks.require(
-            node.transports().last().copied() == Some(Transport::Relayed(fast_relay)),
-            || {
-                format!(
-                    "{} left the faster relay: {:?}",
-                    node.dev.name(),
-                    node.transports()
-                )
-            },
+            seen.last().copied() == Some(relayed(tcp, fast_addr)),
+            || format!("{} left the faster relay: {seen:?}", node.dev.name()),
         );
-        checks.check("no downgrade", node.assert_no_downgrades(peer_ip));
+        checks.require(seen.len() == 2, || {
+            format!(
+                "{} changed relay {} time(s), expected one move from slow to fast: {seen:?}",
+                node.dev.name(),
+                seen.len().saturating_sub(1)
+            )
+        });
     }
+    checks.check("slow relay", slow.check_health());
     pair.check_sessions(&mut checks, "session survives relay migration");
-    pair.finish(checks)
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn relay_failover() -> Result<()> {
+async fn relay_rtt_migration() -> Result<()> {
     if !mesh_netlab::enabled() {
         return Ok(());
     }
-    let plan = Plan::new("relay_failover", Kind::Hard, Kind::Hard).await?;
+    rtt_migration("relay_rtt_migration", Kind::CgnatHard, Kind::Easy, false).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn tcp_relay_rtt_migration() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    rtt_migration(
+        "tcp_relay_rtt_migration",
+        Kind::UdpBlocked,
+        Kind::UdpBlocked,
+        true,
+    )
+    .await
+}
+
+async fn failover(label: &str, kind: Kind, tcp: bool) -> Result<()> {
+    let plan = Plan::new(label, kind, kind).await?;
     let backup = plan.world.add_relay("backup", None, &[]).await?;
-    let relays = vec![plan.world.relay.udp(), backup.udp()];
+    let main_addr = relay_addr(tcp, &plan.world.relay);
+    let backup_addr = relay_addr(tcp, &backup);
+    let relays = vec![main_addr, backup_addr];
     let pair = plan
-        .connect(PairOpts {
-            relays_a: Some(relays.clone()),
-            tcp_relays_a: Some(vec![]),
-            relays_b: Some(relays.clone()),
-            tcp_relays_b: Some(vec![]),
-            fast_keepalive: true,
-            ..Default::default()
-        })
+        .connect(relay_lists(tcp, relays.clone(), relays))
         .await?;
+    let want = if tcp { Path::RelayTcp } else { Path::Relay };
     let mut checks = Checks::new();
-    pair.settle_on(&mut checks, Path::Relay, Path::Relay)
-        .await?;
+    pair.settle_on(&mut checks, want, want).await?;
     let active = match pair.a.transports().last().copied() {
-        Some(Transport::Relayed(addr)) => addr,
-        other => bail!("peer-a is not on a UDP relay: {other:?}"),
+        Some(Transport::Relayed(addr)) | Some(Transport::RelayedTcp(addr)) => addr,
+        other => bail!("peer-a is not on a relay: {other:?}"),
     };
-    let survivor = if active == backup.udp() {
+    let survivor = if active == backup_addr {
         backup.kill();
-        pair.world.relay.udp()
+        main_addr
     } else {
         pair.world.relay.kill();
-        backup.udp()
+        backup_addr
     };
     let killed = Instant::now();
     let limit = RECOVERY_FAST * 2;
@@ -450,21 +497,14 @@ async fn relay_failover() -> Result<()> {
     .await;
     let (to_b, to_a) = pair.flows(killed, killed + Duration::from_secs(60));
     eprintln!(
-        "relay_failover: in 60s after the relay died a->b delivered {} (longest silence {:?}), b->a delivered {} (longest silence {:?})",
+        "{label}: in 60s after the relay died a->b delivered {} (longest silence {:?}), b->a delivered {} (longest silence {:?})",
         to_b.count, to_b.max_gap, to_a.count, to_a.max_gap
     );
-    pair.observe(
-        &mut checks,
-        "on the surviving relay",
-        Instant::now(),
-        Duration::from_secs(10),
-        0.9,
-        SECOND,
-    )
-    .await;
+    pair.hold_from(&mut checks, "on the surviving relay", SETTLE_WINDOW)
+        .await;
     for node in [&pair.a, &pair.b] {
         checks.require(
-            node.transports().last().copied() == Some(Transport::Relayed(survivor)),
+            node.transports().last().copied() == Some(relayed(tcp, survivor)),
             || {
                 format!(
                     "{} is not on the surviving relay {survivor}: {:?}",
@@ -475,7 +515,209 @@ async fn relay_failover() -> Result<()> {
         );
     }
     pair.check_sessions(&mut checks, "session survives relay failover");
-    pair.finish(checks)
+    pair.finish(checks).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn relay_failover() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    failover("relay_failover", Kind::Hard, false).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn tcp_relay_failover() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    failover("tcp_relay_failover", Kind::UdpBlocked, true).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn udp_block_then_unblock_mid_session() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let (pair, mut checks) = direct_pair("udp_block_then_unblock_mid_session", fast()).await?;
+    install_udp_block(&pair.site_b.router).await?;
+    let blocked = Instant::now();
+    let limit = RECOVERY_FAST * 2;
+    let (res_a, res_b) = tokio::join!(
+        pair.a.wait_path_within(Path::Relay, pair.ip_b, limit),
+        pair.b.wait_path_within(Path::RelayTcp, pair.ip_a, limit)
+    );
+    checks.check("peer-a falls back to the UDP relay", res_a);
+    checks.check("peer-b falls back to the TCP relay", res_b);
+    pair.observe(
+        &mut checks,
+        "after all UDP was blocked for peer-b",
+        blocked,
+        limit + Duration::from_secs(5),
+        0.0,
+        limit,
+    )
+    .await;
+    pair.hold_from(&mut checks, "with UDP blocked", SETTLE_WINDOW)
+        .await;
+    pair.check_paths(&mut checks, "with UDP blocked", Path::Relay, Path::RelayTcp);
+    remove_udp_block(&pair.site_b.router).await?;
+    let unblocked = Instant::now();
+    checks.check(
+        "both sides return to direct after UDP is allowed again",
+        pair.reach_within(Path::Direct, DIRECT_RETURN).await,
+    );
+    pair.check_flows(
+        &mut checks,
+        "while returning from the TCP relay",
+        unblocked,
+        Instant::now().max(unblocked + SECOND),
+        0.9,
+        SECOND,
+    );
+    pair.hold_from(&mut checks, "after UDP is allowed again", SETTLE_WINDOW)
+        .await;
+    pair.check_sessions(&mut checks, "session survives a UDP block");
+    pair.finish(checks).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn one_way_udp_blackhole_falls_back() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let (pair, mut checks) = direct_pair("one_way_udp_blackhole_falls_back", fast()).await?;
+    let a_wan = pair
+        .site_a
+        .router
+        .uplink_ip()
+        .ok_or_else(|| anyhow!("site-a has no uplink ip"))?;
+    install_udp_drop_from(&pair.site_b.router, a_wan).await?;
+    let cut = Instant::now();
+    checks.check(
+        "both sides leave the half-dead direct path",
+        pair.reach_within(Path::Relay, RECOVERY_FAST).await,
+    );
+    pair.observe(
+        &mut checks,
+        "after peer-b stopped hearing peer-a directly",
+        cut,
+        RECOVERY_FAST + Duration::from_secs(5),
+        0.0,
+        RECOVERY_FAST,
+    )
+    .await;
+    pair.hold_from(&mut checks, "on the relay", SETTLE_WINDOW)
+        .await;
+    pair.check_paths(&mut checks, "on the relay", Path::Relay, Path::Relay);
+    pair.check_sessions(&mut checks, "session survives a one-way blackhole");
+    pair.finish(checks).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nat_rebinding_keeps_session() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let pair = Plan::new("nat_rebinding_keeps_session", Kind::Public, Kind::Hard)
+        .await?
+        .connect(fast())
+        .await?;
+    let mut checks = Checks::new();
+    pair.settle_on(&mut checks, Path::Direct, Path::Direct)
+        .await?;
+    let before = pair.a.transports().last().copied();
+    pair.site_b.router.flush_nat_state().await?;
+    let rebound = Instant::now();
+    pair.observe(
+        &mut checks,
+        "after peer-b's NAT forgot its mappings",
+        rebound,
+        RECOVERY_FAST + Duration::from_secs(5),
+        0.0,
+        RECOVERY_FAST,
+    )
+    .await;
+    checks.check(
+        "both sides are direct again",
+        pair.reach_within(Path::Direct, DIRECT_RETURN).await,
+    );
+    checks.require(pair.a.transports().last().copied() != before, || {
+        format!(
+            "peer-a still reports the address peer-b had before the NAT rebinding: {:?}",
+            pair.a.transports()
+        )
+    });
+    pair.hold_from(&mut checks, "after the NAT rebinding", SETTLE_WINDOW)
+        .await;
+    pair.check_sessions(&mut checks, "session survives a NAT rebinding");
+    pair.finish(checks).await
+}
+
+async fn impaired_direct_pair(label: &str, link: LinkCondition) -> Result<Pair> {
+    let plan = Plan::new(label, Kind::Easy, Kind::Easy).await?;
+    for dev in [&plan.dev_a, &plan.dev_b] {
+        dev.default_iface()
+            .ok_or_else(|| anyhow!("{} has no default iface", dev.name()))?
+            .set_condition(link, LinkDirection::Both)
+            .await?;
+    }
+    plan.connect(PairOpts::default()).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn direct_upgrade_over_slow_reordering_links() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let mut link = LinkCondition::new().latency_ms(60).jitter_ms(10);
+    link.reorder_pct = 5.0;
+    link.duplicate_pct = 2.0;
+    let pair = impaired_direct_pair("direct_upgrade_over_slow_reordering_links", link).await?;
+    pair.hold(Path::Direct, Path::Direct).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn lossy_direct_path_stays_direct() -> Result<()> {
+    if !mesh_netlab::enabled() {
+        return Ok(());
+    }
+    let pair = impaired_direct_pair(
+        "lossy_direct_path_stays_direct",
+        LinkCondition::new().loss_pct(3.0),
+    )
+    .await?;
+    let mut checks = Checks::new();
+    let (res_a, res_b) = tokio::join!(
+        pair.a.wait_stable(Path::Direct, pair.ip_b),
+        pair.b.wait_stable(Path::Direct, pair.ip_a)
+    );
+    checks.check("peer-a path", res_a);
+    checks.check("peer-b path", res_b);
+    let start = Instant::now();
+    let from_a = pair.a.transport_count();
+    let from_b = pair.b.transport_count();
+    pair.observe(
+        &mut checks,
+        "direct traffic over links with 3% loss each way",
+        start,
+        Duration::from_secs(30),
+        0.7,
+        Duration::from_secs(3),
+    )
+    .await;
+    for (node, from) in [(&pair.a, from_a), (&pair.b, from_b)] {
+        let moves = node.transport_count().saturating_sub(from);
+        checks.require(moves == 0, || {
+            format!(
+                "{} left the lossy direct path {moves} time(s); transports={:?}",
+                node.dev.name(),
+                node.transports()
+            )
+        });
+    }
+    pair.check_sessions(&mut checks, "session survives packet loss");
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -551,6 +793,11 @@ async fn lossy_relay_carries_traffic() -> Result<()> {
             },
         );
     }
+    checks.check("health", node_a.check_health().await);
+    checks.check("health", node_b.check_health().await);
+    checks.check("health", lossy.check_health());
+    checks.check("errors", node_a.assert_no_errors());
+    checks.check("errors", node_b.assert_no_errors());
     if let Err(err) = checks.finish() {
         bail!(
             "{err}\n--- peer-a ---\n{}\n--- peer-b ---\n{}",
@@ -587,7 +834,7 @@ async fn idle_pair(label: &str, kind: Kind, want: Path) -> Result<()> {
     .await;
     pair.check_paths(&mut checks, "after 78s idle", want, want);
     pair.check_undisturbed(&mut checks, "after 78s idle");
-    pair.finish(checks)
+    pair.finish(checks).await
 }
 
 #[tokio::test(flavor = "current_thread")]
