@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use mesh_netlab::{Checks, Kind, Node, NodeArgs, PairOpts, Plan, SECOND};
+use mesh_netlab::{Checks, Kind, Node, NodeArgs, PairOpts, Path, Plan, SECOND};
 
 #[ctor::ctor(unsafe)]
 fn init() {
@@ -31,6 +31,12 @@ async fn third_node(label: &str, attempt: Attempt) -> Result<()> {
         })
         .await?;
     let mut checks = Checks::new();
+    if attempt == Attempt::OpenListener {
+        pair.reach(Path::Direct).await?;
+    } else {
+        pair.settle_on(&mut checks, Path::Direct, Path::Direct)
+            .await?;
+    }
     let uri = match attempt {
         Attempt::ReplayedInvite => pair.a.invite().await?,
         Attempt::NoInvite => {
@@ -46,6 +52,7 @@ async fn third_node(label: &str, attempt: Attempt) -> Result<()> {
     let site_c = pair.world.add_site("site-c", Kind::Easy).await?;
     let dev_c = site_c.add_peer(&pair.world, "peer-c").await?;
     let dir_c = tempfile::tempdir()?;
+    let moves = (pair.a.transport_count(), pair.b.transport_count());
     let start = Instant::now();
     let node_c = Node::start(
         &dev_c,
@@ -116,6 +123,16 @@ async fn third_node(label: &str, attempt: Attempt) -> Result<()> {
                 node_c.message_count("from-a")
             )
         });
+        checks.require(
+            (pair.a.transport_count(), pair.b.transport_count()) == moves,
+            || {
+                format!(
+                    "the enrolled pair changed path while the third node dialled: a={:?} b={:?}",
+                    pair.a.transports(),
+                    pair.b.transports()
+                )
+            },
+        );
         pair.check_sessions(&mut checks, "enrolled session is not disturbed");
     }
     pair.finish(checks).await

@@ -279,9 +279,16 @@ async fn nat_grid() -> Result<()> {
     println!("wrote {}", out_path.display());
 
     if !record_mode && !mismatches.is_empty() {
+        let mut pairs: Vec<&str> = mismatches
+            .iter()
+            .filter_map(|line| line.split_once("): ").map(|(pair, _)| pair))
+            .collect();
+        pairs.dedup();
         bail!(
-            "nat_grid mismatches ({}):\n{}",
+            "nat_grid: {} problem(s) in {} of {} pairs:\n{}",
             mismatches.len(),
+            pairs.len(),
+            Kind::ALL.len() * Kind::ALL.len(),
             mismatches.join("\n")
         );
     }
