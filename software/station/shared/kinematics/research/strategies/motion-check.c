@@ -1290,10 +1290,13 @@
 /* The convex rows readable in the iteration's allocation: the rows of shape_cells at Pre,
  * on the vertex parameters, which are no block local. */
 /*@ strategy iter_rows_valid_open:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(iter_rows_valid_open)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(iter_rows_valid_open)),
       \tactic("Wp.split", \goal(a && b), \children(iter_rows_valid_open)),
       \tactic("Wp.unfold", \incontext(h:P_shape_cells((..))), \select(h), \children(iter_rows_valid_open)),
       \prover("alt-ergo","cvc5",10),
-      \prover("alt-ergo","cvc5",60);
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
 */
 /*@ proof iter_rows_valid_open: iter_rows_valid; */
 /* The shape cells after the placement call, opened to the vertex parameters and the shape parts. */

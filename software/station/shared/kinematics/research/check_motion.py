@@ -105,8 +105,9 @@ LEMMA_BLOCK = "/*@ axiomatic SampleValue {"
 # takes one sample and places the pair: these runs, each on its own property list, are the
 # evidence for the properties they name, and OPEN lists the ones that are stated but not
 # proved. check_pair_head and check_pair_frame hold the facts of check_pair before and
-# around the walk_place call, check_pair_shapes the frame of the pair's shape cells across
-# that call (its own run: about 50 minutes). The walk_place groups hold the asserts of the
+# around the walk_place call, check_pair_shape_a and check_pair_shape_b the frame of each
+# shape's cells across that call (about 20 minutes each; one run of both held twice the proof
+# tree and reached the 6 GB cap when the machine was shared). The walk_place groups hold the asserts of the
 # sample and the placements, split so that each run stays under about 4.5 GB, the walk group
 # carries the walk state across the same calls, and walk_place_ensures its postconditions,
 # which rest on its preconditions, some of which are open at the call in check_pair.
@@ -152,9 +153,13 @@ CHECK_PAIR_SAMPLING = {
             "walk_contact_state",
         ),
     ),
-    "check_pair_shapes": (
+    "check_pair_shape_a": (
         "check_pair",
-        ("place_shape_a", "place_shape_b"),
+        ("place_shape_a",),
+    ),
+    "check_pair_shape_b": (
+        "check_pair",
+        ("place_shape_b",),
     ),
     "check_pair_placed": (
         "check_pair",
