@@ -45,6 +45,7 @@ async fn early_exit_fails_fast() -> anyhow::Result<()> {
             open_peers: false,
             print_invite: false,
             message: "hi".into(),
+            send_interval_ms: 250,
             fast_keepalive: false,
             no_direct_upgrade: false,
         },

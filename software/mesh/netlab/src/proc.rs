@@ -88,10 +88,8 @@ impl OwnedChild {
         let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
         Ok(guard.try_wait()?)
     }
-}
 
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
+    fn kill(&self) {
         let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
         let _ = guard.start_kill();
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -102,6 +100,19 @@ impl Drop for OwnedChild {
             }
         }
     }
+
+    fn signal_term(&self) -> Result<()> {
+        let raw = i32::try_from(self.pid).context("pid out of range")?;
+        let pid = rustix::process::Pid::from_raw(raw).ok_or_else(|| anyhow!("invalid pid"))?;
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM)?;
+        Ok(())
+    }
+}
+
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        self.kill();
+    }
 }
 
 #[derive(Default)]
@@ -109,8 +120,10 @@ struct ProcState {
     lines: Vec<String>,
     invite: Option<String>,
     transports: Vec<(Transport, Instant)>,
-    messages: HashMap<String, usize>,
+    connects: usize,
+    messages: HashMap<String, Vec<Instant>>,
     closed: Vec<String>,
+    problems: Vec<String>,
     parse_error: Option<String>,
     stdout_done: bool,
     stderr_done: bool,
@@ -142,11 +155,15 @@ fn spawn_readers(
                         Ok(Some(Event::Invite(uri))) => {
                             guard.invite = Some(uri);
                         }
-                        Ok(Some(Event::Connected(t))) | Ok(Some(Event::Migrated(t))) => {
+                        Ok(Some(Event::Connected(t))) => {
+                            guard.connects += 1;
+                            guard.transports.push((t, Instant::now()));
+                        }
+                        Ok(Some(Event::Migrated(t))) => {
                             guard.transports.push((t, Instant::now()));
                         }
                         Ok(Some(Event::Message(text))) => {
-                            *guard.messages.entry(text).or_insert(0) += 1;
+                            guard.messages.entry(text).or_default().push(Instant::now());
                         }
                         Ok(Some(Event::Closed(reason))) => {
                             guard.closed.push(reason);
@@ -173,6 +190,9 @@ fn spawn_readers(
             let mut reader = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = reader.next_line().await {
                 let mut guard = st.lock().unwrap_or_else(|e| e.into_inner());
+                if line.contains("WARN") || line.contains("ERROR") || line.contains("panicked") {
+                    guard.problems.push(line.clone());
+                }
                 guard.lines.push(line);
             }
             let mut guard = st.lock().unwrap_or_else(|e| e.into_inner());
@@ -294,11 +314,22 @@ impl Relay {
         self.child.pid()
     }
 
+    pub fn kill(&self) {
+        self.child.kill();
+    }
+
     pub fn output(&self) -> String {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).tail()
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Flow {
+    pub count: usize,
+    pub max_gap: Duration,
+}
+
+#[derive(Clone)]
 pub struct NodeArgs {
     pub name: String,
     pub relays: Vec<SocketAddr>,
@@ -307,12 +338,15 @@ pub struct NodeArgs {
     pub open_peers: bool,
     pub print_invite: bool,
     pub message: String,
+    pub send_interval_ms: u64,
     pub fast_keepalive: bool,
     pub no_direct_upgrade: bool,
 }
 
 pub struct Node {
     pub dev: Device,
+    args: NodeArgs,
+    state_path: PathBuf,
     child: OwnedChild,
     state: Arc<Mutex<ProcState>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
@@ -368,7 +402,7 @@ impl Node {
             .arg("--send-message")
             .arg(&args.message)
             .arg("--send-interval-ms")
-            .arg("250");
+            .arg(args.send_interval_ms.to_string());
         for relay in &args.relays {
             cmd.arg("--relay").arg(relay.to_string());
         }
@@ -404,6 +438,8 @@ impl Node {
         let owned = OwnedChild::new(child)?;
         Ok(Self {
             dev: dev.clone(),
+            args,
+            state_path: state.to_path_buf(),
             child: owned,
             state: proc_state,
             tasks,
@@ -486,7 +522,26 @@ impl Node {
     }
 
     pub async fn wait_path(&self, want: Path, peer_lan_ip: Ipv4Addr) -> Result<()> {
-        let deadline = Instant::now() + EXPECT_TIMEOUT;
+        self.wait_path_within(want, peer_lan_ip, EXPECT_TIMEOUT)
+            .await
+    }
+
+    pub fn current_path(&self, peer_lan_ip: Ipv4Addr) -> Option<Path> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transports
+            .last()
+            .map(|(t, _)| t.path(peer_lan_ip))
+    }
+
+    pub async fn wait_path_within(
+        &self,
+        want: Path,
+        peer_lan_ip: Ipv4Addr,
+        timeout: Duration,
+    ) -> Result<()> {
+        let deadline = Instant::now() + timeout;
         loop {
             let current = self
                 .state
@@ -502,8 +557,43 @@ impl Node {
             if Instant::now() >= deadline {
                 let tail = self.output();
                 bail!(
-                    "timed out waiting for {} to reach path {want} (last={current:?})\n{tail}",
-                    self.dev.name()
+                    "{} did not reach path {want} within {timeout:?} (last={current:?}); transports={:?}\n{tail}",
+                    self.dev.name(),
+                    self.transports()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    pub async fn wait_new_path(
+        &self,
+        want: Path,
+        peer_lan_ip: Ipv4Addr,
+        since: Instant,
+        timeout: Duration,
+    ) -> Result<()> {
+        let deadline = since + timeout;
+        loop {
+            self.check_health().await?;
+            let latest = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .transports
+                .last()
+                .copied();
+            if let Some((transport, at)) = latest
+                && at >= since
+                && transport.path(peer_lan_ip) == want
+            {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                bail!(
+                    "{} did not move to a new {want} path within {timeout:?}; transports={:?}",
+                    self.dev.name(),
+                    self.transports()
                 );
             }
             tokio::time::sleep(POLL_INTERVAL).await;
@@ -571,6 +661,151 @@ impl Node {
             .any(|(t, _)| t.path(peer_lan_ip) == path)
     }
 
+    pub fn transport_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transports
+            .len()
+    }
+
+    pub fn downgrades_since(
+        &self,
+        start: usize,
+        peer_lan_ip: Ipv4Addr,
+    ) -> Vec<(Transport, Transport)> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let history = guard.transports.get(start..).unwrap_or(&[]);
+        history
+            .windows(2)
+            .filter(|pair| pair[1].0.path(peer_lan_ip).tier() > pair[0].0.path(peer_lan_ip).tier())
+            .map(|pair| (pair[0].0, pair[1].0))
+            .collect()
+    }
+
+    pub fn downgrades(&self, peer_lan_ip: Ipv4Addr) -> Vec<(Transport, Transport)> {
+        self.downgrades_since(0, peer_lan_ip)
+    }
+
+    pub fn churn(&self, peer_lan_ip: Ipv4Addr) -> usize {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .transports
+            .windows(2)
+            .filter(|pair| pair[0].0.path(peer_lan_ip).tier() == pair[1].0.path(peer_lan_ip).tier())
+            .count()
+    }
+
+    pub fn connect_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .connects
+    }
+
+    pub fn closed(&self) -> Vec<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closed
+            .clone()
+    }
+
+    pub fn problems(&self) -> Vec<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .problems
+            .clone()
+    }
+
+    pub fn assert_clean_logs(&self) -> Result<()> {
+        let problems = self.problems();
+        if let Some(first) = problems.first() {
+            bail!(
+                "{} logged {} warning/error line(s), first: {first}",
+                self.dev.name(),
+                problems.len()
+            );
+        }
+        Ok(())
+    }
+
+    pub fn assert_single_session(&self) -> Result<()> {
+        let connects = self.connect_count();
+        let closed = self.closed();
+        if connects > 1 || !closed.is_empty() {
+            bail!(
+                "{} re-established its session with no network change: connected {connects} time(s), closed={closed:?}",
+                self.dev.name()
+            );
+        }
+        Ok(())
+    }
+
+    pub fn assert_undisturbed(&self, peer_lan_ip: Ipv4Addr) -> Result<()> {
+        self.assert_no_downgrades(peer_lan_ip)?;
+        self.assert_no_churn(peer_lan_ip)?;
+        self.assert_single_session()?;
+        self.assert_clean_logs()
+    }
+
+    pub fn assert_no_churn(&self, peer_lan_ip: Ipv4Addr) -> Result<()> {
+        let churn = self.churn(peer_lan_ip);
+        if churn > 0 {
+            bail!(
+                "{} migrated {churn} time(s) within the same tier with no network change; transports={:?}",
+                self.dev.name(),
+                self.transports()
+            );
+        }
+        Ok(())
+    }
+
+    pub fn assert_no_downgrades(&self, peer_lan_ip: Ipv4Addr) -> Result<()> {
+        let downgrades = self.downgrades(peer_lan_ip);
+        if let Some((from, to)) = downgrades.first() {
+            bail!(
+                "{} downgraded its path {} time(s) with no network change, first {from:?} -> {to:?}; transports={:?}",
+                self.dev.name(),
+                downgrades.len(),
+                self.transports()
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn wait_stable(&self, want: Path, peer_lan_ip: Ipv4Addr) -> Result<()> {
+        let deadline = Instant::now() + EXPECT_TIMEOUT + SETTLE_WINDOW;
+        loop {
+            self.assert_no_downgrades(peer_lan_ip)?;
+            self.assert_single_session()?;
+            let latest = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .transports
+                .last()
+                .copied();
+            if let Some((transport, at)) = latest
+                && transport.path(peer_lan_ip) == want
+                && at.elapsed() >= SETTLE_WINDOW
+            {
+                return Ok(());
+            }
+            self.check_health().await?;
+            if Instant::now() >= deadline {
+                bail!(
+                    "{} did not hold path {want} for {SETTLE_WINDOW:?}; transports={:?}\n{}",
+                    self.dev.name(),
+                    self.transports(),
+                    self.output()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
     pub fn transports(&self) -> Vec<Transport> {
         self.state
             .lock()
@@ -610,8 +845,57 @@ impl Node {
             .unwrap_or_else(|e| e.into_inner())
             .messages
             .get(text)
-            .copied()
-            .unwrap_or(0)
+            .map_or(0, Vec::len)
+    }
+
+    pub fn flow(&self, text: &str, from: Instant, to: Instant) -> Flow {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut count = 0;
+        let mut max_gap = Duration::ZERO;
+        let mut previous = from;
+        for &at in guard.messages.get(text).map_or(&[][..], Vec::as_slice) {
+            if at < from || at > to {
+                continue;
+            }
+            count += 1;
+            max_gap = max_gap.max(at.duration_since(previous));
+            previous = at;
+        }
+        max_gap = max_gap.max(to.duration_since(previous));
+        Flow { count, max_gap }
+    }
+
+    pub async fn terminate(&self) -> Result<ExitStatus> {
+        self.child.signal_term()?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                drain_output(&self.state).await;
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                bail!(
+                    "{} did not exit within 5s of SIGTERM\n{}",
+                    self.dev.name(),
+                    self.output()
+                );
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    pub async fn restart(mut self) -> Result<Node> {
+        self.child.kill();
+        let dev = self.dev.clone();
+        let args = self.args.clone();
+        let state_path = self.state_path.clone();
+        let owned = self.owned_state.take();
+        drop(self);
+        let node = Node::start(&dev, &state_path, args).await?;
+        Ok(match owned {
+            Some(dir) => node.with_owned_state(dir),
+            None => node,
+        })
     }
 
     pub fn pid(&self) -> u32 {

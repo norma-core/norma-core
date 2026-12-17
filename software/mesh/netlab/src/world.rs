@@ -2,10 +2,10 @@
 
 use std::net::SocketAddr;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use patchbay::{
-    Device, Firewall, IpSupport, Lab, LinkCondition, LinkDirection, Nat, NatConfig, NatFiltering,
-    NatMapping, Router, RouterPreset,
+    Device, Firewall, IpSupport, Ipv4Net, Lab, LinkCondition, LinkDirection, Nat, NatConfig,
+    NatFiltering, NatMapping, Router, RouterBuilder, RouterPreset,
 };
 
 use crate::proc::{Node, NodeArgs, Relay};
@@ -76,144 +76,103 @@ impl World {
     }
 
     pub async fn add_site(&self, name: &str, kind: Kind) -> Result<Site> {
-        match kind {
-            Kind::Public => {
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .preset(RouterPreset::PublicV4)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: None,
-                })
-            }
-            Kind::Open => {
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .nat(Nat::Open)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: None,
-                })
-            }
-            Kind::Easy => {
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .nat(Nat::Moderate)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: None,
-                })
-            }
-            Kind::EasyAf => {
-                let nat = NatConfig::builder()
+        self.add_site_with(name, kind, SiteOpts::default()).await
+    }
+
+    pub async fn add_site_with(&self, name: &str, kind: Kind, opts: SiteOpts) -> Result<Site> {
+        let outer = if kind == Kind::DoubleNat {
+            Some(self.add_isp(&format!("{name}-outer")).await?)
+        } else {
+            None
+        };
+        let builder = self.lab.add_router(name);
+        let mut builder = match (kind, opts.udp_timeouts) {
+            (Kind::Easy | Kind::Hard, Some((single, stream))) => builder.nat(
+                NatConfig::builder()
+                    .mapping(if kind == Kind::Easy {
+                        NatMapping::EndpointIndependent
+                    } else {
+                        NatMapping::EndpointDependent
+                    })
+                    .filtering(NatFiltering::AddressAndPortDependent)
+                    .udp_timeout(single)
+                    .udp_stream_timeout(stream)
+                    .build()?,
+            ),
+            (_, Some(_)) => bail!("udp_timeouts is only supported for easy and hard sites"),
+            (_, None) => self.plain_site(builder, kind)?,
+        };
+        if let Some(outer) = &outer {
+            builder = builder.upstream(outer.id());
+        }
+        if let Some(mtu) = opts.mtu {
+            builder = builder.mtu(mtu);
+        }
+        if let Some(cidr) = opts.downstream_cidr {
+            builder = builder.downstream_cidr(cidr);
+        }
+        let router = builder.ip_support(IpSupport::V4Only).build().await?;
+        Ok(Site { router, outer })
+    }
+
+    fn plain_site(&self, builder: RouterBuilder, kind: Kind) -> Result<RouterBuilder> {
+        Ok(match kind {
+            Kind::Public => builder.preset(RouterPreset::PublicV4),
+            Kind::Open => builder.nat(Nat::Open),
+            Kind::Easy => builder.nat(Nat::Moderate),
+            Kind::EasyAf => builder.nat(
+                NatConfig::builder()
                     .mapping(NatMapping::EndpointIndependent)
                     .filtering(NatFiltering::AddressDependent)
-                    .build()?;
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .nat(nat)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: None,
-                })
-            }
-            Kind::Hard => {
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .nat(Nat::Strict)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: None,
-                })
-            }
-            Kind::Cgnat => {
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .preset(RouterPreset::IspCgnat)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: None,
-                })
-            }
-            Kind::CgnatHard => {
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .preset(RouterPreset::IspCgnatSymmetric)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: None,
-                })
-            }
-            Kind::DoubleNat => {
-                let outer = self
-                    .lab
-                    .add_router(&format!("{name}-outer"))
-                    .preset(RouterPreset::IspCgnat)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .nat(Nat::Moderate)
-                    .upstream(outer.id())
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: Some(outer),
-                })
-            }
-            Kind::UdpBlocked => {
-                let router = self
-                    .lab
-                    .add_router(name)
-                    .nat(Nat::Moderate)
-                    .firewall(Firewall::Corporate)
-                    .ip_support(IpSupport::V4Only)
-                    .build()
-                    .await?;
-                Ok(Site {
-                    router,
-                    outer: None,
-                })
-            }
-        }
+                    .build()?,
+            ),
+            Kind::Hard => builder.nat(Nat::Strict),
+            Kind::Cgnat => builder.preset(RouterPreset::IspCgnat),
+            Kind::CgnatHard => builder.preset(RouterPreset::IspCgnatSymmetric),
+            Kind::DoubleNat => builder.nat(Nat::Moderate),
+            Kind::UdpBlocked => builder.nat(Nat::Moderate).firewall(Firewall::Corporate),
+        })
+    }
+
+    pub async fn add_isp(&self, name: &str) -> Result<Router> {
+        self.lab
+            .add_router(name)
+            .preset(RouterPreset::IspCgnat)
+            .ip_support(IpSupport::V4Only)
+            .build()
+            .await
+    }
+
+    pub async fn add_home_behind(&self, name: &str, isp: &Router) -> Result<Site> {
+        let router = self
+            .lab
+            .add_router(name)
+            .nat(Nat::Moderate)
+            .upstream(isp.id())
+            .ip_support(IpSupport::V4Only)
+            .build()
+            .await?;
+        Ok(Site {
+            router,
+            outer: None,
+        })
     }
 
     pub async fn add_relay(
         &self,
         name: &str,
         link: Option<LinkCondition>,
+        extra_args: &[&str],
+    ) -> Result<Relay> {
+        self.add_relay_with(name, link, LinkDirection::Egress, extra_args)
+            .await
+    }
+
+    pub async fn add_relay_with(
+        &self,
+        name: &str,
+        link: Option<LinkCondition>,
+        direction: LinkDirection,
         extra_args: &[&str],
     ) -> Result<Relay> {
         let dev = self
@@ -225,13 +184,21 @@ impl World {
         if let Some(cond) = link {
             dev.default_iface()
                 .ok_or_else(|| anyhow!("relay {name} has no default interface"))?
-                .set_condition(cond, LinkDirection::Egress)
+                .set_condition(cond, direction)
                 .await?;
         }
         Relay::start(dev, extra_args).await
     }
 }
 
+#[derive(Default)]
+pub struct SiteOpts {
+    pub mtu: Option<u32>,
+    pub downstream_cidr: Option<Ipv4Net>,
+    pub udp_timeouts: Option<(u32, u32)>,
+}
+
+#[derive(Clone)]
 pub struct Site {
     pub router: Router,
     pub outer: Option<Router>,
@@ -256,6 +223,10 @@ pub struct PairOpts {
     pub tcp_relays_b: Option<Vec<SocketAddr>>,
     pub fast_keepalive: bool,
     pub no_direct_upgrade: bool,
+    pub invite: bool,
+    pub send_interval_ms: Option<u64>,
+    pub message_a: Option<String>,
+    pub message_b: Option<String>,
 }
 
 pub async fn connect_pair(world: &World, a: &Device, b: &Device) -> Result<(Node, Node)> {
@@ -270,11 +241,18 @@ pub async fn connect_pair_with(
 ) -> Result<(Node, Node)> {
     let dir_a = tempfile::tempdir()?;
     let dir_b = tempfile::tempdir()?;
-    let uri_a = Node::address(a, dir_a.path(), a.name()).await?;
     let relays_a = opts.relays_a.unwrap_or_else(|| vec![world.relay.udp()]);
     let tcp_relays_a = opts.tcp_relays_a.unwrap_or_else(|| vec![world.relay.tcp()]);
     let relays_b = opts.relays_b.unwrap_or_else(|| vec![world.relay.udp()]);
     let tcp_relays_b = opts.tcp_relays_b.unwrap_or_else(|| vec![world.relay.tcp()]);
+    let message_a = opts.message_a.unwrap_or_else(|| "from-a".to_string());
+    let message_b = opts.message_b.unwrap_or_else(|| "from-b".to_string());
+    let send_interval_ms = opts.send_interval_ms.unwrap_or(250);
+    let bare_uri = if opts.invite {
+        None
+    } else {
+        Some(Node::address(a, dir_a.path(), a.name()).await?)
+    };
     let node_a = Node::start(
         a,
         dir_a.path(),
@@ -283,15 +261,20 @@ pub async fn connect_pair_with(
             relays: relays_a,
             tcp_relays: tcp_relays_a,
             connect: None,
-            open_peers: true,
-            print_invite: false,
-            message: "from-a".to_string(),
+            open_peers: !opts.invite,
+            print_invite: opts.invite,
+            message: message_a.clone(),
+            send_interval_ms,
             fast_keepalive: opts.fast_keepalive,
             no_direct_upgrade: opts.no_direct_upgrade,
         },
     )
     .await?
     .with_owned_state(dir_a);
+    let uri_a = match bare_uri {
+        Some(uri) => uri,
+        None => node_a.invite().await?,
+    };
     let node_b = Node::start(
         b,
         dir_b.path(),
@@ -302,14 +285,15 @@ pub async fn connect_pair_with(
             connect: Some(uri_a),
             open_peers: false,
             print_invite: false,
-            message: "from-b".to_string(),
+            message: message_b.clone(),
+            send_interval_ms,
             fast_keepalive: opts.fast_keepalive,
             no_direct_upgrade: opts.no_direct_upgrade,
         },
     )
     .await?
     .with_owned_state(dir_b);
-    node_a.wait_message("from-b").await?;
-    node_b.wait_message("from-a").await?;
+    node_a.wait_message(&message_b).await?;
+    node_b.wait_message(&message_a).await?;
     Ok((node_a, node_b))
 }

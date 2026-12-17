@@ -2,11 +2,10 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
-use anyhow::{Result, anyhow, bail};
-use mesh_netlab::{Kind, Path, World, connect_pair};
+use anyhow::{Result, bail};
+use mesh_netlab::{Kind, PairOpts, Path, Plan};
 
 #[ctor::ctor(unsafe)]
 fn init() {
@@ -21,7 +20,7 @@ fn expected_pair(a: Kind, b: Kind) -> Option<(Path, Path)> {
         )
     };
     let is_hard = |k: Kind| matches!(k, Kind::Hard | Kind::CgnatHard);
-    let is_hard_unasserted = |k: Kind| matches!(k, Kind::Public | Kind::Open | Kind::EasyAf);
+    let reachable_by_hard = |k: Kind| matches!(k, Kind::Public | Kind::Open | Kind::EasyAf);
 
     if a == Kind::UdpBlocked && b == Kind::UdpBlocked {
         return Some((Path::RelayTcp, Path::RelayTcp));
@@ -35,8 +34,8 @@ fn expected_pair(a: Kind, b: Kind) -> Option<(Path, Path)> {
     if is_easy_group(a) && is_easy_group(b) {
         return Some((Path::Direct, Path::Direct));
     }
-    if (is_hard(a) && is_hard_unasserted(b)) || (is_hard(b) && is_hard_unasserted(a)) {
-        return None;
+    if (is_hard(a) && reachable_by_hard(b)) || (is_hard(b) && reachable_by_hard(a)) {
+        return Some((Path::Direct, Path::Direct));
     }
     if is_hard(a) || is_hard(b) {
         return Some((Path::Relay, Path::Relay));
@@ -44,26 +43,56 @@ fn expected_pair(a: Kind, b: Kind) -> Option<(Path, Path)> {
     None
 }
 
-async fn run_pair(a: Kind, b: Kind) -> Result<(Path, Path)> {
+#[derive(Debug, Clone, Copy)]
+struct PairPaths {
+    path_a: Path,
+    path_b: Path,
+    downgrades_a: usize,
+    downgrades_b: usize,
+    churn_a: usize,
+    churn_b: usize,
+    reconnects: usize,
+}
+
+impl PairPaths {
+    fn cell(&self) -> String {
+        let mut cell = format!("{} / {}", self.path_a, self.path_b);
+        if self.downgrades_a > 0 || self.downgrades_b > 0 {
+            let _ = write!(
+                cell,
+                " (downgrades {} / {})",
+                self.downgrades_a, self.downgrades_b
+            );
+        }
+        if self.churn_a > 0 || self.churn_b > 0 {
+            let _ = write!(cell, " (churn {} / {})", self.churn_a, self.churn_b);
+        }
+        if self.reconnects > 0 {
+            let _ = write!(cell, " (reconnects {})", self.reconnects);
+        }
+        cell
+    }
+}
+
+async fn run_pair(a: Kind, b: Kind) -> Result<PairPaths> {
     let label = format!("grid_{}_{}", a.name(), b.name());
-    let world = World::new(&label).await?;
-    let site_a = world.add_site("site-a", a).await?;
-    let site_b = world.add_site("site-b", b).await?;
-    let dev_a = site_a.add_peer(&world, "peer-a").await?;
-    let dev_b = site_b.add_peer(&world, "peer-b").await?;
-    let ip_a = if site_a.router.nat_config().is_some() {
-        dev_a.ip().ok_or_else(|| anyhow!("peer-a has no ip"))?
-    } else {
-        Ipv4Addr::UNSPECIFIED
-    };
-    let ip_b = if site_b.router.nat_config().is_some() {
-        dev_b.ip().ok_or_else(|| anyhow!("peer-b has no ip"))?
-    } else {
-        Ipv4Addr::UNSPECIFIED
-    };
-    let (node_a, node_b) = connect_pair(&world, &dev_a, &dev_b).await?;
-    let (path_a, path_b) = tokio::try_join!(node_a.settle(ip_b), node_b.settle(ip_a))?;
-    Ok((path_a, path_b))
+    let pair = Plan::new(&label, a, b)
+        .await?
+        .connect(PairOpts::default())
+        .await?;
+    let (path_a, path_b) = tokio::try_join!(pair.a.settle(pair.ip_b), pair.b.settle(pair.ip_a))?;
+    Ok(PairPaths {
+        path_a,
+        path_b,
+        downgrades_a: pair.a.downgrades(pair.ip_b).len(),
+        downgrades_b: pair.b.downgrades(pair.ip_a).len(),
+        churn_a: pair.a.churn(pair.ip_b),
+        churn_b: pair.b.churn(pair.ip_a),
+        reconnects: pair.a.connect_count().saturating_sub(1)
+            + pair.b.connect_count().saturating_sub(1)
+            + pair.a.closed().len()
+            + pair.b.closed().len(),
+    })
 }
 
 fn grid_output_path() -> PathBuf {
@@ -78,12 +107,13 @@ fn grid_output_path() -> PathBuf {
     base.join("mesh-netlab").join("grid.md")
 }
 
-type PairOutcome = Result<(Path, Path), String>;
+type PairOutcome = Result<PairPaths, String>;
 type GridResults = HashMap<(Kind, Kind), PairOutcome>;
 
 fn render_markdown(results: &GridResults) -> String {
     let mut md = String::new();
-    md.push_str("| a \\ b |");
+    md.push_str("Rows listen, columns dial. Each cell is listener path / dialer path.\n\n");
+    md.push_str("| listens \\ dials |");
     for col in Kind::ALL {
         let _ = write!(md, " {} |", col.name());
     }
@@ -93,21 +123,13 @@ fn render_markdown(results: &GridResults) -> String {
         md.push_str("---|");
     }
     md.push('\n');
-    for (i, row) in Kind::ALL.iter().copied().enumerate() {
+    for row in Kind::ALL {
         let _ = write!(md, "| {} |", row.name());
-        for (j, col) in Kind::ALL.iter().copied().enumerate() {
-            let cell = if i <= j {
-                match results.get(&(row, col)) {
-                    Some(Ok((pa, pb))) => format!("{pa} / {pb}"),
-                    Some(Err(_)) => "error".to_string(),
-                    None => "-".to_string(),
-                }
-            } else {
-                match results.get(&(col, row)) {
-                    Some(Ok((pa, pb))) => format!("{pb} / {pa}"),
-                    Some(Err(_)) => "error".to_string(),
-                    None => "-".to_string(),
-                }
+        for col in Kind::ALL {
+            let cell = match results.get(&(row, col)) {
+                Some(Ok(paths)) => paths.cell(),
+                Some(Err(_)) => "error".to_string(),
+                None => "-".to_string(),
             };
             let _ = write!(md, " {cell} |");
         }
@@ -115,8 +137,8 @@ fn render_markdown(results: &GridResults) -> String {
     }
 
     let mut errors = Vec::new();
-    for (i, &a) in Kind::ALL.iter().enumerate() {
-        for &b in &Kind::ALL[i..] {
+    for a in Kind::ALL {
+        for b in Kind::ALL {
             if let Some(Err(err)) = results.get(&(a, b)) {
                 errors.push((a, b, err));
             }
@@ -141,17 +163,11 @@ async fn nat_grid() -> Result<()> {
     let mut results: GridResults = HashMap::new();
     let mut mismatches = Vec::new();
 
-    for (i, &a) in Kind::ALL.iter().enumerate() {
-        for &b in &Kind::ALL[i..] {
+    for a in Kind::ALL {
+        for b in Kind::ALL {
             let outcome = match run_pair(a, b).await {
                 Ok(paths) => {
-                    eprintln!(
-                        "grid ({}, {}) -> {} / {}",
-                        a.name(),
-                        b.name(),
-                        paths.0,
-                        paths.1
-                    );
+                    eprintln!("grid ({}, {}) -> {}", a.name(), b.name(), paths.cell());
                     Ok(paths)
                 }
                 Err(err) => {
@@ -164,14 +180,45 @@ async fn nat_grid() -> Result<()> {
                     (Err(err), _) => {
                         mismatches.push(format!("({}, {}): error: {err}", a.name(), b.name()));
                     }
-                    (Ok((pa, pb)), Some((ea, eb))) if (*pa, *pb) != (ea, eb) => {
-                        mismatches.push(format!(
-                            "({}, {}): got {pa} / {pb}, expected {ea} / {eb}",
-                            a.name(),
-                            b.name()
-                        ));
+                    (Ok(paths), expected) => {
+                        if let Some((ea, eb)) = expected
+                            && (paths.path_a, paths.path_b) != (ea, eb)
+                        {
+                            mismatches.push(format!(
+                                "({}, {}): got {} / {}, expected {ea} / {eb}",
+                                a.name(),
+                                b.name(),
+                                paths.path_a,
+                                paths.path_b
+                            ));
+                        }
+                        if paths.churn_a > 0 || paths.churn_b > 0 {
+                            mismatches.push(format!(
+                                "({}, {}): path changed within one tier with no network change ({} / {} times)",
+                                a.name(),
+                                b.name(),
+                                paths.churn_a,
+                                paths.churn_b
+                            ));
+                        }
+                        if paths.reconnects > 0 {
+                            mismatches.push(format!(
+                                "({}, {}): session closed or re-established {} time(s) with no network change",
+                                a.name(),
+                                b.name(),
+                                paths.reconnects
+                            ));
+                        }
+                        if paths.downgrades_a > 0 || paths.downgrades_b > 0 {
+                            mismatches.push(format!(
+                                "({}, {}): path downgraded with no network change ({} / {} times)",
+                                a.name(),
+                                b.name(),
+                                paths.downgrades_a,
+                                paths.downgrades_b
+                            ));
+                        }
                     }
-                    _ => {}
                 }
             }
             results.insert((a, b), outcome);

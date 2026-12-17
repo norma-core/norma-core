@@ -1872,6 +1872,7 @@ dependencies = [
  "anyhow",
  "ctor",
  "patchbay",
+ "rustix",
  "tempfile",
  "tokio",
 ]

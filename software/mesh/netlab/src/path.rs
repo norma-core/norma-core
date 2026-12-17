@@ -9,6 +9,17 @@ pub enum Path {
     RelayTcp,
 }
 
+impl Path {
+    pub fn tier(self) -> u8 {
+        match self {
+            Path::Local => 0,
+            Path::Direct => 1,
+            Path::Relay => 2,
+            Path::RelayTcp => 3,
+        }
+    }
+}
+
 impl fmt::Display for Path {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -181,6 +192,9 @@ mod tests {
             Ok(Some(Event::Invite("mesh://x?invite=y".into())))
         );
         assert_eq!(parse_line("some log noise"), Ok(None));
+        assert!(Path::Local.tier() < Path::Direct.tier());
+        assert!(Path::Direct.tier() < Path::Relay.tier());
+        assert!(Path::Relay.tier() < Path::RelayTcp.tier());
         assert!(parse_line("MIGRATED peer=ab transport=Teleport(1)").is_err());
         assert_eq!(
             Transport::Direct("10.0.1.5:4000".parse().unwrap()).path("10.0.1.5".parse().unwrap()),
