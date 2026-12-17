@@ -263,9 +263,11 @@ class PathReader:
 @dataclasses.dataclass
 class Event:
     # fields
+    monotonic_stamp_ns: int = 0
+    local_stamp_ns: int = 0
+    app_start_id: int = 0
     kind: Kind = Kind(0)
     connection_id: typing.Optional[bytes] = None
-    local_stamp_ns: int = 0
     duration_ns: int = 0
     service: Service = Service(0)
     stream_id: int = 0
@@ -275,18 +277,22 @@ class Event:
     close_reason: CloseReason = CloseReason(0)
     peer_code: int = 0
     active_count: int = 0
-    startup_id: typing.Optional[bytes] = None
+    startup_offset: typing.Optional[bytes] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
+        if self.monotonic_stamp_ns != 0:
+            res += 1 + gremlin.sizes.size_varint(self.monotonic_stamp_ns)
+        if self.local_stamp_ns != 0:
+            res += 1 + gremlin.sizes.size_varint(self.local_stamp_ns)
+        if self.app_start_id != 0:
+            res += 1 + gremlin.sizes.size_varint(self.app_start_id)
         if self.kind != Kind(0):
             res += 1 + (((self.kind.value | 1).bit_length() + 6) // 7)
         if self.connection_id is not None and len(self.connection_id) > 0:
             bytes_len = len(self.connection_id)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
             res += 1 + bytes_len_size + bytes_len
-        if self.local_stamp_ns != 0:
-            res += 1 + gremlin.sizes.size_varint(self.local_stamp_ns)
         if self.duration_ns != 0:
             res += 1 + gremlin.sizes.size_varint(self.duration_ns)
         if self.service != Service(0):
@@ -298,21 +304,21 @@ class Event:
         if self.path is not None:
             size = self.path.calc_protobuf_size()
             if size > 0:
-                res += 1 + (((size | 1).bit_length() + 6) // 7) + size
+                res += 2 + (((size | 1).bit_length() + 6) // 7) + size
         if self.measurement is not None:
             size = self.measurement.calc_protobuf_size()
             if size > 0:
-                res += 1 + (((size | 1).bit_length() + 6) // 7) + size
+                res += 2 + (((size | 1).bit_length() + 6) // 7) + size
         if self.close_reason != CloseReason(0):
-            res += 1 + (((self.close_reason.value | 1).bit_length() + 6) // 7)
+            res += 2 + (((self.close_reason.value | 1).bit_length() + 6) // 7)
         if self.peer_code != 0:
-            res += 1 + gremlin.sizes.size_varint(self.peer_code)
+            res += 2 + gremlin.sizes.size_varint(self.peer_code)
         if self.active_count != 0:
-            res += 1 + gremlin.sizes.size_varint(self.active_count)
-        if self.startup_id is not None and len(self.startup_id) > 0:
-            bytes_len = len(self.startup_id)
+            res += 2 + gremlin.sizes.size_varint(self.active_count)
+        if self.startup_offset is not None and len(self.startup_offset) > 0:
+            bytes_len = len(self.startup_offset)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
-            res += 1 + bytes_len_size + bytes_len
+            res += 2 + bytes_len_size + bytes_len
         return res
 
     def encode(self) -> bytes:
@@ -325,45 +331,51 @@ class Event:
         return bytes(buf)
 
     def encode_to(self, target: typing.Union[gremlin.Writer, gremlin.StreamingWriter]):
-        if self.kind != Kind(0):
-            target.append_int32(b'\x08', self.kind.value)
-        if self.connection_id is not None and len(self.connection_id) > 0:
-            target.append_bytes(b'\x12', self.connection_id)
+        if self.monotonic_stamp_ns != 0:
+            target.append_uint64(b'\x08', self.monotonic_stamp_ns)
         if self.local_stamp_ns != 0:
-            target.append_uint64(b'\x18', self.local_stamp_ns)
+            target.append_uint64(b'\x10', self.local_stamp_ns)
+        if self.app_start_id != 0:
+            target.append_uint64(b'\x18', self.app_start_id)
+        if self.kind != Kind(0):
+            target.append_int32(b'P', self.kind.value)
+        if self.connection_id is not None and len(self.connection_id) > 0:
+            target.append_bytes(b'Z', self.connection_id)
         if self.duration_ns != 0:
-            target.append_uint64(b' ', self.duration_ns)
+            target.append_uint64(b'`', self.duration_ns)
         if self.service != Service(0):
-            target.append_int32(b'(', self.service.value)
+            target.append_int32(b'h', self.service.value)
         if self.stream_id != 0:
-            target.append_uint64(b'0', self.stream_id)
+            target.append_uint64(b'p', self.stream_id)
         if self.virtual_port != 0:
-            target.append_uint32(b'8', self.virtual_port)
+            target.append_uint32(b'x', self.virtual_port)
         if self.path is not None:
             size = self.path.calc_protobuf_size()
             if size > 0:
-                target.append_bytes_size_with_tag(b'B', size)
+                target.append_bytes_size_with_tag(b'\x82\x01', size)
                 self.path.encode_to(target)
         if self.measurement is not None:
             size = self.measurement.calc_protobuf_size()
             if size > 0:
-                target.append_bytes_size_with_tag(b'J', size)
+                target.append_bytes_size_with_tag(b'\x8a\x01', size)
                 self.measurement.encode_to(target)
         if self.close_reason != CloseReason(0):
-            target.append_int32(b'P', self.close_reason.value)
+            target.append_int32(b'\x90\x01', self.close_reason.value)
         if self.peer_code != 0:
-            target.append_uint32(b'X', self.peer_code)
+            target.append_uint32(b'\x98\x01', self.peer_code)
         if self.active_count != 0:
-            target.append_uint32(b'`', self.active_count)
-        if self.startup_id is not None and len(self.startup_id) > 0:
-            target.append_bytes(b'j', self.startup_id)
+            target.append_uint32(b'\xa0\x01', self.active_count)
+        if self.startup_offset is not None and len(self.startup_offset) > 0:
+            target.append_bytes(b'\xaa\x01', self.startup_offset)
 
 
 class EventReader:
     def __init__(self, src: memoryview):
+        self._monotonic_stamp_ns: int = 0
+        self._local_stamp_ns: int = 0
+        self._app_start_id: int = 0
         self._kind: Kind = Kind(0)
         self._connection_id: typing.Optional[memoryview] = None
-        self._local_stamp_ns: int = 0
         self._duration_ns: int = 0
         self._service: Service = Service(0)
         self._stream_id: int = 0
@@ -373,7 +385,7 @@ class EventReader:
         self._close_reason: CloseReason = CloseReason(0)
         self._peer_code: int = 0
         self._active_count: int = 0
-        self._startup_id: typing.Optional[memoryview] = None
+        self._startup_offset: typing.Optional[memoryview] = None
 
         if not src:
             return
@@ -384,68 +396,82 @@ class EventReader:
             offset += tag.size
             match tag.number:
                 case 1:
-                    result = self._buf.read_int32(offset)
+                    result = self._buf.read_uint64(offset)
                     offset += result.size
-                    self._kind = Kind(result.value)
+                    self._monotonic_stamp_ns = result.value
                 case 2:
-                    result = self._buf.read_bytes_view(offset)
-                    offset += result.size
-                    self._connection_id = result.value
-                case 3:
                     result = self._buf.read_uint64(offset)
                     offset += result.size
                     self._local_stamp_ns = result.value
-                case 4:
+                case 3:
                     result = self._buf.read_uint64(offset)
                     offset += result.size
-                    self._duration_ns = result.value
-                case 5:
-                    result = self._buf.read_int32(offset)
-                    offset += result.size
-                    self._service = Service(result.value)
-                case 6:
-                    result = self._buf.read_uint64(offset)
-                    offset += result.size
-                    self._stream_id = result.value
-                case 7:
-                    result = self._buf.read_uint32(offset)
-                    offset += result.size
-                    self._virtual_port = result.value
-                case 8:
-                    result = self._buf.read_bytes_view(offset)
-                    offset += result.size
-                    self._path_buf = result.value
-                case 9:
-                    result = self._buf.read_bytes_view(offset)
-                    offset += result.size
-                    self._measurement_buf = result.value
+                    self._app_start_id = result.value
                 case 10:
                     result = self._buf.read_int32(offset)
                     offset += result.size
-                    self._close_reason = CloseReason(result.value)
+                    self._kind = Kind(result.value)
                 case 11:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._connection_id = result.value
+                case 12:
+                    result = self._buf.read_uint64(offset)
+                    offset += result.size
+                    self._duration_ns = result.value
+                case 13:
+                    result = self._buf.read_int32(offset)
+                    offset += result.size
+                    self._service = Service(result.value)
+                case 14:
+                    result = self._buf.read_uint64(offset)
+                    offset += result.size
+                    self._stream_id = result.value
+                case 15:
+                    result = self._buf.read_uint32(offset)
+                    offset += result.size
+                    self._virtual_port = result.value
+                case 16:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._path_buf = result.value
+                case 17:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._measurement_buf = result.value
+                case 18:
+                    result = self._buf.read_int32(offset)
+                    offset += result.size
+                    self._close_reason = CloseReason(result.value)
+                case 19:
                     result = self._buf.read_uint32(offset)
                     offset += result.size
                     self._peer_code = result.value
-                case 12:
+                case 20:
                     result = self._buf.read_uint32(offset)
                     offset += result.size
                     self._active_count = result.value
-                case 13:
+                case 21:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
-                    self._startup_id = result.value
+                    self._startup_offset = result.value
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
+
+    def get_monotonic_stamp_ns(self) -> int:
+        return self._monotonic_stamp_ns
+
+    def get_local_stamp_ns(self) -> int:
+        return self._local_stamp_ns
+
+    def get_app_start_id(self) -> int:
+        return self._app_start_id
 
     def get_kind(self) -> Kind:
         return self._kind
 
     def get_connection_id(self) -> memoryview:
         return self._connection_id if self._connection_id is not None else memoryview(b'')
-
-    def get_local_stamp_ns(self) -> int:
-        return self._local_stamp_ns
 
     def get_duration_ns(self) -> int:
         return self._duration_ns
@@ -478,7 +504,7 @@ class EventReader:
     def get_active_count(self) -> int:
         return self._active_count
 
-    def get_startup_id(self) -> memoryview:
-        return self._startup_id if self._startup_id is not None else memoryview(b'')
+    def get_startup_offset(self) -> memoryview:
+        return self._startup_offset if self._startup_offset is not None else memoryview(b'')
 
 

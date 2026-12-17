@@ -4,7 +4,7 @@ package normfs.connections;
 
 // One record per change in <instance>/normfs/connections. A connection_id
 // joins the open, any changes and the close. A reconnect gets a fresh ID.
-// Read the tail for active_count and startup_id. Subscribe at that
+// Read the tail for active_count and startup_offset. Subscribe at that
 // absolute ID to replay this run. Clear all state on CK_STARTED. Remove
 // closed IDs on CK_DISCONNECTED and upsert the other connection events.
 enum Kind {
@@ -83,20 +83,24 @@ message Path {
 
 // Each record stands alone, including the final path on disconnect. No
 // credentials, circuit tokens, URLs or application payloads are included.
-// CK_STARTED points to its own queue entry and has no connection_id.
-// All other events identify one session, stream or socket.
+// Compare app_start_id across queues and monotonic_stamp_ns within one
+// process. startup_offset distinguishes two server starts in the same
+// Unix second. CK_STARTED points to itself and has no connection_id.
 message Event {
-    Kind        kind           = 1;
-    bytes       connection_id  = 2; // 16 bytes, unique within this instance
-    uint64      local_stamp_ns = 3; // Unix time of this event in nanoseconds
-    uint64      duration_ns    = 4; // elapsed monotonic time since connection
-    Service     service        = 5;
-    uint64      stream_id      = 6; // Mesh streams only
-    uint32      virtual_port   = 7; // zero for a session or plain socket
-    Path        path           = 8;
-    Measurement measurement    = 9;
-    CloseReason close_reason   = 10; // only on CK_DISCONNECTED
-    uint32      peer_code      = 11; // byte supplied by a Mesh peer for CR_PEER_CLOSED, including zero
-    uint32      active_count   = 12; // open sessions, streams and sockets after this event
-    bytes       startup_id     = 13; // CK_STARTED queue ID, little-endian bytes as in normfs.Id.raw
+    uint64 monotonic_stamp_ns = 1;
+    uint64 local_stamp_ns     = 2;
+    uint64 app_start_id       = 3;
+
+    Kind        kind           = 10;
+    bytes       connection_id  = 11; // 16 bytes, unique within this instance
+    uint64      duration_ns    = 12; // elapsed monotonic time since connection
+    Service     service        = 13;
+    uint64      stream_id      = 14; // Mesh streams only
+    uint32      virtual_port   = 15; // zero for a session or plain socket
+    Path        path           = 16;
+    Measurement measurement    = 17;
+    CloseReason close_reason   = 18; // only on CK_DISCONNECTED
+    uint32      peer_code      = 19; // byte supplied by a Mesh peer for CR_PEER_CLOSED, including zero
+    uint32      active_count   = 20; // open sessions, streams and sockets after this event
+    bytes       startup_offset = 21; // absolute CK_STARTED offset, little-endian bytes as in normfs.Id.raw
 }

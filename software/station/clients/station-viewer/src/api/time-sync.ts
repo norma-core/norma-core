@@ -27,10 +27,12 @@ class TimeSyncManager {
     syncCount: 0,
   };
 
-  private localOffsetMs = 0;
+  private monotonicOffsetMs?: number;
+  private readonly pingStarts = new Map<number, number>();
 
-  public stationTimeMs(): number {
-    return Math.round(Date.now() + this.localOffsetMs);
+  public stationMonotonicMs(): number | undefined {
+    if (this.monotonicOffsetMs === undefined) return undefined;
+    return Math.round(performance.now() + this.monotonicOffsetMs);
   }
 
   private syncInterval: number | null = null;
@@ -51,7 +53,11 @@ class TimeSyncManager {
    */
   public stop(): void {
     this.stopPeriodicSync();
-    this.localOffsetMs = 0;
+    this.monotonicOffsetMs = undefined;
+    this.pingStarts.clear();
+    this.state.syncCount = 0;
+    this.state.timeAdjustmentNs = 0;
+    this.state.pingTimeMs = 0;
     this.state.isActive = false;
   }
 
@@ -93,17 +99,15 @@ class TimeSyncManager {
       return;
     }
 
-    const clientTimestamp = Date.now();
-    this.state.lastSyncRequestTime = clientTimestamp;
-
-    // Convert to nanoseconds and create Long
-    const clientTimestampNs = Long.fromNumber(clientTimestamp * 1_000_000);
-
+    const sequence = this.nextSequence++;
+    this.state.lastSyncRequestTime = Date.now();
     const request: normfs.IPingRequest = {
-      sequence: Long.fromNumber(this.nextSequence++),
-      clientTimestampNs: clientTimestampNs,
+      sequence: Long.fromNumber(sequence),
+      clientTimestampNs: Long.fromNumber(this.state.lastSyncRequestTime * 1_000_000),
     };
-
+    // Bound outstanding pings even if the socket stays open without replies.
+    this.pingStarts.delete(sequence - 16);
+    this.pingStarts.set(sequence, performance.now());
     this.sendPingRequest(request);
   }
 
@@ -128,36 +132,22 @@ class TimeSyncManager {
    * Process ping response from server for time sync
    */
   public processPingResponse(response: normfs.IPingResponse): void {
-    const now = Date.now();
-
-    if (!response.request || !response.request.clientTimestampNs || !response.localStampNs || !response.monotonicStampNs) {
-      console.warn("TimeSyncManager: Invalid ping response", response);
-      return;
+    const received = performance.now();
+    if (!response.request || !response.monotonicStampNs) return;
+    const sequence = this.toLongValue(response.request.sequence)?.toNumber() ?? 0;
+    const sent = this.pingStarts.get(sequence);
+    if (sent === undefined) return;
+    for (const id of this.pingStarts.keys()) {
+      if (id <= sequence) this.pingStarts.delete(id);
     }
 
-    // Convert response fields to Long objects
-    const clientTimestampLong = this.toLongValue(response.request.clientTimestampNs);
-    const localStampLong = this.toLongValue(response.localStampNs);
-    const monotonicStampLong = this.toLongValue(response.monotonicStampNs);
-
-    if (!clientTimestampLong || !localStampLong || !monotonicStampLong) {
-      console.warn("TimeSyncManager: Failed to convert ping response fields to Long", response);
-      return;
-    }
-
-    // Calculate ping time (round-trip time)
-    const requestTimestampMs = clientTimestampLong.toNumber() / 1_000_000;
-    this.state.pingTimeMs = now - requestTimestampMs;
-
-
-    // Calculate time adjustment
-    // Server monotonic time - estimated client time when server processed request
-    const serverMonotonicNs = monotonicStampLong.toNumber();
-    const estimatedClientTimeWhenServerProcessed = requestTimestampMs + (this.state.pingTimeMs / 2);
-    const estimatedClientTimeNs = estimatedClientTimeWhenServerProcessed * 1_000_000;
-    this.localOffsetMs = localStampLong.toNumber() / 1_000_000 - estimatedClientTimeWhenServerProcessed;
-
-    this.state.timeAdjustmentNs = serverMonotonicNs - estimatedClientTimeNs;
+    // A wall clock adjustment in flight must not change the RTT or the
+    // connection age. Only the frame timestamp adjustment needs epoch time.
+    this.state.pingTimeMs = received - sent;
+    const halfRttMs = this.state.pingTimeMs / 2;
+    const serverNs = Long.fromValue(response.monotonicStampNs).toNumber();
+    this.monotonicOffsetMs = serverNs / 1_000_000 + halfRttMs - received;
+    this.state.timeAdjustmentNs = serverNs - (Date.now() - halfRttMs) * 1_000_000;
     this.state.syncCount++;
   }
 

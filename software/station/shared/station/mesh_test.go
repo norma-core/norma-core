@@ -16,13 +16,19 @@ import (
 
 	ncmesh "github.com/norma-core/ncmesh/src/shared/meshgo"
 	pb "github.com/norma-core/normfs/normfs_go/pb/normfs"
+	"golang.org/x/net/websocket"
 )
 
 func TestMeshAddressRejectsHints(t *testing.T) {
-	for _, suffix := range []string{"?relay=localhost:1234", "/api", "#secret"} {
-		if _, err := NewStationClient("ncmesh://" + strings.Repeat("B", 64) + suffix); err == nil {
-			t.Fatalf("accepted suffix %q", suffix)
+	for _, n := range []int{64, 4196} {
+		for _, suffix := range []string{"?relay=localhost:1234", "/api", "#secret", "@localhost:1234"} {
+			if _, err := NewStationClient("ncmesh://" + strings.Repeat("B", n) + suffix); err == nil {
+				t.Fatalf("accepted suffix %q", suffix)
+			}
 		}
+	}
+	if _, err := NewStationClient("ncmesh://" + strings.Repeat("B", 64)); err == nil || !strings.Contains(err.Error(), "invite") {
+		t.Fatal("a temporary identity cannot reconnect by ID")
 	}
 }
 
@@ -68,7 +74,7 @@ func launchStation(t *testing.T, mesh bool) (tcp, web, address, udp, relay strin
 	patterns := map[*regexp.Regexp]*string{
 		regexp.MustCompile(`Open mesh UDP relay listening on (\S+)`):  &relay,
 		regexp.MustCompile(`NormFS mesh node \S+ listening on (\S+)`): &udp,
-		regexp.MustCompile(`Station Mesh address (ncmesh://\S+)`):     &address,
+		regexp.MustCompile(`Station Mesh ID (ncmesh://\S+)`):          &address,
 		regexp.MustCompile(`WebSocket server listening on (\S+)`):     &web,
 	}
 	scanner := bufio.NewScanner(logs)
@@ -85,6 +91,34 @@ func launchStation(t *testing.T, mesh bool) (tcp, web, address, udp, relay strin
 	}
 	t.Fatalf("Station stopped before startup: %v", scanner.Err())
 	return
+}
+
+func stationInvite(t *testing.T, web string) string {
+	t.Helper()
+	ws, err := websocket.Dial("ws://"+web+"/api", "", "http://"+web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	if err := ws.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	request := &pb.ClientRequest{Setup: &pb.SetupRequest{Version: 1, MeshShare: pb.MeshShare_MSH_INVITE}}
+	if err := websocket.Message.Send(ws, request.Marshal()); err != nil {
+		t.Fatal(err)
+	}
+	var body []byte
+	if err := websocket.Message.Receive(ws, &body); err != nil {
+		t.Fatal(err)
+	}
+	var response pb.ServerResponseReader
+	if err := response.Unmarshal(body); err != nil {
+		t.Fatal(err)
+	}
+	if response.GetSetup() == nil || !isPrivateLink(response.GetSetup().GetMeshInvite()) {
+		t.Fatal("expected a private Station invite")
+	}
+	return response.GetSetup().GetMeshInvite()
 }
 
 func checkSetup(t *testing.T, tcp, address string) {
@@ -127,6 +161,9 @@ func checkSetup(t *testing.T, tcp, address string) {
 	} else if ncmesh.ID(setup.GetMeshPeerId()).Address() != address {
 		t.Fatal("setup Mesh ID disagrees with Station's advertised address")
 	}
+	if setup.GetMeshInvite() != "" {
+		t.Fatal("unexpected invite on routine setup")
+	}
 	if setup.GetMeshStatus() != want {
 		t.Fatalf("setup reported %s, want %s", setup.GetMeshStatus(), want)
 	}
@@ -138,7 +175,8 @@ func TestSetupReportsDisabledMesh(t *testing.T) {
 }
 
 func TestMeshAndTCPShareStationQueues(t *testing.T) {
-	tcp, _, address, udp, relay := launchStation(t, true)
+	tcp, web, address, udp, relay := launchStation(t, true)
+	invite := stationInvite(t, web)
 	checkSetup(t, tcp, address)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -161,7 +199,11 @@ func TestMeshAndTCPShareStationQueues(t *testing.T) {
 		} else {
 			peer = endpoint
 		}
-		writer, err := NewMeshClient(ctx, peer, address, hints...)
+		target := invite
+		if mode == "reuse" {
+			target = address
+		}
+		writer, err := NewMeshClient(ctx, peer, target, hints...)
 		if err != nil {
 			t.Fatal(mode, err)
 		}

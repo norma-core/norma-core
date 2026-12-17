@@ -35,6 +35,7 @@ struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
+    invite: Option<ncmesh::MeshAddress>,
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
@@ -141,6 +142,7 @@ impl WebServer {
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
             let normfs = self.normfs.clone();
+            let invite = self.invite.clone();
             let tracking = connection
                 .lock()
                 .unwrap()
@@ -158,8 +160,8 @@ impl WebServer {
 
                 static CLIENT_COUNTER: AtomicU64 = AtomicU64::new(1);
                 let client_id = format!("ws-{}", CLIENT_COUNTER.fetch_add(1, Ordering::Relaxed));
-                if let Err(e) = normfs::server::websocket::handle_tracked_websocket(
-                    upgraded, normfs, client_id, tracking,
+                if let Err(e) = normfs::server::websocket::handle_tracked_websocket_with_invite(
+                    upgraded, normfs, client_id, tracking, invite,
                 )
                 .await
                 {
@@ -335,12 +337,14 @@ pub async fn start_server(
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
+    invite: Option<ncmesh::MeshAddress>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
         normfs,
         static_path_override,
         enrollment,
+        invite,
     });
 
     let worker = server.clone();
@@ -423,6 +427,7 @@ mod tests {
             let server = Arc::new(WebServer {
                 normfs: fs.clone(),
                 enrollment: Enrollment::new(config, "https://cloud.example.test", &fs).unwrap(),
+                invite: None,
                 static_path_override: None,
             });
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -450,9 +455,12 @@ mod tests {
             assert_eq!(response.status(), hyper::StatusCode::SWITCHING_PROTOCOLS);
             let stream = hyper::upgrade::on(response).await.unwrap();
             let mut ws = WebSocket::after_handshake(TokioIo::new(stream), Role::Client);
-            ws.write_frame(fs_request(proto::Request::Setup { version: 1 }))
-                .await
-                .unwrap();
+            ws.write_frame(fs_request(proto::Request::Setup {
+                version: 1,
+                mesh_share: proto::MeshShare::Invite,
+            }))
+            .await
+            .unwrap();
             let setup = fs_response(&mut ws).await;
             assert_eq!(
                 setup.setup().unwrap().mesh_status(),
@@ -487,8 +495,11 @@ mod tests {
             assert_eq!(closed.service(), Service::WebSocket);
             assert_eq!(closed.close_reason(), CloseReason::WebSocketClose);
             assert_eq!(closed.active_count(), 0);
+            assert_eq!(started.app_start_id(), normfs_time::app_start_id());
             for event in [http, upgraded, closed] {
-                assert_eq!(event.startup_id(), started.startup_id());
+                assert_eq!(event.startup_offset(), started.startup_offset());
+                assert_eq!(event.app_start_id(), started.app_start_id());
+                assert!(event.monotonic_stamp_ns() >= started.monotonic_stamp_ns());
                 assert_eq!(event.connection_id(), http.connection_id());
                 assert_eq!(event.transport(), Transport::Tcp);
                 assert_eq!(event.remote(), remote.to_string());

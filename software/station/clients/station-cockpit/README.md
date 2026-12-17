@@ -159,13 +159,17 @@ from GitHub. `npm run package:dir` builds and includes the plugin.
    **Without an allow list, every authenticated Mesh peer can read all queues
    and write to application queues, including commands.** Connection history
    includes peer IDs and network addresses.
-3. Copy `ncmesh://<mesh-id>` from Station's log into **Station address**.
-   The address contains only Station's Mesh ID.
+3. In Station Viewer choose **Connections → Invite → Copy permanent invite**.
+   Paste the link into **Station address** in Cockpit and select **Connect**.
+   Anyone with a copy can pair while Mesh is on. Share it privately.
+4. Cockpit saves the paired Station's public `ncmesh://<mesh-id>` in recent
+   stations. Use this shorter ID to reconnect or for `--station`. Keep
+   private links out of command lines and environment variables.
 
 Cockpit and Station use `mesh.normacore.dev:443` for discovery over UDP
 and TCP. Once connected, peers exchange addresses over the encrypted
 session and test direct UDP. They switch when the direct path wins the
-latency checks. The Mesh address stays the same. To use a private relay, set
+latency and loss comparison. The Mesh ID stays the same. To use a private relay, set
 `COCKPIT_MESH_RELAY` to its `host:port` before starting Cockpit and
 configure the same relay on Station. DNS refreshes every 60 seconds.
 Successful lookups replace the in-memory address set. Failed or empty

@@ -54,6 +54,18 @@ ipcMain.handle('cockpit:mesh-id', (event) => {
   return mesh.nodeId();
 });
 
+ipcMain.handle('cockpit:mesh-pair', async (event, uri: string) => {
+  if (!mesh.available || event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
+    throw new Error('Mesh unavailable');
+  }
+  try {
+    return await mesh.pair(uri);
+  } catch {
+    // Electron forwards thrown messages to the renderer and its diagnostics.
+    throw new Error('Could not pair with Station.');
+  }
+});
+
 const gotLock = app.requestSingleInstanceLock();
 
 /**

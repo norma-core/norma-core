@@ -14,6 +14,10 @@ class OffsetType(enum.IntEnum):
     OT_ABSOLUTE = 0
     OT_SHIFT_FROM_TAIL = 1
 
+class MeshShare(enum.IntEnum):
+    MSH_NONE = 0
+    MSH_INVITE = 1
+
 class MeshStatus(enum.IntEnum):
     MS_UNSPECIFIED = 0
     MS_DISABLED = 1
@@ -325,6 +329,80 @@ class IdReader:
 
 
 @dataclasses.dataclass
+class Stamp:
+    # fields
+    monotonic_stamp_ns: int = 0
+    local_stamp_ns: int = 0
+    app_start_id: int = 0
+
+    def calc_protobuf_size(self) -> int:
+        res = 0
+        if self.monotonic_stamp_ns != 0:
+            res += 1 + gremlin.sizes.size_varint(self.monotonic_stamp_ns)
+        if self.local_stamp_ns != 0:
+            res += 1 + gremlin.sizes.size_varint(self.local_stamp_ns)
+        if self.app_start_id != 0:
+            res += 1 + gremlin.sizes.size_varint(self.app_start_id)
+        return res
+
+    def encode(self) -> bytes:
+        size = self.calc_protobuf_size()
+        if size == 0:
+            return b''
+        buf = bytearray(size)
+        writer = gremlin.Writer(buf)
+        self.encode_to(writer)
+        return bytes(buf)
+
+    def encode_to(self, target: typing.Union[gremlin.Writer, gremlin.StreamingWriter]):
+        if self.monotonic_stamp_ns != 0:
+            target.append_uint64(b'\x08', self.monotonic_stamp_ns)
+        if self.local_stamp_ns != 0:
+            target.append_uint64(b'\x10', self.local_stamp_ns)
+        if self.app_start_id != 0:
+            target.append_uint64(b'\x18', self.app_start_id)
+
+
+class StampReader:
+    def __init__(self, src: memoryview):
+        self._monotonic_stamp_ns: int = 0
+        self._local_stamp_ns: int = 0
+        self._app_start_id: int = 0
+
+        if not src:
+            return
+        self._buf = gremlin.Reader(src)
+        offset = 0
+        while offset < len(src):
+            tag = self._buf.read_tag_at(offset)
+            offset += tag.size
+            match tag.number:
+                case 1:
+                    result = self._buf.read_uint64(offset)
+                    offset += result.size
+                    self._monotonic_stamp_ns = result.value
+                case 2:
+                    result = self._buf.read_uint64(offset)
+                    offset += result.size
+                    self._local_stamp_ns = result.value
+                case 3:
+                    result = self._buf.read_uint64(offset)
+                    offset += result.size
+                    self._app_start_id = result.value
+                case _:
+                    offset = self._buf.skip_data(offset, tag.wire)
+
+    def get_monotonic_stamp_ns(self) -> int:
+        return self._monotonic_stamp_ns
+
+    def get_local_stamp_ns(self) -> int:
+        return self._local_stamp_ns
+
+    def get_app_start_id(self) -> int:
+        return self._app_start_id
+
+
+@dataclasses.dataclass
 class Offset:
     # fields
     id: typing.Optional[Id] = None
@@ -396,11 +474,14 @@ class OffsetReader:
 class SetupRequest:
     # fields
     version: int = 0
+    mesh_share: MeshShare = MeshShare(0)
 
     def calc_protobuf_size(self) -> int:
         res = 0
         if self.version != 0:
             res += 1 + gremlin.sizes.size_varint(self.version)
+        if self.mesh_share != MeshShare(0):
+            res += 1 + (((self.mesh_share.value | 1).bit_length() + 6) // 7)
         return res
 
     def encode(self) -> bytes:
@@ -415,11 +496,14 @@ class SetupRequest:
     def encode_to(self, target: typing.Union[gremlin.Writer, gremlin.StreamingWriter]):
         if self.version != 0:
             target.append_uint64(b'\x08', self.version)
+        if self.mesh_share != MeshShare(0):
+            target.append_int32(b'\x10', self.mesh_share.value)
 
 
 class SetupRequestReader:
     def __init__(self, src: memoryview):
         self._version: int = 0
+        self._mesh_share: MeshShare = MeshShare(0)
 
         if not src:
             return
@@ -433,11 +517,18 @@ class SetupRequestReader:
                     result = self._buf.read_uint64(offset)
                     offset += result.size
                     self._version = result.value
+                case 2:
+                    result = self._buf.read_int32(offset)
+                    offset += result.size
+                    self._mesh_share = MeshShare(result.value)
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
     def get_version(self) -> int:
         return self._version
+
+    def get_mesh_share(self) -> MeshShare:
+        return self._mesh_share
 
 
 @dataclasses.dataclass
@@ -448,6 +539,7 @@ class SetupResponse:
     instance_id: typing.Optional[bytes] = None
     mesh_peer_id: typing.Optional[bytes] = None
     mesh_status: MeshStatus = MeshStatus(0)
+    mesh_invite: typing.Optional[bytes] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -467,6 +559,10 @@ class SetupResponse:
             res += 1 + bytes_len_size + bytes_len
         if self.mesh_status != MeshStatus(0):
             res += 1 + (((self.mesh_status.value | 1).bit_length() + 6) // 7)
+        if self.mesh_invite is not None and len(self.mesh_invite) > 0:
+            bytes_len = len(self.mesh_invite)
+            bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
+            res += 1 + bytes_len_size + bytes_len
         return res
 
     def encode(self) -> bytes:
@@ -489,6 +585,8 @@ class SetupResponse:
             target.append_bytes(b'"', self.mesh_peer_id)
         if self.mesh_status != MeshStatus(0):
             target.append_int32(b'(', self.mesh_status.value)
+        if self.mesh_invite is not None and len(self.mesh_invite) > 0:
+            target.append_bytes(b'2', self.mesh_invite.encode('utf-8'))
 
 
 class SetupResponseReader:
@@ -498,6 +596,7 @@ class SetupResponseReader:
         self._instance_id: typing.Optional[str] = None
         self._mesh_peer_id: typing.Optional[memoryview] = None
         self._mesh_status: MeshStatus = MeshStatus(0)
+        self._mesh_invite: typing.Optional[str] = None
 
         if not src:
             return
@@ -527,6 +626,10 @@ class SetupResponseReader:
                     result = self._buf.read_int32(offset)
                     offset += result.size
                     self._mesh_status = MeshStatus(result.value)
+                case 6:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._mesh_invite = result.value.tobytes().decode('utf-8')
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -544,6 +647,9 @@ class SetupResponseReader:
 
     def get_mesh_status(self) -> MeshStatus:
         return self._mesh_status
+
+    def get_mesh_invite(self) -> str:
+        return self._mesh_invite if self._mesh_invite is not None else ''
 
 
 @dataclasses.dataclass

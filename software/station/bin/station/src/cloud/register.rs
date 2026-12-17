@@ -20,12 +20,14 @@ pub(super) struct Registration {
 pub(crate) struct StationIdentity {
     pub(super) mesh_id: ncmesh::NodeId,
     seed_path: PathBuf,
+    pub(super) mesh_enabled: bool,
 }
 
 impl StationIdentity {
-    pub(crate) fn new(fs: &normfs::NormFS, data_dir: &Path) -> Self {
+    pub(crate) fn new(fs: &normfs::NormFS, data_dir: &Path, mesh_enabled: bool) -> Self {
         Self {
             mesh_id: fs.get_mesh_peer_id(),
+            mesh_enabled,
             seed_path: data_dir.join(ROOT_CRYPTO_SEED_FILE),
         }
     }
@@ -64,12 +66,19 @@ impl Registration {
         let key_type = proto::StationKeyType::SktMlDsa65;
         let id = bytes::Bytes::copy_from_slice(identity.mesh_id.as_bytes());
         let path = super::station_path(&id);
-        let mut proof = b"norm-cloud.station.register.v3\0".to_vec();
+        let encapsulation_key = if identity.mesh_enabled {
+            let contact = key.contact_bytes()?;
+            bytes::Bytes::copy_from_slice(&contact[ncmesh::PublicKey::SIZE..])
+        } else {
+            bytes::Bytes::new()
+        };
+        let mut proof = b"norm-cloud.station.register.v4\0".to_vec();
         proof.push(key_type as u8);
         proof.extend_from_slice(trx.as_bytes());
         proof.extend_from_slice(&client.digest);
         proof.extend_from_slice(&id);
         proof.extend_from_slice(&Sha256::digest(client.name.as_bytes()));
+        proof.extend_from_slice(&Sha256::digest(&encapsulation_key));
         let signature = signing_key.sign(&proof)?;
         let request = proto::ClientRequest {
             trx: bytes::Bytes::copy_from_slice(trx.as_bytes()),
@@ -80,6 +89,7 @@ impl Registration {
                     public_key: bytes::Bytes::copy_from_slice(key.as_bytes()),
                     signature: bytes::Bytes::copy_from_slice(&signature),
                     key_type: key_type as i32,
+                    encapsulation_key,
                 }),
             }),
         };

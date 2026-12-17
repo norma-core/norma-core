@@ -1,7 +1,7 @@
 import Long from 'long';
 import { describe, expect, it, vi } from 'vitest';
 import { ErrEntryNotFound, ErrQueueNotFound, ErrServerSide } from './normfs';
-import { matchesConnection, meshAddressFromSetup, readConnectionLog } from './connections';
+import { decodeConnection, matchesConnection, meshAddressFromSetup, readConnectionLog } from './connections';
 import { normfs } from './proto.js';
 
 vi.mock('./websocket.js', () => ({ default: {} }));
@@ -14,7 +14,7 @@ function entry(fields: normfs.connections.IEvent, id = 0n) {
     id: new Uint8Array(Long.fromString(String(id), true).toBytesLE()),
     data: Event.encode({
       kind: Kind.CK_CONNECTED,
-      startupId: Uint8Array.of(0),
+      startupOffset: Uint8Array.of(0),
       connectionId: new Uint8Array(16).fill(30),
       service: Service.CS_NORMFS,
       ...fields,
@@ -24,6 +24,31 @@ function entry(fields: normfs.connections.IEvent, id = 0n) {
 }
 
 describe('Connections', () => {
+  it('decodes the common timestamp and a multibyte startup offset without rounding IDs', () => {
+    const packet = entry({
+      monotonicStampNs: Long.fromString('7345678999'),
+      localStampNs: Long.fromString('1797430200123456789'),
+      appStartId: Long.fromString('9007199254740993'),
+      startupOffset: Uint8Array.of(255, 1),
+    }, 512n);
+    const stamp = normfs.Stamp.decode(packet.data);
+    const row = decodeConnection(packet);
+    expect(stamp.monotonicStampNs.toString()).toBe('7345678999');
+    expect(stamp.localStampNs.toString()).toBe('1797430200123456789');
+    expect(stamp.appStartId.toString()).toBe('9007199254740993');
+    expect(row).toMatchObject({
+      time: 1797430200123, monotonicMs: 7345, appStartId: stamp.appStartId.toString(), startupEntry: 511n,
+    });
+    expect(matchesConnection(row, stamp.appStartId.toString())).toBe(true);
+  });
+
+  it('rejects a startup marker that points at a different server run', () => {
+    const marker = entry({ kind: Kind.CK_STARTED, connectionId: new Uint8Array(), startupOffset: Uint8Array.of(4, 1) }, 261n);
+    expect(() => decodeConnection(marker)).toThrow('Invalid connection record');
+    const future = entry({ startupOffset: Uint8Array.of(1, 1) }, 256n);
+    expect(() => decodeConnection(future)).toThrow('Invalid connection record');
+  });
+
   it('only advertises a valid ID for an enabled listener', () => {
     const meshPeerId = source;
     const enabled = normfs.MeshStatus.MS_ENABLED;
@@ -35,7 +60,7 @@ describe('Connections', () => {
   });
 
   it('keeps the authenticated source separate from an ordered mixed relay path', async () => {
-    const [row] = await readConnectionLog({ readRange: async () => [entry({
+    const { rows: [row] } = await readConnectionLog({ readRange: async () => [entry({
       path: {
         transport: Transport.CT_RELAY_UDP,
         remote: '[::1]:443',
@@ -59,7 +84,7 @@ describe('Connections', () => {
   });
 
   it('does not present missing relay IDs as direct or missing probes as zero loss', async () => {
-    const rows = await readConnectionLog({ readRange: async () => [
+    const { rows } = await readConnectionLog({ readRange: async () => [
       entry({ path: { transport: Transport.CT_RELAY_TCP } }),
       entry({ path: { transport: Transport.CT_RELAY_UDP, via: source.slice(0, 9) } }),
       entry({ path: { transport: Transport.CT_RELAY_UDP, via: source.slice(0, 8), tcpMask: 2 } }),
@@ -74,7 +99,7 @@ describe('Connections', () => {
   });
 
   it('keeps a peer-supplied zero close code distinct from a missing reason', async () => {
-    const [closed, unknown] = await readConnectionLog({ readRange: async () => [
+    const { rows: [closed, unknown] } = await readConnectionLog({ readRange: async () => [
       entry({ kind: Kind.CK_DISCONNECTED }),
       entry({ kind: Kind.CK_DISCONNECTED, closeReason: CloseReason.CR_PEER_CLOSED }),
     ] });
@@ -83,21 +108,43 @@ describe('Connections', () => {
     expect(unknown.reason).toBe('No reason reported');
   });
 
+  it('keeps readable events and pages past unreadable records by queue offset', async () => {
+    const bad = (id: bigint) => ({ id: entry({}, id).id, data: Uint8Array.of(0x80) });
+    const data = [
+      entry({}, 0n), bad(1n), entry({ startupOffset: new Uint8Array() }, 2n),
+      bad(3n), entry({ kind: Kind.CK_STARTED, connectionId: new Uint8Array(), startupOffset: Uint8Array.of(4) }, 4n),
+    ];
+    const client = {
+      async readRange(_: string, offset: Uint8Array, limit: number, type?: normfs.OffsetType) {
+        const first = type === normfs.OffsetType.OT_SHIFT_FROM_TAIL ? data.length - limit : offset[0];
+        return data.slice(first, first + limit);
+      },
+    };
+    const recent = await readConnectionLog(client, undefined, 2);
+    expect(recent.rows.map(row => row.entry)).toEqual([4n]);
+    expect(recent.unreadable).toBe(1);
+    const middle = await readConnectionLog(client, recent.before, 2);
+    expect(middle).toMatchObject({ rows: [], unreadable: 2, before: 1n });
+    const first = await readConnectionLog(client, middle.before, 2);
+    expect(first.rows.map(row => row.entry)).toEqual([0n]);
+    expect(first.before).toBeUndefined();
+  });
+
   it('reads a short memory-only run even when queue IDs continued across restart', async () => {
-    const startupId = Uint8Array.of(2, 1);
-    const start = entry({ startupId, kind: Kind.CK_STARTED, connectionId: new Uint8Array() }, 258n);
-    const tail = entry({ startupId, activeCount: 1 }, 259n);
+    const startupOffset = Uint8Array.of(2, 1);
+    const start = entry({ startupOffset, kind: Kind.CK_STARTED, connectionId: new Uint8Array() }, 258n);
+    const tail = entry({ startupOffset, activeCount: 1 }, 259n);
     const readRange = vi.fn()
       .mockRejectedValueOnce(ErrQueueNotFound).mockResolvedValueOnce([tail]).mockResolvedValueOnce([start, tail])
       .mockRejectedValueOnce(ErrEntryNotFound).mockResolvedValueOnce([tail]).mockResolvedValueOnce([start])
       .mockRejectedValueOnce(ErrEntryNotFound).mockResolvedValueOnce([tail])
       .mockRejectedValueOnce(ErrServerSide);
-    const rows = await readConnectionLog({ readRange });
+    const { rows } = await readConnectionLog({ readRange });
     expect(rows.map(row => row.entry)).toEqual([259n, 258n]);
     const [queue, position, limit] = readRange.mock.calls[2];
-    expect([queue, [...position], limit]).toEqual(['normfs/connections', [...startupId], 2]);
-    expect(await readConnectionLog({ readRange }, 259n)).toEqual(rows.slice(1));
-    expect(await readConnectionLog({ readRange }, 258n)).toEqual([]);
+    expect([queue, [...position], limit]).toEqual(['normfs/connections', [...startupOffset], 2]);
+    expect((await readConnectionLog({ readRange }, 259n)).rows).toEqual(rows.slice(1));
+    expect((await readConnectionLog({ readRange }, 258n)).rows).toEqual([]);
     await expect(readConnectionLog({ readRange })).rejects.toBe(ErrServerSide);
   });
 
@@ -113,14 +160,14 @@ describe('Connections', () => {
         }, first + BigInt(i)));
       },
     };
-    const recent = await readConnectionLog(client, undefined, 2);
+    const { rows: recent, before } = await readConnectionLog(client, undefined, 2);
     tail += 3n;
-    const previous = await readConnectionLog(client, recent[1].entry, 2);
+    const { rows: previous } = await readConnectionLog(client, before, 2);
     expect([...recent, ...previous].map(row => row.entry)).toEqual([
       9_007_199_254_740_997n, 9_007_199_254_740_996n, 9_007_199_254_740_995n, 9_007_199_254_740_994n,
     ]);
     expect([recent[0].rtt, recent[0].loss]).toEqual(['Timeout', '25%']);
-    expect((await readConnectionLog(client, 1n)).map(row => row.entry)).toEqual([0n]);
-    expect(await readConnectionLog(client, 0n)).toEqual([]);
+    expect((await readConnectionLog(client, 1n)).rows.map(row => row.entry)).toEqual([0n]);
+    expect((await readConnectionLog(client, 0n)).rows).toEqual([]);
   });
 });

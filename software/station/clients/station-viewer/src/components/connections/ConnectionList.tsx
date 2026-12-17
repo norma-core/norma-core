@@ -42,6 +42,7 @@ function Connection({ row, history, recent }: ListMode & { row: ConnectionRow })
     return (
       <li className="flex flex-wrap items-center justify-between gap-2 bg-surface-secondary/60 px-3 py-3 text-xs text-text-secondary sm:px-5">
         <span className="flex items-center gap-2 font-semibold"><Server size={15} />Station started</span>
+        <span className="break-all">App start ID {row.appStartId} · Offset {row.startupEntry.toString()}</span>
         <time dateTime={stamp.toISOString()} className="font-mono">{stamp.toLocaleString()}</time>
       </li>
     );

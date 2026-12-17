@@ -124,7 +124,7 @@ fn access(peers: &[String]) -> Result<MeshAccess, &'static str> {
 pub(super) async fn run(
     config: Option<MeshConfig>,
     fs: Arc<NormFS>,
-    ready: Option<tokio::sync::oneshot::Sender<()>>,
+    ready: Option<tokio::sync::oneshot::Sender<ncmesh::MeshAddress>>,
     stop: impl Future<Output = io::Result<()>>,
 ) -> io::Result<()> {
     let Some(config) = config else {
@@ -134,6 +134,7 @@ pub(super) async fn run(
     let access = config.access.clone();
     let endpoint = config.bind(fs.clone()).await?;
     let mux = endpoint.mux().clone();
+    let invite = endpoint.invite().clone();
     endpoint
         .run_until(async {
             if mux.handle().local_node_id() != mesh_id {
@@ -145,13 +146,13 @@ pub(super) async fn run(
                 .listen(ncmesh::stream::PORT_WEB)
                 .await
                 .map_err(io::Error::other)?;
-            log::info!("Station Mesh address ncmesh://{}", mesh_id.to_b64url());
+            log::info!("Station Mesh ID ncmesh://{}", mesh_id.to_b64url());
             if let Some(ready) = ready {
-                let _ = ready.send(());
+                let _ = ready.send(invite.clone());
             }
             tokio::select! {
                 result = stop => result,
-                result = crate::web::mesh::serve(listener, fs, access, mux.handle()) => result,
+                result = crate::web::mesh::serve(listener, fs, access, mux.handle(), invite) => result,
             }
         })
         .await

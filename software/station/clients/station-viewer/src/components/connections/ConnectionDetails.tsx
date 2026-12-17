@@ -99,6 +99,8 @@ export default function ConnectionDetails({ row, live }: { row: ConnectionRow; l
   const fields = [
     [live ? 'Opened' : 'Event time', new Date(row.time).toISOString().replace('T', ' ').replace('Z', ' UTC')],
     [live ? 'Uptime' : 'Duration', elapsed(row.duration)],
+    ['App start ID', row.appStartId],
+    ['Startup offset', row.startupEntry.toString()],
     ['Service', row.service],
     ['Reason', row.reason],
     ['Open after event', live ? undefined : row.activeCount],

@@ -486,13 +486,18 @@ and start Station.
 station --mesh --mesh-allow-peer "$COCKPIT_MESH_ID"
 ```
 
-Copy Station's `ncmesh://<mesh-id>` address from **Connections** in Viewer
-or from the Station log into Cockpit. The address contains just the 48-byte
-`mesh_peer_id` encoded as base64url. The ID stays stable across restarts
-with the same data directory. NormFS returns the ID even when Mesh is off.
-Viewer shows the address only when the setup response reports
-`mesh_status = MS_ENABLED`. Otherwise the connection stats show the
-WebSocket endpoint.
+For a new device, open Station Viewer and choose **Connections → Invite →
+Copy permanent invite**. Paste the private `ncmesh://` link into Cockpit's
+**Station address** field. Anyone with a copy can pair while Mesh is on,
+including after a restart. The peer allowlist still applies. Any connected
+Viewer, including one opened through Cloud, can request the invite.
+
+Use the shorter `ncmesh://<mesh-id>` from Viewer or the Station log to
+reconnect a paired device. It contains the public 48-byte `mesh_peer_id`
+in base64url and stays stable with the same data directory. NormFS returns
+the ID even when Mesh is off. Viewer then shows the WebSocket endpoint.
+Only a Viewer WebSocket setup with `mesh_share = MSH_INVITE` returns the
+permanent link. Routine setup and connection events omit it.
 
 The same peer policy covers two virtual ports on one encrypted Mesh session.
 Neither port requires a local TCP listener.
@@ -523,15 +528,27 @@ different path.
 **Recently disconnected peers** shows the last observed path, time and
 reason when known. Closing one stream leaves its peer online. **Event log**
 shows starts, connections, upgrades, path changes, measurements and
-disconnects. Use **Load older events** to search further back.
+disconnects. Use **Load older events** to search further back. If a record
+cannot be decoded, Viewer counts it as unreadable and continues through
+the log. This leaves the stored records untouched.
 
 All authorized queue readers, including Mesh and Cloud clients, can read
 the full IDs and socket addresses in `normfs/connections`. Viewer reads
 `active_count` from the last event for the counter. Opening the list starts
-a subscription at that event's `startup_id`. Each `CK_STARTED` clears the
-active and recent lists. Earlier runs remain in the event log in durable
-and cloud-only modes. With `--normfs-persistence-mode memory-only`, history
-ends when Station exits.
+a subscription at that event's `startup_offset`. Each `CK_STARTED` clears the
+active and recent lists. In durable and cloud-only modes, Station keeps
+the connection log on disk. A clean shutdown flushes pending entries.
+Station writes full pages and flushes the open page every two seconds.
+After a crash the latest events may have been visible in Viewer before
+reaching disk. Reconnect from the new tail to get the recovered startup
+offset. With `--normfs-persistence-mode memory-only`, history ends when
+Station exits.
+
+Use `app_start_id` to line up connection events with other Station queues.
+`local_stamp_ns` gives Unix time. `monotonic_stamp_ns` measures elapsed time
+within the run, even if the wall clock changes. The process start ID counts
+whole seconds, so compare `startup_offset` to distinguish two runs in the
+same connection log that start during the same second.
 
 ### Configure Mesh listeners and relays
 
@@ -922,6 +939,11 @@ Station sends a protobuf registration to HTTPS `POST /exec`. The ID is the
 raw 48-byte `mesh_peer_id`. Cloud must derive that ID from the supplied
 ML-DSA-65 public key using `ncmesh::PublicKey::node_id()` and verify the
 signature over the exact bytes in [station.proto](../../../../protobufs/cloud/station.proto).
+With Mesh enabled, Station signs the digest of its ML-KEM-768 encapsulation
+key as part of the v4 registration. Cloud uses the registered keys for
+first contact. With Mesh disabled, the digest covers empty input and Cloud
+clears the contact. Pairing and uploads continue over HTTPS.
+
 Station signs with its Mesh key. NormFS derives separate keys from the same
 root seed for local storage and keeps its instance ID for queues and files.
 

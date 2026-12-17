@@ -10,9 +10,10 @@ C11 compiler and CMake.
 python3 -m pip install -r software/station/shared/station_py/requirements-mesh.txt
 ```
 
-Use the same queue methods with a TCP address or the bare `ncmesh://`
-address printed by Station. Set `STATION_ADDRESS` to that value before
-running this example.
+Use the same queue methods with a TCP address or a permanent `ncmesh://`
+invite from **Connections → Invite** in Station Viewer. Set `STATION_ADDRESS`
+privately before running this example. Anyone with the invite can pair
+while Mesh is enabled. Keep it out of logs and source files.
 
 ```python
 import asyncio
@@ -35,8 +36,9 @@ asyncio.run(main())
 ```
 
 The default TCP port is 8888. Mesh uses virtual port 1 for framed NormFS
-and verifies the Mesh ID returned by Station at setup. A bare address uses
-a temporary client identity and discovers Station via `mesh.normacore.dev:443`
+and verifies Station's setup ID against the authenticated peer. Each call
+without a shared client needs the invite because it creates a temporary
+identity. It discovers Station through `mesh.normacore.dev:443`
 over UDP or TCP. Both peers can upgrade to direct UDP. For direct-only
 access without relay discovery, pass `direct_addrs=["192.0.2.1:47621"]`
 to `new_station_client`.
@@ -66,6 +68,10 @@ async def connect(address, logger):
             await station.enqueue("example/messages", b"hello")
 ```
 
+For the first connection pass the permanent invite as `address`. After
+pairing, `station.addr` holds the short public `ncmesh://<mesh-id>`. Use
+that address for later connections with the same client state directory.
+
 A supplied client can serve multiple Stations. Closing one Station connection
 leaves the shared Mesh client running. Use the async context managers or
 `await client.aclose()` to stop reconnects. A connection loss fails pending
@@ -79,6 +85,8 @@ the TCP and missing-dependency tests still run.
 
 ```sh
 cargo build --locked -p station
+# The Mesh tests request the invite over the Viewer WebSocket.
+python3 -m pip install 'websockets>=13,<17'
 STATION_PY_BINARY=target/debug/station python3 -m unittest -v software.station.shared.station_py.test_connections
 ```
 
@@ -96,7 +104,7 @@ and are responsible for.
 
 - A Station running with `--tcp` (port 8888) or `--mesh`. Both transports
   expose the same kinematics queues. For Mesh, replace `"localhost"` below
-  with the Station's `ncmesh://` address.
+  with the permanent invite from Station Viewer.
 - This repository on `sys.path` so the client can import its message types
   from `target/gen_python`. See [example_kinematics.py](example_kinematics.py).
 

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 
 	ncmesh "github.com/norma-core/ncmesh/src/shared/meshgo"
@@ -14,12 +15,25 @@ import (
 
 const DefaultMeshRelay = "mesh.normacore.dev:443"
 
-// NewMeshClient connects to a bare Station address. Supply an endpoint to
-// reuse an allowlisted identity or choose a relay policy. A nil endpoint
-// creates a private identity for the lifetime of this connection.
+// ncmesh accepts endpoint hints in a URI. Station takes routing options only
+// from the caller. ncmesh verifies the contact keys when opening the stream.
+var bareLink = regexp.MustCompile("^ncmesh://[A-Za-z0-9_-]+$")
+
+func isPrivateLink(uri string) bool {
+	return len(uri) == len("ncmesh://")+4196 && bareLink.MatchString(uri)
+}
+
+// NewMeshClient pairs using a permanent invite or reconnects by public ID on
+// an already paired endpoint. A nil endpoint gets a new identity for this
+// connection and requires the invite.
 func NewMeshClient(ctx context.Context, endpoint *ncmesh.Endpoint, address string, direct ...string) (normfs.MeshClient, error) {
-	if _, err := ncmesh.ParseAddress(address); err != nil {
-		return nil, err
+	if !isPrivateLink(address) {
+		if _, err := ncmesh.ParseAddress(address); err != nil {
+			return nil, errors.New("expected a Station Mesh ID or permanent invite without routing hints")
+		}
+		if endpoint == nil {
+			return nil, errors.New("a new Mesh identity needs a permanent invite from Station Viewer")
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

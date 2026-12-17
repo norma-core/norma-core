@@ -12,7 +12,7 @@ interface NativeClient {
 
 interface Plugin {
   connectTunnel(listenAddr: string | null): Socket;
-  parseAddress(uri: string): { nodeId: string; hasInvite: boolean };
+  parseAddress(uri: string): { nodeId: string; hasKeys: boolean; cleanUri: string };
   deriveAddressFromSeedDir(config: { stateDir: string }): { nodeId: string };
   MeshClient: { start(config: { stateDir: string; listen: string; relays: string[]; tcpRelays: string[] }): Promise<NativeClient> };
 }
@@ -102,7 +102,38 @@ export class MeshPlugin {
     return this.plugin().deriveAddressFromSeedDir({ stateDir: this.stateDir }).nodeId;
   }
 
+  // Keep the private URI out of the renderer's site model, recents and stream
+  // messages. ncmesh retains the authenticated contact in its own state.
+  async pair(uri: string): Promise<string> {
+    if (typeof uri !== 'string' || !/^ncmesh:\/\/[A-Za-z0-9_-]{4196}$/.test(uri)) {
+      throw new Error('Expected a permanent Mesh invite without routing hints.');
+    }
+    const peer = this.plugin().parseAddress(uri);
+    if (!peer.hasKeys || peer.cleanUri !== 'ncmesh://' + peer.nodeId) throw new Error('Invalid Mesh invite.');
+    await this.withTunnel(peer.nodeId, uri, async () => {});
+    return peer.cleanUri;
+  }
+
   // A station, its cameras and its thermal feeds can share a single peer tunnel.
+  private async withTunnel(id: string, uri: string, use: (addr: string | null) => Promise<void>): Promise<void> {
+    const client = await this.client();
+    const tunnel = this.tunnels.get(id) ?? {
+      opening: client.openStationTunnel(uri, { openNormfs: true, waitConnected: true }),
+      users: 0,
+    };
+    this.tunnels.set(id, tunnel);
+    tunnel.users++;
+    try {
+      await use((await tunnel.opening).normfsListenAddr);
+    } finally {
+      if (--tunnel.users === 0) {
+        this.tunnels.delete(id);
+        const opened = await tunnel.opening.catch(() => null);
+        if (opened) await client.closeTunnel(opened.tunnelId);
+      }
+    }
+  }
+
   async attach(port: MessagePortMain, uri: string): Promise<void> {
     let socket: Socket | undefined;
     let closed = false;
@@ -128,17 +159,8 @@ export class MeshPlugin {
       if (this.streams.size > 64 || typeof uri !== 'string' || !/^ncmesh:\/\/(?:[A-Za-z0-9_-]{64}|[0-9a-fA-F]{96})$/.test(uri)) return;
       const plugin = this.plugin();
       const peer = plugin.parseAddress(uri);
-      if (peer.hasInvite) return;
-      const client = await this.client();
-      if (closed) return;
-      const tunnel = this.tunnels.get(peer.nodeId) ?? {
-        opening: client.openStationTunnel(uri, { openNormfs: true, waitConnected: true }),
-        users: 0,
-      };
-      this.tunnels.set(peer.nodeId, tunnel);
-      tunnel.users++;
-      try {
-        const { normfsListenAddr } = await tunnel.opening;
+      if (peer.hasKeys) return;
+      await this.withTunnel(peer.nodeId, uri, async (normfsListenAddr) => {
         if (closed) return;
         socket = plugin.connectTunnel(normfsListenAddr);
         socket.once('connect', () => { if (!closed) port.postMessage('open'); });
@@ -146,13 +168,7 @@ export class MeshPlugin {
           if (closed) break;
           port.postMessage(frame);
         }
-      } finally {
-        if (--tunnel.users === 0) {
-          this.tunnels.delete(peer.nodeId);
-          const opened = await tunnel.opening.catch(() => null);
-          if (opened) await client.closeTunnel(opened.tunnelId);
-        }
-      }
+      });
     } catch (error) {
       if (!closed) console.warn('Mesh connection failed:', error instanceof Error ? error.message : 'unavailable');
     } finally {

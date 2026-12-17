@@ -81,12 +81,13 @@ fn registration_response(body: &[u8], expected: ncmesh::NodeId) -> Vec<u8> {
     let key = ncmesh::PublicKey::try_from_slice(&station.public_key).unwrap();
     assert_eq!(key.node_id(), expected);
     assert_eq!(station.id.as_ref(), expected.as_bytes());
-    let mut proof = b"norm-cloud.station.register.v3\0".to_vec();
+    let mut proof = b"norm-cloud.station.register.v4\0".to_vec();
     proof.push(station.key_type as u8);
     proof.extend_from_slice(&request.trx);
     proof.extend_from_slice(&Sha256::digest([42; 64]));
     proof.extend_from_slice(&station.id);
     proof.extend_from_slice(&Sha256::digest(station.name.as_bytes()));
+    proof.extend_from_slice(&Sha256::digest(&station.encapsulation_key));
     let signature = station.signature.as_ref().try_into().unwrap();
     assert!(key.verify(&proof, signature));
     proof[30] ^= 1;
@@ -110,7 +111,7 @@ fn registration_response(body: &[u8], expected: ncmesh::NodeId) -> Vec<u8> {
 async fn registration_retries_frozen_proof_and_stops_on_complete_bad_response() {
     let (listener, client) = fixture().await;
     let (dir, fs) = fs().await;
-    let identity = StationIdentity::new(&fs, dir.path());
+    let identity = StationIdentity::new(&fs, dir.path(), true);
     let expected = fs.get_mesh_peer_id();
     let registration = register::Registration::new(&client, &identity).unwrap();
     let server = tokio::spawn(async move {
@@ -139,7 +140,7 @@ async fn registration_retries_frozen_proof_and_stops_on_complete_bad_response() 
 async fn interrupted_registration_body_can_retry_but_application_denial_cannot() {
     let (listener, client) = fixture().await;
     let (dir, fs) = fs().await;
-    let identity = StationIdentity::new(&fs, dir.path());
+    let identity = StationIdentity::new(&fs, dir.path(), true);
     let expected = fs.get_mesh_peer_id();
     let registration = register::Registration::new(&client, &identity).unwrap();
     let server = tokio::spawn(async move {
@@ -167,7 +168,7 @@ async fn interrupted_registration_body_can_retry_but_application_denial_cannot()
 async fn registration_finishes_after_https_response_and_does_not_open_a_channel() {
     let (listener, client) = fixture().await;
     let (dir, fs) = fs().await;
-    let identity = StationIdentity::new(&fs, dir.path());
+    let identity = StationIdentity::new(&fs, dir.path(), true);
     let expected = fs.get_mesh_peer_id();
     let server = async {
         let (stream, head, body) = request(&listener).await;
@@ -221,7 +222,7 @@ fn rejects_ambiguous_origins_and_redacts_credentials() {
 async fn expired_registration_can_retry_with_a_fresh_signed_request() {
     let (listener, client) = fixture().await;
     let (dir, fs) = fs().await;
-    let identity = StationIdentity::new(&fs, dir.path());
+    let identity = StationIdentity::new(&fs, dir.path(), true);
     let expected = fs.get_mesh_peer_id();
     let mut registration = register::Registration::new(&client, &identity).unwrap();
     let deadline = Instant::now() + Duration::from_secs(23 * 60 * 60);
@@ -250,7 +251,7 @@ async fn expired_registration_can_retry_with_a_fresh_signed_request() {
 async fn registration_refuses_another_mesh_key_or_a_mismatched_response() {
     let (listener, client) = fixture().await;
     let (dir, fs) = fs().await;
-    let mut identity = StationIdentity::new(&fs, dir.path());
+    let mut identity = StationIdentity::new(&fs, dir.path(), true);
     let expected = fs.get_mesh_peer_id();
     let registration = register::Registration::new(&client, &identity).unwrap();
     identity.mesh_id = ncmesh::NodeId([9; 48]);

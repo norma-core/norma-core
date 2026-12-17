@@ -68,16 +68,35 @@ export class NormFsClient extends EventTarget {
     private nextReadId = 1;
     private pendingReads = new Map<number, PendingStreamRequest>();
 
-    private pendingSetup?: PendingRequest<normfs.ISetupResponse>;
+    private pendingSetup?: PendingRequest<normfs.ISetupResponse> & { share: boolean };
 
     public onOpen(): Promise<normfs.ISetupResponse> {
+        return this.setup(false);
+    }
+
+    public requestMeshInvite(): Promise<normfs.ISetupResponse> {
+        return this.setup(true);
+    }
+
+    private setup(share: boolean): Promise<normfs.ISetupResponse> {
+        // Setup has no request ID. Never replace the outstanding caller.
+        if (this.pendingSetup) return Promise.reject(ErrBufferFull);
         return new Promise((resolve, reject) => {
             const timeout = setTimeout(() => {
                 this.pendingSetup = undefined;
                 reject(new Error("Setup response timeout"));
             }, SETUP_RESPONSE_TIMEOUT);
-            this.pendingSetup = { resolve, reject, timeout };
-            this.send({ setup: { version: Long.fromNumber(CLIENT_VERSION) } });
+            this.pendingSetup = { resolve, reject, timeout, share };
+            try {
+                this.send({ setup: {
+                    version: Long.fromNumber(CLIENT_VERSION),
+                    meshShare: share ? normfs.MeshShare.MSH_INVITE : undefined,
+                } });
+            } catch (error) {
+                this.pendingSetup = undefined;
+                clearTimeout(timeout);
+                reject(error);
+            }
         });
     }
 
@@ -108,16 +127,25 @@ export class NormFsClient extends EventTarget {
     public processStreamFsResponse(response: normfs.ServerResponse) {
         if (response.setup) {
             const setup = this.pendingSetup;
-            if (setup) {
-                this.pendingSetup = undefined;
-                clearTimeout(setup.timeout);
-                const version = longToNumber(response.setup.version);
-                if (version !== CLIENT_VERSION) {
-                    setup.reject(new Error("Incompatible NormFS setup version " + version));
-                    return;
-                }
-                setup.resolve(response.setup);
+            if (!setup) return;
+            this.pendingSetup = undefined;
+            clearTimeout(setup.timeout);
+            const version = longToNumber(response.setup.version);
+            if (version !== CLIENT_VERSION) {
+                setup.reject(new Error("Incompatible NormFS setup version " + version));
+                return;
             }
+            if (setup.share) {
+                // Initial setup also starts video subscriptions. A private
+                // reply belongs only to the Viewer action that requested it.
+                setup.resolve(response.setup);
+                return;
+            }
+            if (response.setup.meshInvite) {
+                setup.reject(ErrInvalidResponse);
+                return;
+            }
+            setup.resolve(response.setup);
             this.dispatchEvent(new CustomEvent('__setup_response', { detail: response.setup }));
         } else if (response.ping) {
             // Pong, not used

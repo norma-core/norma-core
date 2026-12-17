@@ -25,6 +25,7 @@ pub(crate) async fn serve(
     fs: Arc<NormFS>,
     access: MeshAccess,
     handle: &MeshHandle,
+    invite: ncmesh::MeshAddress,
 ) -> io::Result<()> {
     let mut connections = JoinSet::new();
     loop {
@@ -46,13 +47,18 @@ pub(crate) async fn serve(
                 {
                     continue;
                 }
-                connections.spawn(connection(stream, fs.clone(), handle.clone()));
+                connections.spawn(connection(stream, fs.clone(), handle.clone(), invite.clone()));
             }
         }
     }
 }
 
-async fn connection(stream: MeshStream, fs: Arc<NormFS>, mesh: MeshHandle) -> Result<(), Error> {
+async fn connection(
+    stream: MeshStream,
+    fs: Arc<NormFS>,
+    mesh: MeshHandle,
+    invite: ncmesh::MeshAddress,
+) -> Result<(), Error> {
     let tracking = fs
         .track_mesh_stream(&mesh, &stream, PORT_WEB, Service::Http)
         .await?;
@@ -95,7 +101,14 @@ async fn connection(stream: MeshStream, fs: Arc<NormFS>, mesh: MeshHandle) -> Re
             }
         };
         ws.set_max_message_size(16 * 1024 * 1024);
-        normfs::server::websocket::handle_tracked_websocket(ws, fs, client, tracking).await?;
+        normfs::server::websocket::handle_tracked_websocket_with_invite(
+            ws,
+            fs,
+            client,
+            tracking,
+            Some(invite),
+        )
+        .await?;
     } else {
         tracking.finish(CloseReason::EndOfStream);
     }

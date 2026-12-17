@@ -20696,6 +20696,115 @@ export namespace normfs {
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
 
+    /** Properties of a Stamp. */
+    interface IStamp {
+
+        /** Stamp monotonicStampNs */
+        monotonicStampNs?: (Long|null);
+
+        /** Stamp localStampNs */
+        localStampNs?: (Long|null);
+
+        /** Stamp appStartId */
+        appStartId?: (Long|null);
+    }
+
+    /** Represents a Stamp. */
+    class Stamp implements IStamp {
+
+        /**
+         * Constructs a new Stamp.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: normfs.IStamp);
+
+        /** Stamp monotonicStampNs. */
+        public monotonicStampNs: Long;
+
+        /** Stamp localStampNs. */
+        public localStampNs: Long;
+
+        /** Stamp appStartId. */
+        public appStartId: Long;
+
+        /**
+         * Creates a new Stamp instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns Stamp instance
+         */
+        public static create(properties?: normfs.IStamp): normfs.Stamp;
+
+        /**
+         * Encodes the specified Stamp message. Does not implicitly {@link normfs.Stamp.verify|verify} messages.
+         * @param message Stamp message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: normfs.IStamp, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified Stamp message, length delimited. Does not implicitly {@link normfs.Stamp.verify|verify} messages.
+         * @param message Stamp message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: normfs.IStamp, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a Stamp message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns Stamp
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): normfs.Stamp;
+
+        /**
+         * Decodes a Stamp message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns Stamp
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): normfs.Stamp;
+
+        /**
+         * Verifies a Stamp message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a Stamp message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns Stamp
+         */
+        public static fromObject(object: { [k: string]: any }): normfs.Stamp;
+
+        /**
+         * Creates a plain object from a Stamp message. Also converts values to other types if specified.
+         * @param message Stamp
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: normfs.Stamp, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this Stamp to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for Stamp
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
     /** OffsetType enum. */
     enum OffsetType {
         OT_ABSOLUTE = 0,
@@ -20805,11 +20914,20 @@ export namespace normfs {
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
 
+    /** MeshShare enum. */
+    enum MeshShare {
+        MSH_NONE = 0,
+        MSH_INVITE = 1
+    }
+
     /** Properties of a SetupRequest. */
     interface ISetupRequest {
 
         /** SetupRequest version */
         version?: (Long|null);
+
+        /** SetupRequest meshShare */
+        meshShare?: (normfs.MeshShare|null);
     }
 
     /** Represents a SetupRequest. */
@@ -20823,6 +20941,9 @@ export namespace normfs {
 
         /** SetupRequest version. */
         public version: Long;
+
+        /** SetupRequest meshShare. */
+        public meshShare: normfs.MeshShare;
 
         /**
          * Creates a new SetupRequest instance using the specified properties.
@@ -20926,6 +21047,9 @@ export namespace normfs {
 
         /** SetupResponse meshStatus */
         meshStatus?: (normfs.MeshStatus|null);
+
+        /** SetupResponse meshInvite */
+        meshInvite?: (string|null);
     }
 
     /** Represents a SetupResponse. */
@@ -20951,6 +21075,9 @@ export namespace normfs {
 
         /** SetupResponse meshStatus. */
         public meshStatus: normfs.MeshStatus;
+
+        /** SetupResponse meshInvite. */
+        public meshInvite: string;
 
         /**
          * Creates a new SetupResponse instance using the specified properties.
@@ -22047,14 +22174,20 @@ export namespace normfs {
         /** Properties of an Event. */
         interface IEvent {
 
+            /** Event monotonicStampNs */
+            monotonicStampNs?: (Long|null);
+
+            /** Event localStampNs */
+            localStampNs?: (Long|null);
+
+            /** Event appStartId */
+            appStartId?: (Long|null);
+
             /** Event kind */
             kind?: (normfs.connections.Kind|null);
 
             /** Event connectionId */
             connectionId?: (Uint8Array|null);
-
-            /** Event localStampNs */
-            localStampNs?: (Long|null);
 
             /** Event durationNs */
             durationNs?: (Long|null);
@@ -22083,8 +22216,8 @@ export namespace normfs {
             /** Event activeCount */
             activeCount?: (number|null);
 
-            /** Event startupId */
-            startupId?: (Uint8Array|null);
+            /** Event startupOffset */
+            startupOffset?: (Uint8Array|null);
         }
 
         /** Represents an Event. */
@@ -22096,14 +22229,20 @@ export namespace normfs {
              */
             constructor(properties?: normfs.connections.IEvent);
 
+            /** Event monotonicStampNs. */
+            public monotonicStampNs: Long;
+
+            /** Event localStampNs. */
+            public localStampNs: Long;
+
+            /** Event appStartId. */
+            public appStartId: Long;
+
             /** Event kind. */
             public kind: normfs.connections.Kind;
 
             /** Event connectionId. */
             public connectionId: Uint8Array;
-
-            /** Event localStampNs. */
-            public localStampNs: Long;
 
             /** Event durationNs. */
             public durationNs: Long;
@@ -22132,8 +22271,8 @@ export namespace normfs {
             /** Event activeCount. */
             public activeCount: number;
 
-            /** Event startupId. */
-            public startupId: Uint8Array;
+            /** Event startupOffset. */
+            public startupOffset: Uint8Array;
 
             /**
              * Creates a new Event instance using the specified properties.

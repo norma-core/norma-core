@@ -1,6 +1,7 @@
 from __future__ import annotations
 import asyncio
 import base64
+import re
 import struct
 import tempfile
 import threading
@@ -57,15 +58,23 @@ class Client:
         self._ready = asyncio.Event()
         self._mesh = mesh
         self._direct_addrs = tuple(direct_addrs)
-        self._target = None
+        self._target: str | None = None
+        self._invite: str | None = None
         if addr.startswith("ncmesh://"):
             try:
                 import ncmesh
             except ImportError as exc:
                 raise ImportError("ncmesh:// requires the ncmesh Python package") from exc
-            self._target = ncmesh.parse_address(addr)
+            if re.fullmatch(r"ncmesh://[A-Za-z0-9_-]{4196}", addr):
+                # open_stream validates the contact and gives us the authenticated ID.
+                self._invite = addr
+                self.addr = ""
+            else:
+                self._target = ncmesh.parse_address(addr)
+                if mesh is None:
+                    raise ValueError("a new Mesh identity needs a permanent invite from Station Viewer")
         elif "://" in addr or mesh is not None or direct_addrs:
-            raise ValueError("expected ncmesh://<mesh-id> for Mesh or host:port for TCP")
+            raise ValueError("expected a Mesh ID or permanent invite for Mesh, or host:port for TCP")
 
         self.c2s = asyncio.Queue(maxsize=1024)
         self.s2c = asyncio.Queue(maxsize=1024)
@@ -102,7 +111,7 @@ class Client:
 
     async def manage_connection(self):
         try:
-            if self._target is not None and self._mesh is None:
+            if self._invite is not None and self._mesh is None:
                 from ncmesh import MeshClient
 
                 # Keep the same identity across reconnects. An injected client
@@ -119,12 +128,18 @@ class Client:
             self._ready.set()
 
     async def _connect(self):
-        if self._target is not None:
+        if self._mesh is not None:
             from ncmesh import PORT_NORMFS
 
             stream = await self._mesh.open_stream(
-                self.addr, PORT_NORMFS, direct_addrs=self._direct_addrs,
+                self._invite or self.addr, PORT_NORMFS, direct_addrs=self._direct_addrs,
             )
+            if self._target is not None and self._target != stream.peer_id:
+                stream.close()
+                raise ErrInvalidResponse("authenticated Mesh peer differs from the requested peer")
+            self._target = stream.peer_id
+            self.addr = "ncmesh://" + stream.peer_id
+            self._invite = None
             self.reader = self.writer = stream
         else:
             host, port = self.addr.rsplit(":", 1)
@@ -518,7 +533,7 @@ async def new_station_client(
     server: str, logger, *, mesh: MeshClient | None = None,
     direct_addrs: Sequence[str] = (), timeout: float | None = None,
 ) -> StationClient:
-    """Connect to a TCP host (default port 8888) or ncmesh://<mesh-id>.
+    """Connect to TCP (default port 8888), a permanent invite, or a saved Mesh ID.
 
     A supplied MeshClient stays owned by the caller. Otherwise a temporary
     identity uses the public relay pool unless direct addresses were supplied.

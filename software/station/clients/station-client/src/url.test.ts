@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InvalidStationAddress, parseStationAddress, toWebUrl } from './url.js';
+import { InvalidStationAddress, isMeshInvite, parseStationAddress, toWebUrl } from './url.js';
 
 describe('station address', () => {
   it('keeps Mesh IDs case-sensitive and rejects everything after the ID', () => {
@@ -12,6 +12,14 @@ describe('station address', () => {
       }
     }
     expect(() => parseStationAddress('ncmesh://short')).toThrow(InvalidStationAddress);
+  });
+
+  it('recognizes private invites without turning them into saved station endpoints', () => {
+    const link = 'ncmesh://' + 'Ab-_'.repeat(1049);
+    expect(isMeshInvite(link)).toBe(true);
+    expect(isMeshInvite(link + '?relay=localhost:1234')).toBe(false);
+    expect(isMeshInvite('ncmesh://' + 'b'.repeat(64))).toBe(false);
+    expect(() => parseStationAddress(link)).toThrow('Pair with this invite first');
   });
 
   it('fills in the station default port and the NormFS path', () => {

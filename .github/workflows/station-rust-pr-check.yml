@@ -214,7 +214,7 @@ jobs:
           venv="$(mktemp -d "$RUNNER_TEMP/station-py.XXXXXXXX")"
           python3 -m venv "$venv"
           "$venv/bin/python" -m unittest -v software.station.shared.station_py.test_connections
-          "$venv/bin/python" -m pip install -r software/station/shared/station_py/requirements-mesh.txt
+          "$venv/bin/python" -m pip install -r software/station/shared/station_py/requirements-mesh.txt "websockets>=13,<17"
           "$venv/bin/python" -m unittest -v software.station.shared.station_py.test_connections
 
       # Each feature alone, and none, so the cfg branches off the default set compile.

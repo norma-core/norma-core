@@ -22,6 +22,14 @@ message Id {
     bytes raw = 1;
 }
 
+// Station's time: monotonic (CLOCK_BOOTTIME on Linux, CLOCK_MONOTONIC_RAW on
+// macOS), wall clock, and the unix second the process started.
+message Stamp {
+    uint64 monotonic_stamp_ns = 1;
+    uint64 local_stamp_ns     = 2;
+    uint64 app_start_id       = 3;
+}
+
 enum OffsetType {
     OT_ABSOLUTE = 0;
     OT_SHIFT_FROM_TAIL = 1;
@@ -32,8 +40,16 @@ message Offset {
     OffsetType type = 2;
 }
 
+// A Viewer requests the permanent private link only when someone copies it.
+// A host must explicitly allow sharing on that connection.
+enum MeshShare {
+    MSH_NONE   = 0;
+    MSH_INVITE = 1;
+}
+
 message SetupRequest {
-    uint64 version = 1;
+    uint64    version    = 1;
+    MeshShare mesh_share = 2;
 }
 
 // Listener availability when the server answers the setup request. The
@@ -51,6 +67,7 @@ message SetupResponse {
     string     instance_id       = 3;
     bytes      mesh_peer_id      = 4; // Public 48-byte ncmesh NodeId.
     MeshStatus mesh_status       = 5;
+    string     mesh_invite       = 6; // Private ncmesh:// link for first pairing. Empty unless requested and allowed.
 }
 
 message PingRequest {

@@ -19,15 +19,19 @@ enum StationKeyType {
 // Register Station through POST /exec. The raw 48-byte Mesh ID must equal
 // ncmesh::PublicKey::node_id() for the supplied ML-DSA-65 public key.
 // The Mesh key signs the following bytes in order, without length prefixes.
-//   "norm-cloud.station.register.v3\0" (including the trailing NUL)
+//   "norm-cloud.station.register.v4\0" (including the trailing NUL)
 //   key_type (one byte), trx (16 bytes), SHA-256(decoded bearer token),
-//   id (48 bytes), SHA-256(UTF-8 name).
+//   id (48 bytes), SHA-256(UTF-8 name), SHA-256(encapsulation_key).
+// Over HTTPS, a Mesh-enabled Station supplies its ML-KEM-768 public key.
+// Together with public_key this forms the permanent private invite. The
+// empty key disables Mesh access without affecting HTTPS uploads.
 message RegisterRequest {
-	bytes          id         = 1;
-	string         name       = 2;
-	bytes          public_key = 3;
-	bytes          signature  = 4;
-	StationKeyType key_type   = 5;
+	bytes          id                = 1;
+	string         name              = 2;
+	bytes          public_key        = 3;
+	bytes          signature         = 4;
+	StationKeyType key_type          = 5;
+	bytes          encapsulation_key = 6;
 }
 
 message ServerResponse {

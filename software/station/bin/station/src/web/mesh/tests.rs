@@ -115,11 +115,25 @@ async fn check_queues(http: &mut SendRequest<Empty<Bytes>>, fs: &NormFS) {
     );
     let stream = hyper::upgrade::on(response).await.unwrap();
     let mut data = WebSocket::after_handshake(TokioIo::new(stream), Role::Client);
-    data.write_frame(fs_request(fs_proto::Request::Setup { version: 1 }))
-        .await
-        .unwrap();
+    data.write_frame(fs_request(fs_proto::Request::Setup {
+        version: 1,
+        mesh_share: fs_proto::MeshShare::None,
+    }))
+    .await
+    .unwrap();
     let response = fs_response(&mut data).await;
     let setup = response.setup().unwrap();
+    assert!(setup.mesh_invite().is_empty());
+    data.write_frame(fs_request(fs_proto::Request::Setup {
+        version: 1,
+        mesh_share: fs_proto::MeshShare::Invite,
+    }))
+    .await
+    .unwrap();
+    let shared = fs_response(&mut data).await;
+    let link = MeshAddress::parse(shared.setup().unwrap().mesh_invite()).unwrap();
+    assert_eq!(link.node_id, fs.get_mesh_peer_id());
+    assert!(link.invite.is_some());
     let upgraded = connection_events(fs)
         .await
         .into_iter()
@@ -231,14 +245,15 @@ async fn cloud_fetches_the_viewer_and_upgrades_to_normfs_on_the_same_mesh_stream
         config.relays.push(relay_addr.to_string());
         config.access = MeshAccess::Only(vec![handle.local_node_id()]);
         let (stop, done) = tokio::sync::oneshot::channel();
-        let station = tokio::spawn(crate::mesh::run(Some(config), fs.clone(), None, async {
-            done.await.map_err(io::Error::other)
-        }));
+        let (ready, invite) = tokio::sync::oneshot::channel();
+        let station = tokio::spawn(crate::mesh::run(
+            Some(config),
+            fs.clone(),
+            Some(ready),
+            async { done.await.map_err(io::Error::other) },
+        ));
         let peer = fs.get_mesh_peer_id();
-        handle
-            .connect_address(MeshAddress::new(peer))
-            .await
-            .unwrap();
+        handle.connect_address(invite.await.unwrap()).await.unwrap();
         mux.wait_peer_connected(peer, Duration::from_secs(10))
             .await
             .unwrap();
@@ -274,7 +289,8 @@ async fn authenticated_session_outside_the_web_allow_list_gets_no_http_or_upgrad
         // Keep the underlying session authenticated, as can happen with a saved peer.
         let endpoint = MeshConfig::new(addr).bind(fs.clone()).await.unwrap();
         let peer = fs.get_mesh_peer_id();
-        let address = MeshAddress::new(peer).with_direct_addrs([endpoint.mux().handle().local_addr()]);
+        let invite = endpoint.invite().clone();
+        let address = invite.clone().with_direct_addrs([endpoint.mux().handle().local_addr()]);
         let listener = endpoint.mux().listen(PORT_WEB).await.unwrap();
         let server_handle = endpoint.mux().handle().clone();
         let (stop, done) = tokio::sync::oneshot::channel();
@@ -282,7 +298,7 @@ async fn authenticated_session_outside_the_web_allow_list_gets_no_http_or_upgrad
         let station = tokio::spawn(endpoint.run_until(async move {
             tokio::select! {
                 result = done => result.map_err(io::Error::other),
-                result = serve(listener, station_fs, MeshAccess::Only(vec![]), &server_handle) => result,
+                result = serve(listener, station_fs, MeshAccess::Only(vec![]), &server_handle, invite) => result,
             }
         }));
         let config = MeshServiceConfig::new(dir.path().join("client"), addr);

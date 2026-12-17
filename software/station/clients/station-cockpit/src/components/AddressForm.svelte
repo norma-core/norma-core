@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { InvalidStationAddress, parseStationAddress } from '@normacore/station-client';
+  import { onDestroy } from 'svelte';
+  import { InvalidStationAddress, isMeshInvite, parseStationAddress } from '@normacore/station-client';
   import { forgetStation, loadRecents, rememberStation, type RecentStation } from '../lib/recents.ts';
 
   /**
@@ -48,8 +49,32 @@
     }
   }
 
-  function connect(value: string): void {
-    // Say what is wrong with the address before any connection is attempted.
+  let pairing = $state(false);
+  let disposed = false;
+  onDestroy(() => { disposed = true; });
+
+  async function connect(value: string): Promise<void> {
+    if (pairing) return;
+    value = value.trim();
+    if (isMeshInvite(value)) {
+      address = '';
+      if (!window.cockpit?.mesh) {
+        error = 'Pairing requires a Mesh-enabled Cockpit build.';
+        return;
+      }
+      pairing = true;
+      error = null;
+      try {
+        value = await window.cockpit.mesh.pair(value);
+        if (disposed) return;
+        address = value;
+      } catch {
+        error = 'Could not pair. Check that Station is online with Mesh enabled, then paste the invite again.';
+        return;
+      } finally {
+        pairing = false;
+      }
+    }
     let said: string;
     try {
       said = parseStationAddress(value).label;
@@ -66,7 +91,7 @@
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     if (address.trim() !== '') {
-      connect(address);
+      void connect(address);
     }
   }
 
@@ -80,12 +105,13 @@
 <form class:compact onsubmit={submit}>
   <input
     bind:value={address}
+    disabled={pairing}
     aria-label={label}
-    placeholder={window.cockpit?.mesh ? (compact ? 'Host or ncmesh://…' : 'robot.local, web address or ncmesh://…') : 'robot.local, 10.0.0.5, or the web interface address'}
+    placeholder={window.cockpit?.mesh ? (compact ? 'Host or Mesh invite' : 'Station address, Mesh invite or ID') : 'robot.local, 10.0.0.5, or the web interface address'}
     spellcheck="false"
     autocomplete="off"
   />
-  <button type="submit" disabled={address.trim() === ''}>Connect</button>
+  <button type="submit" disabled={pairing || address.trim() === ''}>{pairing ? 'Pairing…' : 'Connect'}</button>
 </form>
 {#if window.cockpit?.mesh && !compact}
   <div class="mesh-id">

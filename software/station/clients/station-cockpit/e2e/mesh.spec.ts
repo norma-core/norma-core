@@ -43,7 +43,7 @@ async function delayedRelay(target: string) {
 }
 
 const station = process.env.COCKPIT_TEST_STATION;
-test('the Station Mesh ID works through discovery and after the relay stops', async () => {
+test('a permanent invite pairs once and the saved Mesh ID works after the relay stops', async () => {
   test.skip(!station, 'Set COCKPIT_TEST_STATION to a built Station binary and run npm run build:mesh');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-mesh-e2e-'));
   const config = path.join(root, 'station.yaml');
@@ -76,7 +76,7 @@ test('the Station Mesh ID works through discovery and after the relay stops', as
     try {
       let log = '';
       child.stderr.on('data', (chunk) => { log += chunk; });
-      const address = /Station Mesh address (ncmesh:\/\/[A-Za-z0-9_-]{64})\s/;
+      const address = /Station Mesh ID (ncmesh:\/\/[A-Za-z0-9_-]{64})\s/;
       await expect.poll(() => log).toMatch(address);
       // Forget an attached WebSocket address, then add the same Station by Mesh.
       const web = /WebSocket server listening on (127\.0\.0\.1:\d+)/;
@@ -88,9 +88,32 @@ test('the Station Mesh ID works through discovery and after the relay stops', as
       await page.getByRole('button', { name: /^Disconnect and forget / }).press('Enter');
       await expect(page.getByLabel('Station address')).toBeVisible();
       await expect(page.locator('.recent')).toHaveCount(0);
-      await page.getByLabel('Station address').fill(log.match(address)![1]!);
+      // Get the invite through the real Station Viewer without touching the
+      // host's clipboard. Only the public ID should survive the first dial.
+      const nextWindow = app.waitForEvent('window');
+      await app.evaluate(({ BrowserWindow }, host) => {
+        const viewer = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+        void viewer.loadURL('http://' + host + '/');
+      }, log.match(web)![1]!);
+      const viewer = await nextWindow;
+      await viewer.getByRole('button', { name: 'Invite', exact: true }).first().waitFor();
+      await viewer.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+        document.execCommand = () => false;
+      });
+      await viewer.getByRole('button', { name: 'Invite', exact: true }).first().click();
+      const dialog = viewer.getByRole('dialog', { name: 'Permanent Mesh invite' });
+      await dialog.getByRole('button', { name: 'Copy permanent invite' }).click();
+      const invite = await dialog.getByRole('textbox').inputValue();
+      await viewer.close();
+      expect(/^ncmesh:\/\/[A-Za-z0-9_-]{4196}$/.test(invite)).toBe(true);
+      await page.getByLabel('Station address').fill(invite);
       await page.getByLabel('Station address').press('Enter');
       await expect(page.locator('.state')).toHaveText(/waiting|live/, { timeout: 25_000 });
+      const saved = await page.evaluate(() => JSON.stringify(localStorage));
+      expect(saved.includes(invite)).toBe(false);
+      expect(saved.includes(log.match(address)![1]!)).toBe(true);
+      expect(page.url().includes(invite) || log.includes(invite)).toBe(false);
       // A new NormFS stream must open over the direct path with the relay gone.
       await expect.poll(() => log, { timeout: 35_000 }).toMatch(/mesh peer .* (connected|migrated route) \(Direct\(/);
       delayed.stop();

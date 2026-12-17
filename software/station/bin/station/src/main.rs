@@ -1445,7 +1445,7 @@ fn stop_when_closed(
 }
 
 struct Services {
-    mesh_ready: Option<tokio::sync::oneshot::Sender<()>>,
+    mesh_ready: Option<tokio::sync::oneshot::Sender<ncmesh::MeshAddress>>,
     cloud: Option<tokio::task::JoinHandle<()>>,
     cloud_configuration: tokio::task::JoinHandle<()>,
     server: Option<tokio::task::JoinHandle<()>>,
@@ -1501,7 +1501,7 @@ async fn start_services(
         server_handle = Some(station.start_server(tcp_addr).await?);
     }
 
-    let identity = cloud::StationIdentity::new(&station.normfs, &station.base_path);
+    let identity = cloud::StationIdentity::new(&station.normfs, &station.base_path, mesh_enabled);
     let (cloud_updates, cloud_clients) = tokio::sync::watch::channel(station.cloud.clone());
     let configuration = Arc::new(cloud::configuration::Configuration::new(
         args.config.clone(),
@@ -1540,17 +1540,20 @@ async fn start_services(
             rx
         });
         web_server_handle = Some(tokio::spawn(async move {
-            if let Some(rx) = ready
-                && rx.await.is_err()
-            {
-                return;
-            }
+            let invite = match ready {
+                Some(rx) => match rx.await {
+                    Ok(address) => Some(address),
+                    Err(_) => return,
+                },
+                None => None,
+            };
             if let Err(e) = web::server::start_server(
                 listener,
                 normfs_clone,
                 web_shutdown_clone,
                 static_path,
                 enrollment,
+                invite,
             )
             .await
             {
@@ -1560,7 +1563,7 @@ async fn start_services(
     }
 
     let cloud = tokio::spawn(async move {
-        cloud::run_configured(identity, cloud_clients, mesh_enabled).await;
+        cloud::run_configured(identity, cloud_clients).await;
     });
     let cloud_configuration = tokio::spawn(async move { configuration.watch().await });
     Ok(Services {

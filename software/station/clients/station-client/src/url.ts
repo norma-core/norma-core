@@ -15,6 +15,11 @@ export class InvalidStationAddress extends Error {
   }
 }
 
+/** A private link must be paired by the native Mesh client before saving an endpoint. */
+export function isMeshInvite(text: string): boolean {
+  return /^ncmesh:\/\/[A-Za-z0-9_-]{4196}$/.test(text);
+}
+
 const DEFAULT_PORT = 8889;
 const API_PATH = '/api';
 const SCHEMES = ['ws:', 'wss:', 'http:', 'https:'];
@@ -47,6 +52,9 @@ export function parseStationAddress(input: string): StationEndpoint {
   }
 
   if (text.startsWith('ncmesh://')) {
+    if (isMeshInvite(text)) {
+      throw new InvalidStationAddress('Pair with this invite first, then connect using the Mesh ID.');
+    }
     // Mesh IDs are case-sensitive. Keep routing data and secrets out of saved addresses.
     const match = /^ncmesh:\/\/([A-Za-z0-9_-]{64}|[0-9a-fA-F]{96})$/.exec(text);
     if (!match) {

@@ -437,7 +437,7 @@ mod tests {
         let path = dir.path().join("station.yaml");
         write_yaml(&path, &config, false).unwrap();
         let (clients, _) = watch::channel(Some(Arc::new(Client::new(&cloud).unwrap())));
-        let station = StationIdentity::new(&fs, &data);
+        let station = StationIdentity::new(&fs, &data, false);
         let cfg = Configuration::new(
             path,
             NormFsPersistenceMode::Durable,
@@ -597,7 +597,7 @@ mod tests {
         .unwrap();
         let (clients, _) = watch::channel(None);
         let mut config = Config::default();
-        let station = StationIdentity::new(&fs, &dir.path().join("data"));
+        let station = StationIdentity::new(&fs, &dir.path().join("data"), false);
         let configuration = Configuration::new(
             path.clone(),
             NormFsPersistenceMode::Durable,

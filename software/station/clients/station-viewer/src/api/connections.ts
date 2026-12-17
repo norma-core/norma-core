@@ -2,7 +2,7 @@ import { ErrEntryNotFound, ErrQueueNotFound, type NormFsClient, type StreamEntry
 import { normfs } from '@/api/proto.js';
 
 export const CONNECTIONS_QUEUE = 'normfs/connections';
-export const LOG_PAGE_SIZE = 50;
+const LOG_PAGE_SIZE = 50;
 const { Kind, Service, Transport, Probe, CloseReason } = normfs.connections;
 type Reader = Pick<NormFsClient, 'readRange'>;
 
@@ -19,6 +19,15 @@ function address(bytes: Uint8Array): string | undefined {
 export function meshAddressFromSetup(setup: normfs.ISetupResponse): string | undefined {
   return setup.meshStatus === normfs.MeshStatus.MS_ENABLED && setup.meshPeerId
     ? address(setup.meshPeerId) : undefined;
+}
+
+export async function permanentInvite(client: Pick<NormFsClient, 'requestMeshInvite'>, expected: string): Promise<string> {
+  const reply = await client.requestMeshInvite();
+  if (meshAddressFromSetup(reply) !== expected ||
+      !reply.meshInvite || !/^ncmesh:\/\/[A-Za-z0-9_-]{4196}$/.test(reply.meshInvite)) {
+    throw new Error('Station did not return a private Mesh invite.');
+  }
+  return reply.meshInvite;
 }
 
 function relayHops(via: Uint8Array, mask: number) {
@@ -54,7 +63,10 @@ function entryId(bytes: Uint8Array): bigint {
 export function decodeConnection({ id, data }: StreamEntry) {
   const event = normfs.connections.Event.decode(data);
   const started = event.kind === Kind.CK_STARTED;
-  if (!event.startupId.length || event.connectionId.length !== (started ? 0 : 16)) {
+  const entry = entryId(id);
+  const startupEntry = entryId(event.startupOffset);
+  if (!event.startupOffset.length || event.connectionId.length !== (started ? 0 : 16)
+    || startupEntry > entry || (started && startupEntry !== entry)) {
     throw new Error('Invalid connection record');
   }
   const { measurement, service, kind } = event;
@@ -68,9 +80,12 @@ export function decodeConnection({ id, data }: StreamEntry) {
     : transport === Transport.CT_RELAY_UDP || transport === Transport.CT_DIRECT_UDP ? 'UDP' : undefined;
   const sampled = measurement?.probe === Probe.CP_REPLY || measurement?.probe === Probe.CP_TIMEOUT;
   return {
-    entry: entryId(id),
+    entry,
     id: hex(event.connectionId),
-    startupId: event.startupId,
+    startupOffset: event.startupOffset,
+    startupEntry,
+    appStartId: event.appStartId.toString(),
+    monotonicMs: event.monotonicStampNs.div(1_000_000).toNumber(),
     activeCount: event.activeCount,
     kind,
     started,
@@ -110,12 +125,18 @@ export function decodeConnection({ id, data }: StreamEntry) {
 
 export type ConnectionRow = ReturnType<typeof decodeConnection>;
 
-// The tail can move between requests. Older pages are anchored to the oldest
-// visible record, with its full unsigned queue ID, so no event is repeated.
-export async function readConnectionLog(client: Reader, before?: bigint, size = LOG_PAGE_SIZE): Promise<ConnectionRow[]> {
+export interface ConnectionLogPage {
+  rows: ConnectionRow[];
+  unreadable: number;
+  before?: bigint;
+}
+
+// Use the oldest queue offset for paging, even if its payload is unreadable.
+// The tail can move between requests and IDs may exceed Number precision.
+export async function readConnectionLog(client: Reader, before?: bigint, size = LOG_PAGE_SIZE): Promise<ConnectionLogPage> {
   const latest = before === undefined;
   const limit = !latest && before < BigInt(size) ? Number(before) : size;
-  if (limit <= 0) return [];
+  if (limit <= 0) return { rows: [], unreadable: 0 };
   let offset = latest ? BigInt(limit - 1) : before - BigInt(limit);
   const bytes = new Uint8Array(offset <= 0xffffffffffffffffn ? 8 : 16);
   for (let i = 0; i < bytes.length; i++) {
@@ -132,19 +153,31 @@ export async function readConnectionLog(client: Reader, before?: bigint, size = 
     // Memory-only restarts preserve the next ID, but the preceding run is
     // gone. A page spanning startup can still contain this run's events.
     const [tail] = await client.readRange(CONNECTIONS_QUEUE, Uint8Array.of(0), 1, normfs.OffsetType.OT_SHIFT_FROM_TAIL);
-    const { entry, startupId } = decodeConnection(tail);
-    const available = (before ?? entry + 1n) - entryId(startupId);
-    if (available <= 0n) return [];
+    const { entry, startupOffset, startupEntry } = decodeConnection(tail);
+    const available = (before ?? entry + 1n) - startupEntry;
+    if (available <= 0n) return { rows: [], unreadable: 0 };
     if (available > BigInt(limit)) throw error;
-    entries = await client.readRange(CONNECTIONS_QUEUE, startupId, Number(available));
+    entries = await client.readRange(CONNECTIONS_QUEUE, startupOffset, Number(available));
   }
-  return entries.map(decodeConnection).reverse();
+  // An older run may use a different event schema. History rows stand
+  // alone, unlike live replay where a missing transition invalidates state.
+  const rows: ConnectionRow[] = [];
+  let unreadable = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    try {
+      rows.push(decodeConnection(entries[i]));
+    } catch {
+      unreadable++;
+    }
+  }
+  const oldest = entries.length === limit ? entryId(entries[0].id) : 0n;
+  return { rows, unreadable, before: oldest > 0n ? oldest : undefined };
 }
 
 export function matchesConnection(row: ConnectionRow, query: string): boolean {
   const term = query.trim().toLowerCase();
   if (!term) return true;
   return [row.peer, row.station, row.remote, row.local, row.path, row.id, row.service, row.change, row.reason,
-    row.stream, row.port?.toString(), ...row.hops.map(hop => hop.id)]
+    row.appStartId, row.stream, row.port?.toString(), ...row.hops.map(hop => hop.id)]
     .some(field => field?.toLowerCase().includes(term));
 }

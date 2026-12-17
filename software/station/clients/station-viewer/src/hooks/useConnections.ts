@@ -1,33 +1,30 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { LOG_PAGE_SIZE, readConnectionLog, type ConnectionRow } from '@/api/connections';
+import { readConnectionLog, type ConnectionLogPage } from '@/api/connections';
 import { timeSyncManager } from '@/api/time-sync';
 import webSocketManager from '@/api/websocket';
 
-interface LogPage {
-  rows: ConnectionRow[];
+interface LogPage extends ConnectionLogPage {
   updated: number;
 }
 
 export function useConnections(history: boolean) {
   const feed = webSocketManager.connections;
   const { live, recent, error: liveError } = useSyncExternalStore(feed.subscribeList, feed.getState);
-  const [now, setNow] = useState(() => timeSyncManager.stationTimeMs());
+  const [now, setNow] = useState(() => timeSyncManager.stationMonotonicMs());
   const [log, setLog] = useState<LogPage>();
   const [logError, setLogError] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [more, setMore] = useState(false);
   const [request, setRequest] = useState<{ before?: bigint }>({});
 
   useEffect(() => {
     if (history) return;
-    const timer = setInterval(() => setNow(timeSyncManager.stationTimeMs()), 1000);
+    const timer = setInterval(() => setNow(timeSyncManager.stationMonotonicMs()), 1000);
     return () => clearInterval(timer);
   }, [history]);
 
   useEffect(() => {
     if (!history) {
       setLog(undefined);
-      setMore(false);
       if (request.before !== undefined) setRequest({});
       return;
     }
@@ -35,12 +32,15 @@ export function useConnections(history: boolean) {
     const { before } = request;
     setLoading(true);
     setLogError(false);
-    void readConnectionLog(webSocketManager.normFs, before).then(rows => {
+    void readConnectionLog(webSocketManager.normFs, before).then(page => {
       if (closed) return;
       setLog(previous => before === undefined || !previous
-        ? { rows, updated: Date.now() }
-        : { ...previous, rows: previous.rows.concat(rows) });
-      setMore(rows.length === LOG_PAGE_SIZE && rows[rows.length - 1].entry > 0n);
+        ? { ...page, updated: Date.now() }
+        : {
+          ...page, updated: previous.updated,
+          rows: previous.rows.concat(page.rows),
+          unreadable: previous.unreadable + page.unreadable,
+        });
     }).catch(() => {
       if (!closed) setLogError(true);
     }).finally(() => {
@@ -50,8 +50,8 @@ export function useConnections(history: boolean) {
   }, [history, request]);
 
   return {
-    live, liveError, recent, log, logError, more, loading, now,
+    live, liveError, recent, log, logError, more: log?.before !== undefined, loading, now,
     refresh: () => setRequest({}),
-    older: () => setRequest({ before: log?.rows[log.rows.length - 1]?.entry }),
+    older: () => setRequest({ before: log?.before }),
   };
 }

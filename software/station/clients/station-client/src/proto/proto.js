@@ -65089,6 +65089,343 @@ export const normfs = $root.normfs = (() => {
         return Id;
     })();
 
+    normfs.Stamp = (function() {
+
+        /**
+         * Properties of a Stamp.
+         * @memberof normfs
+         * @interface IStamp
+         * @property {Long|null} [monotonicStampNs] Stamp monotonicStampNs
+         * @property {Long|null} [localStampNs] Stamp localStampNs
+         * @property {Long|null} [appStartId] Stamp appStartId
+         */
+
+        /**
+         * Constructs a new Stamp.
+         * @memberof normfs
+         * @classdesc Represents a Stamp.
+         * @implements IStamp
+         * @constructor
+         * @param {normfs.IStamp=} [properties] Properties to set
+         */
+        function Stamp(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * Stamp monotonicStampNs.
+         * @member {Long} monotonicStampNs
+         * @memberof normfs.Stamp
+         * @instance
+         */
+        Stamp.prototype.monotonicStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * Stamp localStampNs.
+         * @member {Long} localStampNs
+         * @memberof normfs.Stamp
+         * @instance
+         */
+        Stamp.prototype.localStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * Stamp appStartId.
+         * @member {Long} appStartId
+         * @memberof normfs.Stamp
+         * @instance
+         */
+        Stamp.prototype.appStartId = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * Creates a new Stamp instance using the specified properties.
+         * @function create
+         * @memberof normfs.Stamp
+         * @static
+         * @param {normfs.IStamp=} [properties] Properties to set
+         * @returns {normfs.Stamp} Stamp instance
+         */
+        Stamp.create = function create(properties) {
+            return new Stamp(properties);
+        };
+
+        /**
+         * Encodes the specified Stamp message. Does not implicitly {@link normfs.Stamp.verify|verify} messages.
+         * @function encode
+         * @memberof normfs.Stamp
+         * @static
+         * @param {normfs.IStamp} message Stamp message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Stamp.encode = function encode(message, writer, q) {
+            if (!writer)
+                writer = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.monotonicStampNs);
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                writer.uint32(/* id 2, wireType 0 =*/16).uint64(message.localStampNs);
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                writer.uint32(/* id 3, wireType 0 =*/24).uint64(message.appStartId);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Stamp message, length delimited. Does not implicitly {@link normfs.Stamp.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof normfs.Stamp
+         * @static
+         * @param {normfs.IStamp} message Stamp message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Stamp.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+        };
+
+        /**
+         * Decodes a Stamp message from the specified reader or buffer.
+         * @function decode
+         * @memberof normfs.Stamp
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {normfs.Stamp} Stamp
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Stamp.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.normfs.Stamp();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.monotonicStampNs = reader.uint64();
+                        break;
+                    }
+                case 2: {
+                        message.localStampNs = reader.uint64();
+                        break;
+                    }
+                case 3: {
+                        message.appStartId = reader.uint64();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a Stamp message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof normfs.Stamp
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {normfs.Stamp} Stamp
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Stamp.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a Stamp message.
+         * @function verify
+         * @memberof normfs.Stamp
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Stamp.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                if (!$util.isInteger(message.monotonicStampNs) && !(message.monotonicStampNs && $util.isInteger(message.monotonicStampNs.low) && $util.isInteger(message.monotonicStampNs.high)))
+                    return "monotonicStampNs: integer|Long expected";
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                if (!$util.isInteger(message.localStampNs) && !(message.localStampNs && $util.isInteger(message.localStampNs.low) && $util.isInteger(message.localStampNs.high)))
+                    return "localStampNs: integer|Long expected";
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                if (!$util.isInteger(message.appStartId) && !(message.appStartId && $util.isInteger(message.appStartId.low) && $util.isInteger(message.appStartId.high)))
+                    return "appStartId: integer|Long expected";
+            return null;
+        };
+
+        /**
+         * Creates a Stamp message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof normfs.Stamp
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {normfs.Stamp} Stamp
+         */
+        Stamp.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.normfs.Stamp)
+                return object;
+            if (!$util.isObject(object))
+                throw TypeError(".normfs.Stamp: object expected");
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.normfs.Stamp();
+            if (object.monotonicStampNs != null)
+                if ($util.Long)
+                    message.monotonicStampNs = $util.Long.fromValue(object.monotonicStampNs, true);
+                else if (typeof object.monotonicStampNs === "string")
+                    message.monotonicStampNs = parseInt(object.monotonicStampNs, 10);
+                else if (typeof object.monotonicStampNs === "number")
+                    message.monotonicStampNs = object.monotonicStampNs;
+                else if (typeof object.monotonicStampNs === "object")
+                    message.monotonicStampNs = new $util.LongBits(object.monotonicStampNs.low >>> 0, object.monotonicStampNs.high >>> 0).toNumber(true);
+            if (object.localStampNs != null)
+                if ($util.Long)
+                    message.localStampNs = $util.Long.fromValue(object.localStampNs, true);
+                else if (typeof object.localStampNs === "string")
+                    message.localStampNs = parseInt(object.localStampNs, 10);
+                else if (typeof object.localStampNs === "number")
+                    message.localStampNs = object.localStampNs;
+                else if (typeof object.localStampNs === "object")
+                    message.localStampNs = new $util.LongBits(object.localStampNs.low >>> 0, object.localStampNs.high >>> 0).toNumber(true);
+            if (object.appStartId != null)
+                if ($util.Long)
+                    message.appStartId = $util.Long.fromValue(object.appStartId, true);
+                else if (typeof object.appStartId === "string")
+                    message.appStartId = parseInt(object.appStartId, 10);
+                else if (typeof object.appStartId === "number")
+                    message.appStartId = object.appStartId;
+                else if (typeof object.appStartId === "object")
+                    message.appStartId = new $util.LongBits(object.appStartId.low >>> 0, object.appStartId.high >>> 0).toNumber(true);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a Stamp message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof normfs.Stamp
+         * @static
+         * @param {normfs.Stamp} message Stamp
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Stamp.toObject = function toObject(message, options, q) {
+            if (!options)
+                options = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            let object = {};
+            if (options.defaults) {
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.monotonicStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.monotonicStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.localStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.localStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.appStartId = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.appStartId = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+            }
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.monotonicStampNs = typeof message.monotonicStampNs === "number" ? BigInt(message.monotonicStampNs) : $util.Long.fromBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0, true).toBigInt();
+                else if (typeof message.monotonicStampNs === "number")
+                    object.monotonicStampNs = options.longs === String ? String(message.monotonicStampNs) : message.monotonicStampNs;
+                else
+                    object.monotonicStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.monotonicStampNs) : options.longs === Number ? new $util.LongBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0).toNumber(true) : message.monotonicStampNs;
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.localStampNs = typeof message.localStampNs === "number" ? BigInt(message.localStampNs) : $util.Long.fromBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0, true).toBigInt();
+                else if (typeof message.localStampNs === "number")
+                    object.localStampNs = options.longs === String ? String(message.localStampNs) : message.localStampNs;
+                else
+                    object.localStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.localStampNs) : options.longs === Number ? new $util.LongBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0).toNumber(true) : message.localStampNs;
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.appStartId = typeof message.appStartId === "number" ? BigInt(message.appStartId) : $util.Long.fromBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0, true).toBigInt();
+                else if (typeof message.appStartId === "number")
+                    object.appStartId = options.longs === String ? String(message.appStartId) : message.appStartId;
+                else
+                    object.appStartId = options.longs === String ? $util.Long.prototype.toString.call(message.appStartId) : options.longs === Number ? new $util.LongBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0).toNumber(true) : message.appStartId;
+            return object;
+        };
+
+        /**
+         * Converts this Stamp to JSON.
+         * @function toJSON
+         * @memberof normfs.Stamp
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Stamp.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for Stamp
+         * @function getTypeUrl
+         * @memberof normfs.Stamp
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        Stamp.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/normfs.Stamp";
+        };
+
+        return Stamp;
+    })();
+
     /**
      * OffsetType enum.
      * @name normfs.OffsetType
@@ -65393,6 +65730,20 @@ export const normfs = $root.normfs = (() => {
         return Offset;
     })();
 
+    /**
+     * MeshShare enum.
+     * @name normfs.MeshShare
+     * @enum {number}
+     * @property {number} MSH_NONE=0 MSH_NONE value
+     * @property {number} MSH_INVITE=1 MSH_INVITE value
+     */
+    normfs.MeshShare = (function() {
+        const valuesById = {}, values = Object.create(valuesById);
+        values[valuesById[0] = "MSH_NONE"] = 0;
+        values[valuesById[1] = "MSH_INVITE"] = 1;
+        return values;
+    })();
+
     normfs.SetupRequest = (function() {
 
         /**
@@ -65400,6 +65751,7 @@ export const normfs = $root.normfs = (() => {
          * @memberof normfs
          * @interface ISetupRequest
          * @property {Long|null} [version] SetupRequest version
+         * @property {normfs.MeshShare|null} [meshShare] SetupRequest meshShare
          */
 
         /**
@@ -65424,6 +65776,14 @@ export const normfs = $root.normfs = (() => {
          * @instance
          */
         SetupRequest.prototype.version = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * SetupRequest meshShare.
+         * @member {normfs.MeshShare} meshShare
+         * @memberof normfs.SetupRequest
+         * @instance
+         */
+        SetupRequest.prototype.meshShare = 0;
 
         /**
          * Creates a new SetupRequest instance using the specified properties.
@@ -65455,6 +65815,8 @@ export const normfs = $root.normfs = (() => {
                 throw Error("max depth exceeded");
             if (message.version != null && Object.hasOwnProperty.call(message, "version"))
                 writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.version);
+            if (message.meshShare != null && Object.hasOwnProperty.call(message, "meshShare"))
+                writer.uint32(/* id 2, wireType 0 =*/16).int32(message.meshShare);
             return writer;
         };
 
@@ -65509,6 +65871,10 @@ export const normfs = $root.normfs = (() => {
                         message.version = reader.uint64();
                         break;
                     }
+                case 2: {
+                        message.meshShare = reader.int32();
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -65556,6 +65922,14 @@ export const normfs = $root.normfs = (() => {
             if (message.version != null && Object.hasOwnProperty.call(message, "version"))
                 if (!$util.isInteger(message.version) && !(message.version && $util.isInteger(message.version.low) && $util.isInteger(message.version.high)))
                     return "version: integer|Long expected";
+            if (message.meshShare != null && Object.hasOwnProperty.call(message, "meshShare"))
+                switch (message.meshShare) {
+                default:
+                    return "meshShare: enum value expected";
+                case 0:
+                case 1:
+                    break;
+                }
             return null;
         };
 
@@ -65586,6 +65960,22 @@ export const normfs = $root.normfs = (() => {
                     message.version = object.version;
                 else if (typeof object.version === "object")
                     message.version = new $util.LongBits(object.version.low >>> 0, object.version.high >>> 0).toNumber(true);
+            switch (object.meshShare) {
+            default:
+                if (typeof object.meshShare === "number") {
+                    message.meshShare = object.meshShare;
+                    break;
+                }
+                break;
+            case "MSH_NONE":
+            case 0:
+                message.meshShare = 0;
+                break;
+            case "MSH_INVITE":
+            case 1:
+                message.meshShare = 1;
+                break;
+            }
             return message;
         };
 
@@ -65606,12 +65996,14 @@ export const normfs = $root.normfs = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             let object = {};
-            if (options.defaults)
+            if (options.defaults) {
                 if ($util.Long) {
                     let long = new $util.Long(0, 0, true);
                     object.version = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
                 } else
                     object.version = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.meshShare = options.enums === String ? "MSH_NONE" : 0;
+            }
             if (message.version != null && Object.hasOwnProperty.call(message, "version"))
                 if (typeof BigInt !== "undefined" && options.longs === BigInt)
                     object.version = typeof message.version === "number" ? BigInt(message.version) : $util.Long.fromBits(message.version.low >>> 0, message.version.high >>> 0, true).toBigInt();
@@ -65619,6 +66011,8 @@ export const normfs = $root.normfs = (() => {
                     object.version = options.longs === String ? String(message.version) : message.version;
                 else
                     object.version = options.longs === String ? $util.Long.prototype.toString.call(message.version) : options.longs === Number ? new $util.LongBits(message.version.low >>> 0, message.version.high >>> 0).toNumber(true) : message.version;
+            if (message.meshShare != null && Object.hasOwnProperty.call(message, "meshShare"))
+                object.meshShare = options.enums === String ? $root.normfs.MeshShare[message.meshShare] === undefined ? message.meshShare : $root.normfs.MeshShare[message.meshShare] : message.meshShare;
             return object;
         };
 
@@ -65678,6 +66072,7 @@ export const normfs = $root.normfs = (() => {
          * @property {string|null} [instanceId] SetupResponse instanceId
          * @property {Uint8Array|null} [meshPeerId] SetupResponse meshPeerId
          * @property {normfs.MeshStatus|null} [meshStatus] SetupResponse meshStatus
+         * @property {string|null} [meshInvite] SetupResponse meshInvite
          */
 
         /**
@@ -65736,6 +66131,14 @@ export const normfs = $root.normfs = (() => {
         SetupResponse.prototype.meshStatus = 0;
 
         /**
+         * SetupResponse meshInvite.
+         * @member {string} meshInvite
+         * @memberof normfs.SetupResponse
+         * @instance
+         */
+        SetupResponse.prototype.meshInvite = "";
+
+        /**
          * Creates a new SetupResponse instance using the specified properties.
          * @function create
          * @memberof normfs.SetupResponse
@@ -65773,6 +66176,8 @@ export const normfs = $root.normfs = (() => {
                 writer.uint32(/* id 4, wireType 2 =*/34).bytes(message.meshPeerId);
             if (message.meshStatus != null && Object.hasOwnProperty.call(message, "meshStatus"))
                 writer.uint32(/* id 5, wireType 0 =*/40).int32(message.meshStatus);
+            if (message.meshInvite != null && Object.hasOwnProperty.call(message, "meshInvite"))
+                writer.uint32(/* id 6, wireType 2 =*/50).string(message.meshInvite);
             return writer;
         };
 
@@ -65843,6 +66248,10 @@ export const normfs = $root.normfs = (() => {
                         message.meshStatus = reader.int32();
                         break;
                     }
+                case 6: {
+                        message.meshInvite = reader.string();
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -65908,6 +66317,9 @@ export const normfs = $root.normfs = (() => {
                 case 2:
                     break;
                 }
+            if (message.meshInvite != null && Object.hasOwnProperty.call(message, "meshInvite"))
+                if (!$util.isString(message.meshInvite))
+                    return "meshInvite: string expected";
             return null;
         };
 
@@ -65970,6 +66382,8 @@ export const normfs = $root.normfs = (() => {
                 message.meshStatus = 2;
                 break;
             }
+            if (object.meshInvite != null)
+                message.meshInvite = String(object.meshInvite);
             return message;
         };
 
@@ -66012,6 +66426,7 @@ export const normfs = $root.normfs = (() => {
                         object.meshPeerId = $util.newBuffer(object.meshPeerId);
                 }
                 object.meshStatus = options.enums === String ? "MS_UNSPECIFIED" : 0;
+                object.meshInvite = "";
             }
             if (message.version != null && Object.hasOwnProperty.call(message, "version"))
                 if (typeof BigInt !== "undefined" && options.longs === BigInt)
@@ -66028,6 +66443,8 @@ export const normfs = $root.normfs = (() => {
                 object.meshPeerId = options.bytes === String ? $util.base64.encode(message.meshPeerId, 0, message.meshPeerId.length) : options.bytes === Array ? Array.prototype.slice.call(message.meshPeerId) : message.meshPeerId;
             if (message.meshStatus != null && Object.hasOwnProperty.call(message, "meshStatus"))
                 object.meshStatus = options.enums === String ? $root.normfs.MeshStatus[message.meshStatus] === undefined ? message.meshStatus : $root.normfs.MeshStatus[message.meshStatus] : message.meshStatus;
+            if (message.meshInvite != null && Object.hasOwnProperty.call(message, "meshInvite"))
+                object.meshInvite = message.meshInvite;
             return object;
         };
 
@@ -69258,9 +69675,11 @@ export const normfs = $root.normfs = (() => {
              * Properties of an Event.
              * @memberof normfs.connections
              * @interface IEvent
+             * @property {Long|null} [monotonicStampNs] Event monotonicStampNs
+             * @property {Long|null} [localStampNs] Event localStampNs
+             * @property {Long|null} [appStartId] Event appStartId
              * @property {normfs.connections.Kind|null} [kind] Event kind
              * @property {Uint8Array|null} [connectionId] Event connectionId
-             * @property {Long|null} [localStampNs] Event localStampNs
              * @property {Long|null} [durationNs] Event durationNs
              * @property {normfs.connections.Service|null} [service] Event service
              * @property {Long|null} [streamId] Event streamId
@@ -69270,7 +69689,7 @@ export const normfs = $root.normfs = (() => {
              * @property {normfs.connections.CloseReason|null} [closeReason] Event closeReason
              * @property {number|null} [peerCode] Event peerCode
              * @property {number|null} [activeCount] Event activeCount
-             * @property {Uint8Array|null} [startupId] Event startupId
+             * @property {Uint8Array|null} [startupOffset] Event startupOffset
              */
 
             /**
@@ -69289,6 +69708,30 @@ export const normfs = $root.normfs = (() => {
             }
 
             /**
+             * Event monotonicStampNs.
+             * @member {Long} monotonicStampNs
+             * @memberof normfs.connections.Event
+             * @instance
+             */
+            Event.prototype.monotonicStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+            /**
+             * Event localStampNs.
+             * @member {Long} localStampNs
+             * @memberof normfs.connections.Event
+             * @instance
+             */
+            Event.prototype.localStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+            /**
+             * Event appStartId.
+             * @member {Long} appStartId
+             * @memberof normfs.connections.Event
+             * @instance
+             */
+            Event.prototype.appStartId = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+            /**
              * Event kind.
              * @member {normfs.connections.Kind} kind
              * @memberof normfs.connections.Event
@@ -69303,14 +69746,6 @@ export const normfs = $root.normfs = (() => {
              * @instance
              */
             Event.prototype.connectionId = $util.newBuffer([]);
-
-            /**
-             * Event localStampNs.
-             * @member {Long} localStampNs
-             * @memberof normfs.connections.Event
-             * @instance
-             */
-            Event.prototype.localStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
 
             /**
              * Event durationNs.
@@ -69385,12 +69820,12 @@ export const normfs = $root.normfs = (() => {
             Event.prototype.activeCount = 0;
 
             /**
-             * Event startupId.
-             * @member {Uint8Array} startupId
+             * Event startupOffset.
+             * @member {Uint8Array} startupOffset
              * @memberof normfs.connections.Event
              * @instance
              */
-            Event.prototype.startupId = $util.newBuffer([]);
+            Event.prototype.startupOffset = $util.newBuffer([]);
 
             /**
              * Creates a new Event instance using the specified properties.
@@ -69420,32 +69855,36 @@ export const normfs = $root.normfs = (() => {
                     q = 0;
                 if (q > $util.recursionLimit)
                     throw Error("max depth exceeded");
-                if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
-                    writer.uint32(/* id 1, wireType 0 =*/8).int32(message.kind);
-                if (message.connectionId != null && Object.hasOwnProperty.call(message, "connectionId"))
-                    writer.uint32(/* id 2, wireType 2 =*/18).bytes(message.connectionId);
+                if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                    writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.monotonicStampNs);
                 if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
-                    writer.uint32(/* id 3, wireType 0 =*/24).uint64(message.localStampNs);
+                    writer.uint32(/* id 2, wireType 0 =*/16).uint64(message.localStampNs);
+                if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                    writer.uint32(/* id 3, wireType 0 =*/24).uint64(message.appStartId);
+                if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
+                    writer.uint32(/* id 10, wireType 0 =*/80).int32(message.kind);
+                if (message.connectionId != null && Object.hasOwnProperty.call(message, "connectionId"))
+                    writer.uint32(/* id 11, wireType 2 =*/90).bytes(message.connectionId);
                 if (message.durationNs != null && Object.hasOwnProperty.call(message, "durationNs"))
-                    writer.uint32(/* id 4, wireType 0 =*/32).uint64(message.durationNs);
+                    writer.uint32(/* id 12, wireType 0 =*/96).uint64(message.durationNs);
                 if (message.service != null && Object.hasOwnProperty.call(message, "service"))
-                    writer.uint32(/* id 5, wireType 0 =*/40).int32(message.service);
+                    writer.uint32(/* id 13, wireType 0 =*/104).int32(message.service);
                 if (message.streamId != null && Object.hasOwnProperty.call(message, "streamId"))
-                    writer.uint32(/* id 6, wireType 0 =*/48).uint64(message.streamId);
+                    writer.uint32(/* id 14, wireType 0 =*/112).uint64(message.streamId);
                 if (message.virtualPort != null && Object.hasOwnProperty.call(message, "virtualPort"))
-                    writer.uint32(/* id 7, wireType 0 =*/56).uint32(message.virtualPort);
+                    writer.uint32(/* id 15, wireType 0 =*/120).uint32(message.virtualPort);
                 if (message.path != null && Object.hasOwnProperty.call(message, "path"))
-                    $root.normfs.connections.Path.encode(message.path, writer.uint32(/* id 8, wireType 2 =*/66).fork(), q + 1).ldelim();
+                    $root.normfs.connections.Path.encode(message.path, writer.uint32(/* id 16, wireType 2 =*/130).fork(), q + 1).ldelim();
                 if (message.measurement != null && Object.hasOwnProperty.call(message, "measurement"))
-                    $root.normfs.connections.Measurement.encode(message.measurement, writer.uint32(/* id 9, wireType 2 =*/74).fork(), q + 1).ldelim();
+                    $root.normfs.connections.Measurement.encode(message.measurement, writer.uint32(/* id 17, wireType 2 =*/138).fork(), q + 1).ldelim();
                 if (message.closeReason != null && Object.hasOwnProperty.call(message, "closeReason"))
-                    writer.uint32(/* id 10, wireType 0 =*/80).int32(message.closeReason);
+                    writer.uint32(/* id 18, wireType 0 =*/144).int32(message.closeReason);
                 if (message.peerCode != null && Object.hasOwnProperty.call(message, "peerCode"))
-                    writer.uint32(/* id 11, wireType 0 =*/88).uint32(message.peerCode);
+                    writer.uint32(/* id 19, wireType 0 =*/152).uint32(message.peerCode);
                 if (message.activeCount != null && Object.hasOwnProperty.call(message, "activeCount"))
-                    writer.uint32(/* id 12, wireType 0 =*/96).uint32(message.activeCount);
-                if (message.startupId != null && Object.hasOwnProperty.call(message, "startupId"))
-                    writer.uint32(/* id 13, wireType 2 =*/106).bytes(message.startupId);
+                    writer.uint32(/* id 20, wireType 0 =*/160).uint32(message.activeCount);
+                if (message.startupOffset != null && Object.hasOwnProperty.call(message, "startupOffset"))
+                    writer.uint32(/* id 21, wireType 2 =*/170).bytes(message.startupOffset);
                 return writer;
             };
 
@@ -69497,55 +69936,63 @@ export const normfs = $root.normfs = (() => {
                         break;
                     switch (tag >>> 3) {
                     case 1: {
-                            message.kind = reader.int32();
+                            message.monotonicStampNs = reader.uint64();
                             break;
                         }
                     case 2: {
-                            message.connectionId = reader.bytes();
-                            break;
-                        }
-                    case 3: {
                             message.localStampNs = reader.uint64();
                             break;
                         }
-                    case 4: {
-                            message.durationNs = reader.uint64();
-                            break;
-                        }
-                    case 5: {
-                            message.service = reader.int32();
-                            break;
-                        }
-                    case 6: {
-                            message.streamId = reader.uint64();
-                            break;
-                        }
-                    case 7: {
-                            message.virtualPort = reader.uint32();
-                            break;
-                        }
-                    case 8: {
-                            message.path = $root.normfs.connections.Path.decode(reader, reader.uint32(), undefined, long + 1);
-                            break;
-                        }
-                    case 9: {
-                            message.measurement = $root.normfs.connections.Measurement.decode(reader, reader.uint32(), undefined, long + 1);
+                    case 3: {
+                            message.appStartId = reader.uint64();
                             break;
                         }
                     case 10: {
-                            message.closeReason = reader.int32();
+                            message.kind = reader.int32();
                             break;
                         }
                     case 11: {
-                            message.peerCode = reader.uint32();
+                            message.connectionId = reader.bytes();
                             break;
                         }
                     case 12: {
-                            message.activeCount = reader.uint32();
+                            message.durationNs = reader.uint64();
                             break;
                         }
                     case 13: {
-                            message.startupId = reader.bytes();
+                            message.service = reader.int32();
+                            break;
+                        }
+                    case 14: {
+                            message.streamId = reader.uint64();
+                            break;
+                        }
+                    case 15: {
+                            message.virtualPort = reader.uint32();
+                            break;
+                        }
+                    case 16: {
+                            message.path = $root.normfs.connections.Path.decode(reader, reader.uint32(), undefined, long + 1);
+                            break;
+                        }
+                    case 17: {
+                            message.measurement = $root.normfs.connections.Measurement.decode(reader, reader.uint32(), undefined, long + 1);
+                            break;
+                        }
+                    case 18: {
+                            message.closeReason = reader.int32();
+                            break;
+                        }
+                    case 19: {
+                            message.peerCode = reader.uint32();
+                            break;
+                        }
+                    case 20: {
+                            message.activeCount = reader.uint32();
+                            break;
+                        }
+                    case 21: {
+                            message.startupOffset = reader.bytes();
                             break;
                         }
                     default:
@@ -69592,6 +70039,15 @@ export const normfs = $root.normfs = (() => {
                     long = 0;
                 if (long > $util.recursionLimit)
                     return "maximum nesting depth exceeded";
+                if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                    if (!$util.isInteger(message.monotonicStampNs) && !(message.monotonicStampNs && $util.isInteger(message.monotonicStampNs.low) && $util.isInteger(message.monotonicStampNs.high)))
+                        return "monotonicStampNs: integer|Long expected";
+                if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                    if (!$util.isInteger(message.localStampNs) && !(message.localStampNs && $util.isInteger(message.localStampNs.low) && $util.isInteger(message.localStampNs.high)))
+                        return "localStampNs: integer|Long expected";
+                if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                    if (!$util.isInteger(message.appStartId) && !(message.appStartId && $util.isInteger(message.appStartId.low) && $util.isInteger(message.appStartId.high)))
+                        return "appStartId: integer|Long expected";
                 if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
                     switch (message.kind) {
                     default:
@@ -69608,9 +70064,6 @@ export const normfs = $root.normfs = (() => {
                 if (message.connectionId != null && Object.hasOwnProperty.call(message, "connectionId"))
                     if (!(message.connectionId && typeof message.connectionId.length === "number" || $util.isString(message.connectionId)))
                         return "connectionId: buffer expected";
-                if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
-                    if (!$util.isInteger(message.localStampNs) && !(message.localStampNs && $util.isInteger(message.localStampNs.low) && $util.isInteger(message.localStampNs.high)))
-                        return "localStampNs: integer|Long expected";
                 if (message.durationNs != null && Object.hasOwnProperty.call(message, "durationNs"))
                     if (!$util.isInteger(message.durationNs) && !(message.durationNs && $util.isInteger(message.durationNs.low) && $util.isInteger(message.durationNs.high)))
                         return "durationNs: integer|Long expected";
@@ -69661,9 +70114,9 @@ export const normfs = $root.normfs = (() => {
                 if (message.activeCount != null && Object.hasOwnProperty.call(message, "activeCount"))
                     if (!$util.isInteger(message.activeCount))
                         return "activeCount: integer expected";
-                if (message.startupId != null && Object.hasOwnProperty.call(message, "startupId"))
-                    if (!(message.startupId && typeof message.startupId.length === "number" || $util.isString(message.startupId)))
-                        return "startupId: buffer expected";
+                if (message.startupOffset != null && Object.hasOwnProperty.call(message, "startupOffset"))
+                    if (!(message.startupOffset && typeof message.startupOffset.length === "number" || $util.isString(message.startupOffset)))
+                        return "startupOffset: buffer expected";
                 return null;
             };
 
@@ -69685,6 +70138,33 @@ export const normfs = $root.normfs = (() => {
                 if (long > $util.recursionLimit)
                     throw Error("maximum nesting depth exceeded");
                 let message = new $root.normfs.connections.Event();
+                if (object.monotonicStampNs != null)
+                    if ($util.Long)
+                        message.monotonicStampNs = $util.Long.fromValue(object.monotonicStampNs, true);
+                    else if (typeof object.monotonicStampNs === "string")
+                        message.monotonicStampNs = parseInt(object.monotonicStampNs, 10);
+                    else if (typeof object.monotonicStampNs === "number")
+                        message.monotonicStampNs = object.monotonicStampNs;
+                    else if (typeof object.monotonicStampNs === "object")
+                        message.monotonicStampNs = new $util.LongBits(object.monotonicStampNs.low >>> 0, object.monotonicStampNs.high >>> 0).toNumber(true);
+                if (object.localStampNs != null)
+                    if ($util.Long)
+                        message.localStampNs = $util.Long.fromValue(object.localStampNs, true);
+                    else if (typeof object.localStampNs === "string")
+                        message.localStampNs = parseInt(object.localStampNs, 10);
+                    else if (typeof object.localStampNs === "number")
+                        message.localStampNs = object.localStampNs;
+                    else if (typeof object.localStampNs === "object")
+                        message.localStampNs = new $util.LongBits(object.localStampNs.low >>> 0, object.localStampNs.high >>> 0).toNumber(true);
+                if (object.appStartId != null)
+                    if ($util.Long)
+                        message.appStartId = $util.Long.fromValue(object.appStartId, true);
+                    else if (typeof object.appStartId === "string")
+                        message.appStartId = parseInt(object.appStartId, 10);
+                    else if (typeof object.appStartId === "number")
+                        message.appStartId = object.appStartId;
+                    else if (typeof object.appStartId === "object")
+                        message.appStartId = new $util.LongBits(object.appStartId.low >>> 0, object.appStartId.high >>> 0).toNumber(true);
                 switch (object.kind) {
                 default:
                     if (typeof object.kind === "number") {
@@ -69726,15 +70206,6 @@ export const normfs = $root.normfs = (() => {
                         $util.base64.decode(object.connectionId, message.connectionId = $util.newBuffer($util.base64.length(object.connectionId)), 0);
                     else if (object.connectionId.length >= 0)
                         message.connectionId = object.connectionId;
-                if (object.localStampNs != null)
-                    if ($util.Long)
-                        message.localStampNs = $util.Long.fromValue(object.localStampNs, true);
-                    else if (typeof object.localStampNs === "string")
-                        message.localStampNs = parseInt(object.localStampNs, 10);
-                    else if (typeof object.localStampNs === "number")
-                        message.localStampNs = object.localStampNs;
-                    else if (typeof object.localStampNs === "object")
-                        message.localStampNs = new $util.LongBits(object.localStampNs.low >>> 0, object.localStampNs.high >>> 0).toNumber(true);
                 if (object.durationNs != null)
                     if ($util.Long)
                         message.durationNs = $util.Long.fromValue(object.durationNs, true);
@@ -69837,11 +70308,11 @@ export const normfs = $root.normfs = (() => {
                     message.peerCode = object.peerCode >>> 0;
                 if (object.activeCount != null)
                     message.activeCount = object.activeCount >>> 0;
-                if (object.startupId != null)
-                    if (typeof object.startupId === "string")
-                        $util.base64.decode(object.startupId, message.startupId = $util.newBuffer($util.base64.length(object.startupId)), 0);
-                    else if (object.startupId.length >= 0)
-                        message.startupId = object.startupId;
+                if (object.startupOffset != null)
+                    if (typeof object.startupOffset === "string")
+                        $util.base64.decode(object.startupOffset, message.startupOffset = $util.newBuffer($util.base64.length(object.startupOffset)), 0);
+                    else if (object.startupOffset.length >= 0)
+                        message.startupOffset = object.startupOffset;
                 return message;
             };
 
@@ -69863,6 +70334,21 @@ export const normfs = $root.normfs = (() => {
                     throw Error("max depth exceeded");
                 let object = {};
                 if (options.defaults) {
+                    if ($util.Long) {
+                        let long = new $util.Long(0, 0, true);
+                        object.monotonicStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                    } else
+                        object.monotonicStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                    if ($util.Long) {
+                        let long = new $util.Long(0, 0, true);
+                        object.localStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                    } else
+                        object.localStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                    if ($util.Long) {
+                        let long = new $util.Long(0, 0, true);
+                        object.appStartId = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                    } else
+                        object.appStartId = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
                     object.kind = options.enums === String ? "CK_UNSPECIFIED" : 0;
                     if (options.bytes === String)
                         object.connectionId = "";
@@ -69871,11 +70357,6 @@ export const normfs = $root.normfs = (() => {
                         if (options.bytes !== Array)
                             object.connectionId = $util.newBuffer(object.connectionId);
                     }
-                    if ($util.Long) {
-                        let long = new $util.Long(0, 0, true);
-                        object.localStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                    } else
-                        object.localStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
                     if ($util.Long) {
                         let long = new $util.Long(0, 0, true);
                         object.durationNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
@@ -69894,17 +70375,20 @@ export const normfs = $root.normfs = (() => {
                     object.peerCode = 0;
                     object.activeCount = 0;
                     if (options.bytes === String)
-                        object.startupId = "";
+                        object.startupOffset = "";
                     else {
-                        object.startupId = [];
+                        object.startupOffset = [];
                         if (options.bytes !== Array)
-                            object.startupId = $util.newBuffer(object.startupId);
+                            object.startupOffset = $util.newBuffer(object.startupOffset);
                     }
                 }
-                if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
-                    object.kind = options.enums === String ? $root.normfs.connections.Kind[message.kind] === undefined ? message.kind : $root.normfs.connections.Kind[message.kind] : message.kind;
-                if (message.connectionId != null && Object.hasOwnProperty.call(message, "connectionId"))
-                    object.connectionId = options.bytes === String ? $util.base64.encode(message.connectionId, 0, message.connectionId.length) : options.bytes === Array ? Array.prototype.slice.call(message.connectionId) : message.connectionId;
+                if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                        object.monotonicStampNs = typeof message.monotonicStampNs === "number" ? BigInt(message.monotonicStampNs) : $util.Long.fromBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0, true).toBigInt();
+                    else if (typeof message.monotonicStampNs === "number")
+                        object.monotonicStampNs = options.longs === String ? String(message.monotonicStampNs) : message.monotonicStampNs;
+                    else
+                        object.monotonicStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.monotonicStampNs) : options.longs === Number ? new $util.LongBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0).toNumber(true) : message.monotonicStampNs;
                 if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
                     if (typeof BigInt !== "undefined" && options.longs === BigInt)
                         object.localStampNs = typeof message.localStampNs === "number" ? BigInt(message.localStampNs) : $util.Long.fromBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0, true).toBigInt();
@@ -69912,6 +70396,17 @@ export const normfs = $root.normfs = (() => {
                         object.localStampNs = options.longs === String ? String(message.localStampNs) : message.localStampNs;
                     else
                         object.localStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.localStampNs) : options.longs === Number ? new $util.LongBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0).toNumber(true) : message.localStampNs;
+                if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                        object.appStartId = typeof message.appStartId === "number" ? BigInt(message.appStartId) : $util.Long.fromBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0, true).toBigInt();
+                    else if (typeof message.appStartId === "number")
+                        object.appStartId = options.longs === String ? String(message.appStartId) : message.appStartId;
+                    else
+                        object.appStartId = options.longs === String ? $util.Long.prototype.toString.call(message.appStartId) : options.longs === Number ? new $util.LongBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0).toNumber(true) : message.appStartId;
+                if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
+                    object.kind = options.enums === String ? $root.normfs.connections.Kind[message.kind] === undefined ? message.kind : $root.normfs.connections.Kind[message.kind] : message.kind;
+                if (message.connectionId != null && Object.hasOwnProperty.call(message, "connectionId"))
+                    object.connectionId = options.bytes === String ? $util.base64.encode(message.connectionId, 0, message.connectionId.length) : options.bytes === Array ? Array.prototype.slice.call(message.connectionId) : message.connectionId;
                 if (message.durationNs != null && Object.hasOwnProperty.call(message, "durationNs"))
                     if (typeof BigInt !== "undefined" && options.longs === BigInt)
                         object.durationNs = typeof message.durationNs === "number" ? BigInt(message.durationNs) : $util.Long.fromBits(message.durationNs.low >>> 0, message.durationNs.high >>> 0, true).toBigInt();
@@ -69940,8 +70435,8 @@ export const normfs = $root.normfs = (() => {
                     object.peerCode = message.peerCode;
                 if (message.activeCount != null && Object.hasOwnProperty.call(message, "activeCount"))
                     object.activeCount = message.activeCount;
-                if (message.startupId != null && Object.hasOwnProperty.call(message, "startupId"))
-                    object.startupId = options.bytes === String ? $util.base64.encode(message.startupId, 0, message.startupId.length) : options.bytes === Array ? Array.prototype.slice.call(message.startupId) : message.startupId;
+                if (message.startupOffset != null && Object.hasOwnProperty.call(message, "startupOffset"))
+                    object.startupOffset = options.bytes === String ? $util.base64.encode(message.startupOffset, 0, message.startupOffset.length) : options.bytes === Array ? Array.prototype.slice.call(message.startupOffset) : message.startupOffset;
                 return object;
             };
 

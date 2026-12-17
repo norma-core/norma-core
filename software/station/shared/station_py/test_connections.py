@@ -10,6 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from target.gen_python.protobuf.normfs.normfs import (
+    ClientRequest, MeshShare, ServerResponseReader, SetupRequest, StampReader,
+)
 from target.gen_python.protobuf.normfs.normfs_connections import EventReader, Kind, Service, Transport
 
 from .client import Client, new_station_client
@@ -25,8 +28,11 @@ class Addresses(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             Client("https://example.org", LOG)
         if HAS_MESH:
-            with self.assertRaises(ValueError):
-                Client("ncmesh://" + "B" * 64 + "?relay=example.org:443", LOG)
+            for n in (64, 4196):
+                with self.assertRaises(ValueError):
+                    Client("ncmesh://" + "B" * n + "?relay=example.org:443", LOG)
+            with self.assertRaisesRegex(ValueError, "invite"):
+                Client("ncmesh://" + "B" * 64, LOG)
         else:
             with self.assertRaisesRegex(ImportError, "ncmesh"):
                 Client("ncmesh://" + "B" * 64, LOG)
@@ -47,20 +53,35 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         process = await asyncio.create_subprocess_exec(
             str(Path(STATION).resolve()), "--config", "station.yaml",
             "--normfs-base-folder", "data", "--normfs-persistence-mode", "memory-only",
-            "--tcp", self.tcp, "--mesh-listen", "127.0.0.1:0", *options,
+            "--tcp", self.tcp, "--web", "127.0.0.1:0", "--mesh-listen", "127.0.0.1:0", *options,
             cwd=self.root, env={**os.environ, "RUST_LOG": "info"},
             stderr=asyncio.subprocess.PIPE,
         )
         self.addAsyncCleanup(self.stop, process)
+        self.address = self.web = None
         while line := await asyncio.wait_for(process.stderr.readline(), 10):
             if match := re.search(rb"Open mesh UDP relay listening on (\S+)", line):
                 self.relay = match[1].decode()
             if match := re.search(rb"NormFS mesh node \S+ listening on (\S+)", line):
                 self.direct = match[1].decode()
-            if match := re.search(rb"Station Mesh address (ncmesh://\S+)", line):
+            if match := re.search(rb"Station Mesh ID (ncmesh://\S+)", line):
                 self.address = match[1].decode()
+            if match := re.search(rb"WebSocket server listening on (\S+)", line):
+                self.web = match[1].decode()
+            if self.address and self.web:
                 return process
-        self.fail("Station stopped before publishing a Mesh address")
+        self.fail("Station stopped before publishing its Mesh ID and WebSocket address")
+
+    async def invite(self):
+        from websockets.asyncio.client import connect
+
+        async with connect("ws://" + self.web + "/api", origin="http://" + self.web) as ws:
+            request = ClientRequest(setup=SetupRequest(version=1, mesh_share=MeshShare.MSH_INVITE))
+            await ws.send(request.encode())
+            response = ServerResponseReader(await asyncio.wait_for(ws.recv(), 5))
+            link = response.get_setup().get_mesh_invite()
+            self.assertTrue(link.startswith("ncmesh://") and len(link) > len(self.address))
+            return link
 
     async def stop(self, process):
         if process.returncode is None:
@@ -90,16 +111,22 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(entry, str(read.err))
         event = EventReader(entry.Data)
         self.assertEqual(event.get_active_count(), count)
-        start = bytes(event.get_startup_id())
+        start = bytes(event.get_startup_offset())
         read = client.read_from_offset(queue, start, 1, 1, 2)
         first = await asyncio.wait_for(read.data.get(), 5)
         self.assertIsNotNone(first, str(read.err))
         self.assertEqual(bytes(first.ID.ID), start)
-        self.assertEqual(EventReader(first.Data).get_kind(), Kind.CK_STARTED)
+        marker = EventReader(first.Data)
+        self.assertEqual(marker.get_kind(), Kind.CK_STARTED)
+        self.assertEqual(bytes(marker.get_startup_offset()), start)
+        self.assertEqual(event.get_app_start_id(), marker.get_app_start_id())
+        self.assertGreaterEqual(event.get_monotonic_stamp_ns(), marker.get_monotonic_stamp_ns())
+        self.assertGreater(event.get_local_stamp_ns(), 0)
         return event
 
     async def test_memory_only_restart_republishes_the_model_catalogue(self):
         process = await self.start()
+        original_invite = await self.invite() if HAS_MESH else None
         async with await new_station_client(self.tcp, LOG) as tcp:
             original = set(await read_models(tcp, idle=5))
             self.assertTrue(original)
@@ -122,8 +149,9 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             ])
             expected = (original - {removed}) | {"added"}
             self.assertEqual(set(await read_models(tcp, idle=5)), expected)
-        if HAS_MESH:
-            async with await new_station_client(self.address, LOG, direct_addrs=[self.direct]) as direct:
+        if original_invite is not None:
+            self.assertTrue(await self.invite() == original_invite)
+            async with await new_station_client(original_invite, LOG, direct_addrs=[self.direct]) as direct:
                 self.assertEqual(set(await read_models(direct, idle=5)), expected)
 
     async def test_tcp(self):
@@ -134,6 +162,12 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("ncmesh://" + tcp.mesh_peer_id, self.address)
             await self.round_trip(tcp, tcp)
             event = await self.connection_tail(tcp, 1)
+            read = tcp.read_from_tail("startups", b"\0", 1, 1, 2)
+            startup = await asyncio.wait_for(read.data.get(), 5)
+            self.assertIsNotNone(startup, str(read.err))
+            stamp = StampReader(startup.Data)
+            self.assertGreater(stamp.get_app_start_id(), 0)
+            self.assertEqual(event.get_app_start_id(), stamp.get_app_start_id())
             self.assertEqual(event.get_kind(), Kind.CK_CONNECTED)
             self.assertEqual(event.get_service(), Service.CS_NORMFS)
             self.assertEqual(event.get_path().get_transport(), Transport.CT_TCP)
@@ -142,7 +176,8 @@ class Connections(unittest.IsolatedAsyncioTestCase):
     async def test_direct_and_tcp_share_queues(self):
         await self.start()
         async with await new_station_client(self.tcp, LOG) as tcp:
-            async with await new_station_client(self.address, LOG, direct_addrs=[self.direct]) as direct:
+            async with await new_station_client(await self.invite(), LOG, direct_addrs=[self.direct]) as direct:
+                self.assertTrue(direct.addr == self.address)
                 self.assertEqual(direct.mesh_peer_id, tcp.mesh_peer_id)
                 self.assertIsNotNone(direct.local_mesh_id)
                 status = await direct.mesh_status()
@@ -156,6 +191,36 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(event.get_path().get_transport(), Transport.CT_DIRECT_UDP)
 
     @unittest.skipUnless(HAS_MESH, "install the ncmesh Python package")
+    async def test_two_peers_share_an_invite_then_reconnect_by_id(self):
+        from ncmesh import MeshClient
+
+        async def exchange(target, direct_state, relay_state):
+            async with (
+                await MeshClient.start(direct_state) as a,
+                await MeshClient.start(relay_state, relays=[self.relay], relay_only=True) as b,
+                Client(target, LOG, mesh=a, direct_addrs=[self.direct]) as direct,
+                Client(target, LOG, mesh=b) as relayed,
+            ):
+                await asyncio.gather(direct.wait_ready(30), relayed.wait_ready(30))
+                self.assertNotEqual(a.mesh_id, b.mesh_id)
+                self.assertTrue(direct.addr == relayed.addr == self.address)
+                self.assertEqual((await direct.mesh_status()).transport, "direct")
+                self.assertEqual((await relayed.mesh_status()).transport, "relay-udp")
+                await self.round_trip(direct, relayed)
+                return a.mesh_id, b.mesh_id
+
+        first, second = self.root / "first", self.root / "second"
+        process = await self.start("--mesh-self-relay", "127.0.0.1:0")
+        ids = await exchange(await self.invite(), first, second)
+        public = self.address
+        await self.stop(process)
+
+        # Reopen both saved identities on opposite routes with no invite.
+        await self.start("--mesh-self-relay", "127.0.0.1:0")
+        self.assertEqual(self.address, public)
+        self.assertEqual(await exchange(public, second, first), (ids[1], ids[0]))
+
+    @unittest.skipUnless(HAS_MESH, "install the ncmesh Python package")
     async def test_relay_only_and_reusable_identity(self):
         from ncmesh import MeshClient
 
@@ -164,8 +229,9 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             allowed = identity.mesh_id
         await self.start("--mesh-allow-peer=" + allowed, "--mesh-self-relay", "127.0.0.1:0")
         async with await MeshClient.start(state, relays=[self.relay], relay_only=True) as mesh:
-            for _ in range(2):
-                async with await new_station_client(self.address, LOG, mesh=mesh) as client:
+            for target in (await self.invite(), self.address):
+                async with await new_station_client(target, LOG, mesh=mesh) as client:
+                    self.assertTrue(client.addr == self.address)
                     self.assertEqual(client.local_mesh_id, allowed)
                     self.assertEqual(client.mesh_peer_id, self.address.removeprefix("ncmesh://"))
                     status = await client.mesh_status()

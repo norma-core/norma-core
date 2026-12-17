@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Cable, Database, Globe, Network, RefreshCw, Search, X } from 'lucide-react';
 import { matchesConnection, type ConnectionRow } from '@/api/connections';
 import webSocketManager from '@/api/websocket';
-import { CopyValue } from '@/components/connections/ConnectionDetails';
+import MeshAddress from '@/components/MeshAddress';
 import ConnectionList from '@/components/connections/ConnectionList';
 import { useConnectionStats, useConnections } from '@/hooks';
 
@@ -34,10 +34,11 @@ function Connections({ address }: { address?: string }) {
   const { live, liveError, recent, now, log, logError, more, loading, refresh, older } = useConnections(history);
   const view = history ? log : live;
   const error = history ? logError : liveError;
+  const skipped = history ? log?.unreadable ?? 0 : 0;
   const matches = (row: ConnectionRow) => (!path || row.path === path) && matchesConnection(row, query);
   const visible = view?.rows.filter(matches) ?? [];
   const rows = history ? visible : visible.map(row => ({
-    ...row, time: row.time - row.duration, duration: row.duration + Math.max(0, now - row.time),
+    ...row, duration: row.duration + (now === undefined ? 0 : Math.max(0, now - row.monotonicMs)),
   }));
   const offline = recent?.filter(matches) ?? [];
   const peers = offline.filter(row => row.session);
@@ -54,7 +55,7 @@ function Connections({ address }: { address?: string }) {
             </span>
           )}
         </h1>
-        {address && <CopyValue compact value={address} label="Station Mesh address" />}
+        {address && <MeshAddress address={address} />}
       </header>
       {live && !address && (
         <p className="text-sm text-text-secondary">
@@ -126,7 +127,12 @@ function Connections({ address }: { address?: string }) {
             {history ? 'Could not load connection events. Refresh to try again.' : 'Could not read live connections. Retrying…'}
           </p>
         )}
-        {rows.length ? <ConnectionList rows={rows} history={history} /> : !error && (
+        {skipped > 0 && (
+          <p role="status" className="text-sm text-text-secondary">
+            Viewer skipped {skipped} unreadable {skipped === 1 ? 'event' : 'events'}.
+          </p>
+        )}
+        {rows.length ? <ConnectionList rows={rows} history={history} /> : !error && !(skipped && !view?.rows.length) && (
           <p role="status" className="rounded-xl border border-border-default bg-surface-primary px-3 py-12 text-center text-sm text-text-label">
             {!view ? 'Reading connections…' : (query || path) ? (history ? 'No matching events.' : 'No matching open connections.') : history ? 'No events recorded.' : 'No open connections.'}
           </p>

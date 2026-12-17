@@ -14,16 +14,24 @@ interface FeedState {
 }
 
 class ConnectionList {
+  private start?: ConnectionRow;
   private active = new Map<string, ConnectionRow>();
   private peers: ConnectionRow[] = [];
   private sockets: ConnectionRow[] = [];
 
   apply(row: ConnectionRow) {
     if (row.started) {
+      this.start = row;
       this.active.clear();
       this.peers = [];
       this.sockets = [];
-    } else if (row.kind === Kind.CK_DISCONNECTED) {
+      return;
+    }
+    // A restart in the same second can reuse app_start_id.
+    if (this.start?.entry !== row.startupEntry || this.start.appStartId !== row.appStartId) {
+      throw new Error('Connection event belongs to a different startup');
+    }
+    if (row.kind === Kind.CK_DISCONNECTED) {
       this.active.delete(row.id);
       if (row.session && row.peer) {
         this.peers = [row, ...this.peers.filter(item => item.peer !== row.peer)].slice(0, 8);
@@ -32,7 +40,9 @@ class ConnectionList {
         this.sockets = [row, ...this.sockets].slice(0, 6);
       }
     } else {
-      this.active.set(row.id, row);
+      // Preserve the actual open time across a wall clock correction.
+      const first = this.active.get(row.id);
+      this.active.set(row.id, first ? { ...row, time: first.time } : row);
       if (row.session) this.peers = this.peers.filter(item => item.peer !== row.peer);
     }
   }
@@ -138,7 +148,7 @@ export class ConnectionFeed {
 
   private follow(signal: AbortSignal, tail: ConnectionRow) {
     const list = new ConnectionList();
-    const stream = this.client.read(CONNECTIONS_QUEUE, tail.startupId, normfs.OffsetType.OT_ABSOLUTE, 0);
+    const stream = this.client.read(CONNECTIONS_QUEUE, tail.startupOffset, normfs.OffsetType.OT_ABSOLUTE, 0);
     const retry = () => {
       if (signal.aborted) return;
       this.publish({ error: true });

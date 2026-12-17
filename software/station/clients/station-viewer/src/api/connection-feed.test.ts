@@ -25,7 +25,7 @@ class Socket extends NormFsClient {
     this.processStreamFsResponse(normfs.ServerResponse.create({
       read: {
         readId, result, id: { raw: Uint8Array.of(entry & 255, entry >> 8) },
-        data: record && Event.encode({ startupId: boot, ...record }).finish(),
+        data: record && Event.encode({ startupOffset: boot, ...record }).finish(),
       },
     }));
   }
@@ -99,9 +99,52 @@ it('shows only the tail count during replay and follows a single stream across p
   expect(feed.getState().recent).toEqual([]);
   client.reply(2, RR_ENTRY, 268, { ...socket(1, 1), service: Service.CS_WEBSOCKET, kind: Kind.CK_DISCONNECTED });
   expect(feed.getState().recent?.[0].service).toBe('WebSocket');
-  client.reply(2, RR_ENTRY, 269, { kind: Kind.CK_STARTED, startupId: Uint8Array.of(13, 1) });
+  client.reply(2, RR_ENTRY, 269, { kind: Kind.CK_STARTED, startupOffset: Uint8Array.of(13, 1) });
   expect(feed.getState()).toMatchObject({ count: 0, live: { rows: [] }, recent: [] });
   leaveAgain();
+  feed.close();
+  client.onClose();
+});
+
+it('separates same-second restarts and retains the actual open time across a clock correction', async () => {
+  vi.useFakeTimers();
+  const client = new Socket();
+  const feed = new ConnectionFeed(client);
+  const leave = feed.subscribeList(() => {});
+  feed.open();
+  const appStartId = Long.fromNumber(1_797_430_200);
+  const start = { kind: Kind.CK_STARTED, appStartId };
+  const open = {
+    ...socket(1, 1), appStartId,
+    localStampNs: Long.fromNumber(20_000_000_000),
+    monotonicStampNs: Long.fromNumber(1_000_000_000),
+  };
+  client.reply(0, RR_ENTRY, 260, open);
+  client.reply(0, RR_END);
+  await vi.advanceTimersByTimeAsync(0);
+  client.reply(1, RR_START);
+  client.reply(1, RR_ENTRY, 259, start);
+  client.reply(1, RR_ENTRY, 260, open);
+  client.reply(1, RR_ENTRY, 261, {
+    ...open, kind: Kind.CK_UPGRADED, service: Service.CS_WEBSOCKET,
+    localStampNs: Long.fromNumber(10_000_000_000),
+    monotonicStampNs: Long.fromNumber(4_000_000_000),
+    durationNs: Long.fromNumber(3_000_000_000),
+  });
+  expect(feed.getState().live?.rows[0]).toMatchObject({
+    service: 'WebSocket', time: 20_000, monotonicMs: 4_000, duration: 3_000,
+  });
+
+  const startupOffset = Uint8Array.of(6, 1);
+  client.reply(1, RR_ENTRY, 262, { ...start, startupOffset });
+  expect(feed.getState()).toMatchObject({ count: 0, live: { rows: [] }, recent: [] });
+  client.reply(1, RR_ENTRY, 263, open);
+  expect(feed.getState()).toEqual({ error: true });
+  client.reply(1, RR_ENTRY, 264, { ...open, startupOffset, appStartId: appStartId.add(1) });
+  expect(feed.getState()).toEqual({ error: true });
+  client.reply(1, RR_ENTRY, 265, { ...open, startupOffset, localStampNs: Long.fromNumber(11_000_000_000) });
+  expect(feed.getState().live?.rows[0]).toMatchObject({ startupEntry: 262n, time: 11_000 });
+  leave();
   feed.close();
   client.onClose();
 });
@@ -110,11 +153,11 @@ it('ignores a pending tail from the previous Station after reconnecting', async 
   const client = new Socket();
   const feed = new ConnectionFeed(client);
   feed.open();
-  client.reply(0, RR_ENTRY, 4, socket(1, 4));
+  client.reply(0, RR_ENTRY, 4, { ...socket(1, 4), startupOffset: Uint8Array.of(0) });
   feed.close();
   client.onClose();
   feed.open();
-  client.reply(1, RR_ENTRY, 1, socket(2, 1));
+  client.reply(1, RR_ENTRY, 1, { ...socket(2, 1), startupOffset: Uint8Array.of(0) });
   client.reply(1, RR_END);
   await Promise.resolve();
   expect(feed.getCount()).toBe(1);

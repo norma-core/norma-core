@@ -86,8 +86,8 @@ export interface AgentLinkInfo {
 
 export interface CockpitBridge {
   /** Changes when a field is added, removed or changes meaning. */
-  version: 7;
-  mesh?: { nodeId(): Promise<string> };
+  version: 8;
+  mesh?: { nodeId(): Promise<string>; pair(invite: string): Promise<string> };
   /** `darwin`, `win32` or `linux`. */
   platform: string;
   /** Chromium version the renderer runs on. */

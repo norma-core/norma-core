@@ -9,14 +9,17 @@ import type { TrayAction, TrayPicture } from '../shared/tray';
 const AGENT_FLAG = '--cockpit-agent';
 
 const bridge: CockpitBridge = {
-  version: 7,
+  version: 8,
   platform: process.platform,
   chrome: process.versions.chrome ?? '',
   electron: process.versions.electron ?? '',
 };
 
 if (process.argv.includes('--cockpit-mesh')) {
-  bridge.mesh = { nodeId: () => ipcRenderer.invoke('cockpit:mesh-id') };
+  bridge.mesh = {
+    nodeId: () => ipcRenderer.invoke('cockpit:mesh-id'),
+    pair: (invite) => ipcRenderer.invoke('cockpit:mesh-pair', invite),
+  };
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.data?.type !== 'cockpit:mesh' || event.ports.length !== 1) return;
     ipcRenderer.postMessage('cockpit:mesh', event.data.url, [event.ports[0]!]);
