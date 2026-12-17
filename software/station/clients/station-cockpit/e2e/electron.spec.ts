@@ -79,11 +79,11 @@ const pictureMs = 2 * drawS * 1000;
 const drawsMuch = (): void => test.slow(process.env.CI === 'true', 'software draws the HUD here, seconds a frame');
 
 /** The built app, with a profile of its own so the test leaves the developer's settings alone. `args` follow the app's main script, as a station to open on does. */
-async function launch(withEnv: NodeJS.ProcessEnv = {}, args: string[] = []): Promise<{ app: ElectronApplication; page: Page; userData: string }> {
+async function launch(withEnv: NodeJS.ProcessEnv = {}, args: string[] = [], chromiumFlags: string[] = []): Promise<{ app: ElectronApplication; page: Page; userData: string }> {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-e2e-'));
   const app = await electron.launch({
     executablePath: electronPath,
-    args: [...ciFlags, mainJs, ...args],
+    args: [...ciFlags, ...chromiumFlags, mainJs, ...args],
     env: { ...process.env, ...withEnv, COCKPIT_USER_DATA: userData },
   });
   const page = await app.firstWindow();
@@ -1805,9 +1805,11 @@ test('an agent reads a DOGZILLA Lite, sees it drawn, runs a built-in action to r
   drawsMuch();
   const devicesDir = path.resolve(packageRoot, '..', 'station-viewer', 'public');
   const station = await startStation(1, 'rich', { MOCK_DOGZILLA: '1', MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: devicesDir });
-  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  // With both robots on the bench, SwiftShader can hold up capturePage for
+  // over five seconds. Let the CPU composite the CI window while SwiftShader draws WebGL.
+  const flags = process.env.CI === 'true' ? ['--disable-gpu-compositing'] : [];
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' }, [], flags);
   try {
-    // Keep a full frame within the capture deadline under software rendering.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1024, 640));
     await page.getByLabel('Station address').fill(station.url);
     await page.getByRole('button', { name: 'Connect' }).click();
