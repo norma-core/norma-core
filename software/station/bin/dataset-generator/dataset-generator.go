@@ -129,6 +129,7 @@ func runProcessing(program *tea.Program, params internal.Params) error {
 		log.Error().Err(err).Msg("Failed to connect to station")
 		return fmt.Errorf("failed to create station client: %w", err)
 	}
+	defer client.Close()
 	log.Info().Msg("Connected to station")
 
 	log.Info().Msgf("Fetching queue bounds for %s from inference-states [%v -> %v]", params.Queue, params.From, params.To)

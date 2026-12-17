@@ -24,6 +24,7 @@ const Q = drivers.QueueDataType;
 
 export function queueFamily(queueType: number): QueueFamily {
   switch (queueType) {
+    case Q.QDT_NORMFS_CONNECTIONS:
     case Q.QDT_SYSTEM:
       return 'system';
     case Q.QDT_ST3215_INFERENCE:

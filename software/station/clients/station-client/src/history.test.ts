@@ -1,6 +1,6 @@
 import Long from 'long';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendSyntheticFrame, START_NS, STEP_NS, SYSTEM_QUEUE } from '../test/fixtures.js';
+import { appendSyntheticFrame, indexFrame, START_NS, STEP_NS, SYSTEM_QUEUE } from '../test/fixtures.js';
 import { MockStation } from '../test/mock-station.js';
 import { History, INFERENCE_STATES_QUEUE, type IndexEntry } from './history.js';
 import { bytesToId, idToBytes } from './ids.js';
@@ -30,6 +30,37 @@ afterEach(() => {
 });
 
 describe('History', () => {
+  it('reads one connection event once when consecutive frames point to it', async () => {
+    const station = new MockStation();
+    const queueId = '/7f3a/normfs/connections';
+    const queueType = drivers.QueueDataType.QDT_NORMFS_CONNECTIONS;
+    const { Event, Kind, Service, Transport, CloseReason } = normfs.connections;
+    const event = {
+      kind: Kind.CK_DISCONNECTED,
+      service: Service.CS_WEBSOCKET,
+      path: { transport: Transport.CT_TCP, remote: '192.0.2.1:56238' },
+      closeReason: CloseReason.CR_WEBSOCKET_CLOSE,
+      activeCount: 9,
+    };
+    const ptr = station.append(queueId, Event.encode(event).finish());
+    const pointers = [{ queueId, queueType, ptr }];
+    station.append(INFERENCE_STATES_QUEUE, indexFrame(pointers, START_NS));
+    station.append(INFERENCE_STATES_QUEUE, indexFrame(pointers, START_NS + STEP_NS));
+    let reads = 0;
+    const history = new History(await connect(station, (request) => {
+      if (request.read?.queueId === queueId) {
+        reads += 1;
+      }
+    }));
+
+    const first = await history.readFrame(0n);
+    const second = await history.readFrame(1n, { previous: first });
+
+    expect(first.entries[0]).toMatchObject({ error: null, data: event });
+    expect(second.entries[0]?.data).toBe(first.entries[0]?.data);
+    expect(reads).toBe(1);
+  });
+
   it('finds the oldest frame that is still stored after the station dropped earlier ones', async () => {
     const station = new MockStation();
     for (let n = 0; n < 100; n += 1) {

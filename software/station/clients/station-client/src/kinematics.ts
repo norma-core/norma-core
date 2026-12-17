@@ -238,12 +238,17 @@ function resultOf(result: kinematics.Result): KinematicsResult {
   };
 }
 
-/** Where a queue stands: its newest entry's id, or -1 where it holds none. */
-async function newestOf(station: KinematicsStation, queueId: string): Promise<bigint> {
+/** The last result before issuing a command, or -1 for an empty queue. */
+async function lastResult(station: KinematicsStation, queues: KinematicsQueues, model: string): Promise<bigint> {
   try {
-    return (await station.entriesAfter(queueId, null)).at(-1)?.id ?? -1n;
+    return (await station.entriesAfter(queues.results, null)).at(-1)?.id ?? -1n;
   } catch (error) {
-    if (normFsErrorCode(error) === 'entry-not-found') {
+    const code = normFsErrorCode(error);
+    if (code === 'entry-not-found') return -1n;
+    // Without a bucket, a cloud-only restart can leave a results cursor
+    // whose old entry is unavailable. Before sending the first command,
+    // confirm that Station advertises the requested model.
+    if (code === 'queue-not-found' && (await readKinematicsModels(station, queues)).some((item) => item.id === model)) {
       return -1n;
     }
     throw error;
@@ -287,7 +292,7 @@ async function ask(
   // Where the results stand before the command: its result is written after this.
   let after: bigint;
   try {
-    after = await newestOf(station, queues.results);
+    after = await lastResult(station, queues, asked.model);
   } catch (error) {
     return {
       ok: false,

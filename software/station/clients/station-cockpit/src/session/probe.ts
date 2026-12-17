@@ -40,6 +40,9 @@ function hasTypedPort(input: string): boolean {
  */
 export function stationCandidates(input: string): StationEndpoint[] {
   const parsed = parseStationAddress(input);
+  if (parsed.url.startsWith('ncmesh://')) {
+    return [parsed];
+  }
   const base = new URL(parsed.url);
   const host = base.hostname;
   const path = `${base.pathname}${base.search}`;

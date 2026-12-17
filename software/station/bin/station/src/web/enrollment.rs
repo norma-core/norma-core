@@ -1,8 +1,8 @@
-use crate::cloud::enrollment::Enrollment;
+use crate::cloud::enrollment::{Enrollment, Status};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited, combinators::BoxBody};
 use hyper::{Method, Request, Response, StatusCode, body::Incoming, header};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 const REQUEST_LIMIT: usize = 4096;
@@ -33,14 +33,26 @@ enum Command {
     CancelPairing,
 }
 
+#[derive(Serialize)]
+struct SetupStatus {
+    #[serde(flatten)]
+    status: Status,
+    mesh_enabled: bool,
+}
+
 pub(super) async fn handle(
     enrollment: &Enrollment,
+    mesh_enabled: bool,
     req: Request<Incoming>,
 ) -> Response<BoxBody<Bytes, hyper::Error>> {
+    let encode_status = |status| {
+        Ok(serde_json::to_value(SetupStatus {
+            status,
+            mesh_enabled,
+        })?)
+    };
     let body = if req.method() == Method::GET {
-        enrollment
-            .status()
-            .and_then(|status| Ok(serde_json::to_value(status)?))
+        enrollment.status().and_then(encode_status)
     } else if req.method() == Method::POST {
         if !same_origin(&req) {
             return error(
@@ -60,7 +72,7 @@ pub(super) async fn handle(
             Command::Pair { name, upload } => enrollment
                 .begin_pairing(name, upload)
                 .await
-                .and_then(|status| Ok(serde_json::to_value(status)?)),
+                .and_then(encode_status),
             Command::RequestCode { email } => enrollment
                 .request_code(email)
                 .await
@@ -74,23 +86,14 @@ pub(super) async fn handle(
             } => enrollment
                 .authenticate(email, &challenge, code, name, upload)
                 .await
-                .and_then(|status| Ok(serde_json::to_value(status)?)),
+                .and_then(encode_status),
             Command::Select { flow_id, team_id } => enrollment
                 .select(flow_id, &team_id)
                 .await
-                .and_then(|status| Ok(serde_json::to_value(status)?)),
-            Command::CancelPairing => enrollment
-                .cancel_pairing()
-                .await
-                .and_then(|status| Ok(serde_json::to_value(status)?)),
-            Command::RestartExpired => enrollment
-                .restart_expired()
-                .await
-                .and_then(|status| Ok(serde_json::to_value(status)?)),
-            Command::Recover => enrollment
-                .recover()
-                .await
-                .and_then(|status| Ok(serde_json::to_value(status)?)),
+                .and_then(encode_status),
+            Command::CancelPairing => enrollment.cancel_pairing().await.and_then(encode_status),
+            Command::RestartExpired => enrollment.restart_expired().await.and_then(encode_status),
+            Command::Recover => enrollment.recover().await.and_then(encode_status),
         }
     } else {
         return error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.");

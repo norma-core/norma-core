@@ -164,6 +164,14 @@ export class Hud {
     return new Promise<Hud>((resolve, reject) => {
       const offscreen = canvas.transferControlToOffscreen();
       const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      // Forward a camera's port once. Image data then travels straight from Electron to the worker.
+      if (typeof window !== 'undefined' && window.cockpit?.mesh) {
+        worker.addEventListener('message', (event) => {
+          if (event.data?.type === 'cockpit:mesh' && event.ports.length === 1) {
+            window.postMessage(event.data, '*', [event.ports[0]!]);
+          }
+        });
+      }
       let timeout: ReturnType<typeof setTimeout> | undefined;
       const fail = (reason: string): void => {
         clearTimeout(timeout);
