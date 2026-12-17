@@ -1308,9 +1308,13 @@
 /* The rows of the placed pair apart from the walk's direction and the block's d: the vertex
  * parameters are formals and the two cells are locals. */
 /*@ strategy place_rows_open:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(place_rows_open)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(place_rows_open)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(place_rows_open)),
       \tactic("Wp.split", \goal(a && b), \children(place_rows_open)),
       \prover("alt-ergo","cvc5",10),
-      \prover("alt-ergo","cvc5",60);
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
 */
 /*@ proof place_rows_open: place_rows_apart; */
 /*@ proof place_cells_open: place_low_vertices, place_low_parts; */
