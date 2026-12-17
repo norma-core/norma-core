@@ -1,3 +1,7 @@
+pub mod path;
+
+pub use path::{Event, Path, Transport, parse_line};
+
 #[cfg(target_os = "linux")]
 pub fn enabled() -> bool {
     std::env::var("MESH_NETLAB").as_deref() == Ok("1")
