@@ -239,7 +239,7 @@ jobs:
         uses: dtolnay/rust-toolchain@1.99.0
 
       - name: Install native and netlab dependencies
-        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev nftables iproute2 uidmap
+        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev nftables iproute2 uidmap conntrack
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
