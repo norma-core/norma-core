@@ -924,6 +924,58 @@ def run(args, build, sources, strategy, function=None, properties=(), timeout=18
     }
 
 
+def control_sites():
+    """Names of the controls whose mutation site does not occur exactly once in its source.
+
+    Checked before any prover runs, so that a stale site fails in seconds rather than at
+    the end of the replay.
+    """
+    return [
+        name
+        for name, (source, _, _, _, original, _) in CONTROLS.items()
+        if source.read_text().count(original) != 1
+    ]
+
+
+def run_controls(args, build, sources, names):
+    controls = {}
+    for name, (
+        source,
+        strategy,
+        function,
+        prop,
+        original,
+        replacement,
+    ) in ((name, CONTROLS[name]) for name in names):
+        if source.read_text().count(original) != 1:
+            raise ValueError("Expected one mutation site: " + name)
+        # nc_motion.c carries copies of the experiment's definitions, which Frama-C merges
+        # only if they are identical: a mutation applies to every source that has the text.
+        mutants = {}
+        for path in sources:
+            text = path.read_text()
+            if text.count(original) == 1:
+                mutants[path] = build / name / path.name
+                mutants[path].parent.mkdir(parents=True, exist_ok=True)
+                mutants[path].write_text(text.replace(original, replacement))
+        result = run(
+            args,
+            build / name / "run",
+            [mutants.get(path, path) for path in sources],
+            strategy,
+            function,
+            [prop],
+        )
+        result["rejected"] = (
+            result["exit_code"] == 0
+            and result["selected"]
+            and result["proved"] < result["goals"]
+        )
+        controls[name] = result
+        print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
+    return controls
+
+
 def check_pair_sampling(args, build, sources, inputs, before):
     names = (
         list(CHECK_PAIR_SAMPLING)
@@ -982,6 +1034,10 @@ def main():
         choices=["all", *CHECK_PAIR_SAMPLING],
         help="run only the check_pair sampling splits and the walk group, one at a time",
     )
+    parser.add_argument(
+        "--controls",
+        help="run only these negative controls (comma-separated names), as the replay runs them",
+    )
     args = parser.parse_args()
     build = args.build.resolve()
     build.mkdir(parents=True)
@@ -1006,6 +1062,9 @@ def main():
         raise ValueError(
             "shape_apart in nc_motion.c differs from research/gen_shape_apart.py"
         )
+    stale = control_sites()
+    if stale:
+        raise ValueError("Mutation site not found exactly once: " + ", ".join(stale))
     inputs = [
         Path(__file__).resolve(),
         HERE / "gen_shape_apart.py",
@@ -1018,6 +1077,24 @@ def main():
     check_struct_names(args, build / "struct_names", sources)
     if args.check_pair_sampling:
         return check_pair_sampling(args, build, sources, inputs, before)
+    if args.controls:
+        names = args.controls.split(",")
+        unknown = [name for name in names if name not in CONTROLS]
+        if unknown:
+            raise ValueError("Unknown control: " + ", ".join(unknown))
+        controls = run_controls(args, build, sources, names)
+        unchanged = before == {str(path): sha256(path) for path in inputs}
+        passed = unchanged and all(result["rejected"] for result in controls.values())
+        report = {
+            "passed": passed,
+            "scope": "the named negative controls only",
+            "source_unchanged": unchanged,
+            "negative_controls": controls,
+            "input_sha256": before,
+        }
+        (build / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(f"controls: passed={passed}")
+        return 0 if passed else 1
 
     results = {
         "lemmas": run(args, build / "lemmas", sources, SAMPLE, properties=lemmas),
@@ -1034,41 +1111,7 @@ def main():
         results[name] = run(args, build / name, sources, MOTION, name, properties)
         print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
 
-    controls = {}
-    for name, (
-        source,
-        strategy,
-        function,
-        prop,
-        original,
-        replacement,
-    ) in CONTROLS.items():
-        if source.read_text().count(original) != 1:
-            raise ValueError("Expected one mutation site: " + name)
-        # nc_motion.c carries copies of the experiment's definitions, which Frama-C merges
-        # only if they are identical: a mutation applies to every source that has the text.
-        mutants = {}
-        for path in sources:
-            text = path.read_text()
-            if text.count(original) == 1:
-                mutants[path] = build / name / path.name
-                mutants[path].parent.mkdir(parents=True, exist_ok=True)
-                mutants[path].write_text(text.replace(original, replacement))
-        result = run(
-            args,
-            build / name / "run",
-            [mutants.get(path, path) for path in sources],
-            strategy,
-            function,
-            [prop],
-        )
-        result["rejected"] = (
-            result["exit_code"] == 0
-            and result["selected"]
-            and result["proved"] < result["goals"]
-        )
-        controls[name] = result
-        print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
+    controls = run_controls(args, build, sources, CONTROLS)
 
     unchanged = before == {str(path): sha256(path) for path in inputs}
     passed = (
