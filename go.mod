@@ -12,7 +12,7 @@ require (
 	github.com/logrusorgru/aurora v2.0.3+incompatible
 	github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261217001711-3559d86cef2c
 	github.com/norma-core/norma-core/shared/gremlin_go v0.0.0-20261203160728-78dd9f3774f1
-	github.com/norma-core/normfs/normfs_go v0.0.0-20261217073136-d4495ccc4f8f
+	github.com/norma-core/normfs/normfs_go v0.0.0-20261217084703-05035f623b0e
 	github.com/parquet-go/parquet-go v0.29.0
 	github.com/rs/zerolog v1.35.0
 	golang.org/x/net v0.62.0
