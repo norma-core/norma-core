@@ -1,0 +1,15 @@
+[package]
+name = "mesh-netlab"
+version.workspace = true
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+tempfile = "3"
+tokio = { workspace = true }
+
+[dev-dependencies]
+ctor = "1.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+patchbay = "=0.8.0"

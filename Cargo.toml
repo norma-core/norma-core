@@ -24,6 +24,7 @@ members = [
   "software/mesh/bin/mesh-relay",
   "software/mesh/bin/mesh-test",
   "software/mesh/bindings/mesh-napi",
+  "software/mesh/netlab",
   "software/mesh/shared/mesh",
   "software/station/bin/station",
   "software/station/shared/station-iface",
