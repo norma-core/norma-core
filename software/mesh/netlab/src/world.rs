@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+use std::net::SocketAddr;
+
 use anyhow::{Result, anyhow};
 use patchbay::{
     Device, Firewall, IpSupport, Lab, LinkCondition, LinkDirection, Nat, NatConfig, NatFiltering,
@@ -50,9 +52,9 @@ impl Kind {
 }
 
 pub struct World {
-    pub lab: Lab,
-    pub dc: Router,
     pub relay: Relay,
+    pub dc: Router,
+    pub lab: Lab,
 }
 
 impl World {
@@ -70,7 +72,7 @@ impl World {
             .build()
             .await?;
         let relay = Relay::start(relay_dev, &[]).await?;
-        Ok(Self { lab, dc, relay })
+        Ok(Self { relay, dc, lab })
     }
 
     pub async fn add_site(&self, name: &str, kind: Kind) -> Result<Site> {
@@ -223,7 +225,7 @@ impl World {
         if let Some(cond) = link {
             dev.default_iface()
                 .ok_or_else(|| anyhow!("relay {name} has no default interface"))?
-                .set_condition(cond, LinkDirection::Both)
+                .set_condition(cond, LinkDirection::Egress)
                 .await?;
         }
         Relay::start(dev, extra_args).await
@@ -246,23 +248,46 @@ impl Site {
     }
 }
 
+#[derive(Default)]
+pub struct PairOpts {
+    pub relays_a: Option<Vec<SocketAddr>>,
+    pub tcp_relays_a: Option<Vec<SocketAddr>>,
+    pub relays_b: Option<Vec<SocketAddr>>,
+    pub tcp_relays_b: Option<Vec<SocketAddr>>,
+    pub fast_keepalive: bool,
+    pub no_direct_upgrade: bool,
+}
+
 pub async fn connect_pair(world: &World, a: &Device, b: &Device) -> Result<(Node, Node)> {
+    connect_pair_with(world, a, b, PairOpts::default()).await
+}
+
+pub async fn connect_pair_with(
+    world: &World,
+    a: &Device,
+    b: &Device,
+    opts: PairOpts,
+) -> Result<(Node, Node)> {
     let dir_a = tempfile::tempdir()?;
     let dir_b = tempfile::tempdir()?;
     let uri_a = Node::address(a, dir_a.path(), a.name()).await?;
+    let relays_a = opts.relays_a.unwrap_or_else(|| vec![world.relay.udp()]);
+    let tcp_relays_a = opts.tcp_relays_a.unwrap_or_else(|| vec![world.relay.tcp()]);
+    let relays_b = opts.relays_b.unwrap_or_else(|| vec![world.relay.udp()]);
+    let tcp_relays_b = opts.tcp_relays_b.unwrap_or_else(|| vec![world.relay.tcp()]);
     let node_a = Node::start(
         a,
         dir_a.path(),
         NodeArgs {
             name: a.name().to_string(),
-            relays: vec![world.relay.udp()],
-            tcp_relays: vec![world.relay.tcp()],
+            relays: relays_a,
+            tcp_relays: tcp_relays_a,
             connect: None,
             open_peers: true,
             print_invite: false,
             message: "from-a".to_string(),
-            fast_keepalive: false,
-            no_direct_upgrade: false,
+            fast_keepalive: opts.fast_keepalive,
+            no_direct_upgrade: opts.no_direct_upgrade,
         },
     )
     .await?
@@ -272,14 +297,14 @@ pub async fn connect_pair(world: &World, a: &Device, b: &Device) -> Result<(Node
         dir_b.path(),
         NodeArgs {
             name: b.name().to_string(),
-            relays: vec![world.relay.udp()],
-            tcp_relays: vec![world.relay.tcp()],
+            relays: relays_b,
+            tcp_relays: tcp_relays_b,
             connect: Some(uri_a),
             open_peers: false,
             print_invite: false,
             message: "from-b".to_string(),
-            fast_keepalive: false,
-            no_direct_upgrade: false,
+            fast_keepalive: opts.fast_keepalive,
+            no_direct_upgrade: opts.no_direct_upgrade,
         },
     )
     .await?

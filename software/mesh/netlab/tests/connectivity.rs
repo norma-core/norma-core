@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 use std::process::Stdio;
 
 use anyhow::{Result, anyhow, bail};
-use mesh_netlab::{Kind, Node, NodeArgs, Path, World, connect_pair};
+use mesh_netlab::{Kind, Node, PairOpts, Path, World, connect_pair, connect_pair_with};
 use patchbay::Device;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -222,43 +222,16 @@ async fn no_direct_upgrade_stays_relayed() -> Result<()> {
     } else {
         Ipv4Addr::UNSPECIFIED
     };
-    let dir_a = tempfile::tempdir()?;
-    let dir_b = tempfile::tempdir()?;
-    let uri_a = Node::address(&dev_a, dir_a.path(), "peer-a").await?;
-    let node_a = Node::start(
+    let (node_a, node_b) = connect_pair_with(
+        &world,
         &dev_a,
-        dir_a.path(),
-        NodeArgs {
-            name: "peer-a".into(),
-            relays: vec![world.relay.udp()],
-            tcp_relays: vec![world.relay.tcp()],
-            connect: None,
-            open_peers: true,
-            print_invite: false,
-            message: "from-a".into(),
-            fast_keepalive: false,
-            no_direct_upgrade: true,
-        },
-    )
-    .await?;
-    let node_b = Node::start(
         &dev_b,
-        dir_b.path(),
-        NodeArgs {
-            name: "peer-b".into(),
-            relays: vec![world.relay.udp()],
-            tcp_relays: vec![world.relay.tcp()],
-            connect: Some(uri_a),
-            open_peers: false,
-            print_invite: false,
-            message: "from-b".into(),
-            fast_keepalive: false,
+        PairOpts {
             no_direct_upgrade: true,
+            ..Default::default()
         },
     )
     .await?;
-    node_a.wait_message("from-b").await?;
-    node_b.wait_message("from-a").await?;
     let (res_a, res_b) = tokio::join!(
         assert_side(&node_a, ip_b, Path::Relay),
         assert_side(&node_b, ip_a, Path::Relay)

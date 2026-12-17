@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path as FsPath, PathBuf};
 use std::process::{ExitStatus, Stdio};
@@ -47,6 +48,14 @@ fn find_binary(env_var: &str, name: &str) -> Result<PathBuf> {
         let candidate = ancestor.join(name);
         if candidate.is_file() {
             return Ok(candidate);
+        }
+        if ancestor.file_name() == Some(OsStr::new("debug"))
+            && let Some(parent) = ancestor.parent()
+        {
+            let release_candidate = parent.join("release").join(name);
+            if release_candidate.is_file() {
+                return Ok(release_candidate);
+            }
         }
     }
     bail!(
@@ -407,7 +416,7 @@ impl Node {
         self
     }
 
-    async fn check_health(&self) -> Result<()> {
+    pub async fn check_health(&self) -> Result<()> {
         if let Some(raw) = self
             .state
             .lock()
@@ -573,17 +582,22 @@ impl Node {
     }
 
     pub async fn wait_message(&self, text: &str) -> Result<()> {
+        self.wait_message_count(text, 1).await
+    }
+
+    pub async fn wait_message_count(&self, text: &str, min_count: usize) -> Result<()> {
         let deadline = Instant::now() + EXPECT_TIMEOUT;
         loop {
-            if self.message_count(text) > 0 {
+            if self.message_count(text) >= min_count {
                 return Ok(());
             }
             self.check_health().await?;
             if Instant::now() >= deadline {
                 let tail = self.output();
                 bail!(
-                    "timed out waiting for message {text:?} on {}\n{tail}",
-                    self.dev.name()
+                    "timed out waiting for {min_count} {text:?} messages on {} (got {})\n{tail}",
+                    self.dev.name(),
+                    self.message_count(text)
                 );
             }
             tokio::time::sleep(POLL_INTERVAL).await;

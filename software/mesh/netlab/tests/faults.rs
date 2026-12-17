@@ -5,7 +5,9 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use mesh_netlab::{EXPECT_TIMEOUT, Kind, Node, NodeArgs, Path, Transport, World, connect_pair};
+use mesh_netlab::{
+    EXPECT_TIMEOUT, Kind, Node, PairOpts, Path, Transport, World, connect_pair, connect_pair_with,
+};
 use patchbay::{LinkCondition, Router};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -42,22 +44,29 @@ async fn install_udp_cut(router: &Router, target_ip: Ipv4Addr) -> Result<()> {
 }
 
 async fn wait_message_growth(
-    node: &Node,
+    receiver: &Node,
+    sender: &Node,
     text: &str,
-    baseline: usize,
+    min_count: usize,
     timeout: Duration,
 ) -> Result<()> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if node.message_count(text) > baseline {
+        if receiver.message_count(text) >= min_count {
             return Ok(());
         }
+        receiver.check_health().await?;
+        sender.check_health().await?;
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     bail!(
-        "{} did not receive new {text:?} messages beyond {baseline}\n{}",
-        node.dev.name(),
-        node.output()
+        "{} did not reach {min_count} {text:?} messages (got {})\n--- {} ---\n{}\n--- {} ---\n{}",
+        receiver.dev.name(),
+        receiver.message_count(text),
+        receiver.dev.name(),
+        receiver.output(),
+        sender.dev.name(),
+        sender.output()
     );
 }
 
@@ -73,38 +82,13 @@ async fn direct_cut_falls_back_to_relay() -> Result<()> {
     let dev_b = site_b.add_peer(&world, "peer-b").await?;
     let ip_a = dev_a.ip().ok_or_else(|| anyhow!("peer-a has no ip"))?;
     let ip_b = dev_b.ip().ok_or_else(|| anyhow!("peer-b has no ip"))?;
-    let dir_a = tempfile::tempdir()?;
-    let dir_b = tempfile::tempdir()?;
-    let uri_a = Node::address(&dev_a, dir_a.path(), "peer-a").await?;
-    let node_a = Node::start(
+    let (node_a, node_b) = connect_pair_with(
+        &world,
         &dev_a,
-        dir_a.path(),
-        NodeArgs {
-            name: "peer-a".into(),
-            relays: vec![world.relay.udp()],
-            tcp_relays: vec![world.relay.tcp()],
-            connect: None,
-            open_peers: true,
-            print_invite: false,
-            message: "from-a".into(),
-            fast_keepalive: true,
-            no_direct_upgrade: false,
-        },
-    )
-    .await?;
-    let node_b = Node::start(
         &dev_b,
-        dir_b.path(),
-        NodeArgs {
-            name: "peer-b".into(),
-            relays: vec![world.relay.udp()],
-            tcp_relays: vec![world.relay.tcp()],
-            connect: Some(uri_a),
-            open_peers: false,
-            print_invite: false,
-            message: "from-b".into(),
+        PairOpts {
             fast_keepalive: true,
-            no_direct_upgrade: false,
+            ..Default::default()
         },
     )
     .await?;
@@ -121,15 +105,14 @@ async fn direct_cut_falls_back_to_relay() -> Result<()> {
     node_b.wait_path(Path::Relay, ip_a).await?;
 
     let before = node_a.message_count("from-b");
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let after = node_a.message_count("from-b");
-    if after <= before {
-        bail!(
-            "messages from-b stopped after direct cut ({before} -> {after})\n--- peer-a ---\n{}\n--- peer-b ---\n{}",
-            node_a.output(),
-            node_b.output()
-        );
-    }
+    wait_message_growth(
+        &node_a,
+        &node_b,
+        "from-b",
+        before + 1,
+        Duration::from_secs(1),
+    )
+    .await?;
     Ok(())
 }
 
@@ -147,36 +130,15 @@ async fn relay_rtt_migration() -> Result<()> {
     let dev_lte = site_lte.add_peer(&world, "peer-lte").await?;
     let dev_easy = site_easy.add_peer(&world, "peer-easy").await?;
     let ip_lte = dev_lte.ip().ok_or_else(|| anyhow!("peer-lte has no ip"))?;
-    let dir_lte = tempfile::tempdir()?;
-    let dir_easy = tempfile::tempdir()?;
-    let uri_lte = Node::address(&dev_lte, dir_lte.path(), "peer-lte").await?;
-    let node_lte = Node::start(
+    let (node_lte, node_easy) = connect_pair_with(
+        &world,
         &dev_lte,
-        dir_lte.path(),
-        NodeArgs {
-            name: "peer-lte".into(),
-            relays: vec![slow.udp(), world.relay.udp()],
-            tcp_relays: vec![],
-            connect: None,
-            open_peers: true,
-            print_invite: false,
-            message: "from-lte".into(),
-            fast_keepalive: true,
-            no_direct_upgrade: false,
-        },
-    )
-    .await?;
-    let node_easy = Node::start(
         &dev_easy,
-        dir_easy.path(),
-        NodeArgs {
-            name: "peer-easy".into(),
-            relays: vec![slow.udp()],
-            tcp_relays: vec![],
-            connect: Some(uri_lte),
-            open_peers: false,
-            print_invite: false,
-            message: "from-easy".into(),
+        PairOpts {
+            relays_a: Some(vec![slow.udp(), world.relay.udp()]),
+            tcp_relays_a: Some(vec![]),
+            relays_b: Some(vec![slow.udp()]),
+            tcp_relays_b: Some(vec![]),
             fast_keepalive: true,
             no_direct_upgrade: false,
         },
@@ -209,7 +171,24 @@ async fn relay_rtt_migration() -> Result<()> {
             node_lte.output()
         );
     }
-    node_lte.wait_message("from-easy").await?;
+    let before_lte = node_lte.message_count("from-b");
+    let before_easy = node_easy.message_count("from-a");
+    tokio::try_join!(
+        wait_message_growth(
+            &node_lte,
+            &node_easy,
+            "from-b",
+            before_lte + 3,
+            EXPECT_TIMEOUT
+        ),
+        wait_message_growth(
+            &node_easy,
+            &node_lte,
+            "from-a",
+            before_easy + 3,
+            EXPECT_TIMEOUT
+        )
+    )?;
     Ok(())
 }
 
@@ -235,49 +214,20 @@ async fn lossy_relay_handshake() -> Result<()> {
     let site_b = world.add_site("site-b", Kind::CgnatHard).await?;
     let dev_a = site_a.add_peer(&world, "peer-a").await?;
     let dev_b = site_b.add_peer(&world, "peer-b").await?;
-    let dir_a = tempfile::tempdir()?;
-    let dir_b = tempfile::tempdir()?;
-    let uri_a = Node::address(&dev_a, dir_a.path(), "peer-a").await?;
-    let node_a = Node::start(
+    let (_node_a, _node_b) = connect_pair_with(
+        &world,
         &dev_a,
-        dir_a.path(),
-        NodeArgs {
-            name: "peer-a".into(),
-            relays: vec![lossy.udp()],
-            tcp_relays: vec![],
-            connect: None,
-            open_peers: true,
-            print_invite: false,
-            message: "from-a".into(),
-            fast_keepalive: false,
-            no_direct_upgrade: true,
-        },
-    )
-    .await?;
-    let node_b = Node::start(
         &dev_b,
-        dir_b.path(),
-        NodeArgs {
-            name: "peer-b".into(),
-            relays: vec![lossy.udp()],
-            tcp_relays: vec![],
-            connect: Some(uri_a),
-            open_peers: false,
-            print_invite: false,
-            message: "from-b".into(),
+        PairOpts {
+            relays_a: Some(vec![lossy.udp()]),
+            tcp_relays_a: Some(vec![]),
+            relays_b: Some(vec![lossy.udp()]),
+            tcp_relays_b: Some(vec![]),
             fast_keepalive: false,
             no_direct_upgrade: true,
         },
     )
     .await?;
-    let (res_a, res_b) = tokio::join!(node_a.wait_message("from-b"), node_b.wait_message("from-a"));
-    if let Err(err) = res_a.and(res_b) {
-        bail!(
-            "{err}\n--- peer-a ---\n{}\n--- peer-b ---\n{}",
-            node_a.output(),
-            node_b.output()
-        );
-    }
     Ok(())
 }
 
@@ -293,38 +243,13 @@ async fn link_flap_recovers() -> Result<()> {
     let dev_b = site_b.add_peer(&world, "peer-b").await?;
     let ip_a = dev_a.ip().ok_or_else(|| anyhow!("peer-a has no ip"))?;
     let ip_b = dev_b.ip().ok_or_else(|| anyhow!("peer-b has no ip"))?;
-    let dir_a = tempfile::tempdir()?;
-    let dir_b = tempfile::tempdir()?;
-    let uri_a = Node::address(&dev_a, dir_a.path(), "peer-a").await?;
-    let node_a = Node::start(
+    let (node_a, node_b) = connect_pair_with(
+        &world,
         &dev_a,
-        dir_a.path(),
-        NodeArgs {
-            name: "peer-a".into(),
-            relays: vec![world.relay.udp()],
-            tcp_relays: vec![world.relay.tcp()],
-            connect: None,
-            open_peers: true,
-            print_invite: false,
-            message: "from-a".into(),
-            fast_keepalive: true,
-            no_direct_upgrade: false,
-        },
-    )
-    .await?;
-    let node_b = Node::start(
         &dev_b,
-        dir_b.path(),
-        NodeArgs {
-            name: "peer-b".into(),
-            relays: vec![world.relay.udp()],
-            tcp_relays: vec![world.relay.tcp()],
-            connect: Some(uri_a),
-            open_peers: false,
-            print_invite: false,
-            message: "from-b".into(),
+        PairOpts {
             fast_keepalive: true,
-            no_direct_upgrade: false,
+            ..Default::default()
         },
     )
     .await?;
@@ -341,7 +266,7 @@ async fn link_flap_recovers() -> Result<()> {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let before = node_a.message_count("from-b");
     iface_b.link_up().await?;
-    wait_message_growth(&node_a, "from-b", before, EXPECT_TIMEOUT).await?;
+    wait_message_growth(&node_a, &node_b, "from-b", before + 1, EXPECT_TIMEOUT).await?;
     Ok(())
 }
 
@@ -369,8 +294,9 @@ async fn roam_to_other_network() -> Result<()> {
         .default_iface()
         .ok_or_else(|| anyhow!("peer-b has no default iface"))?;
     iface_b.replug(site_z.router.id()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let before = node_a.message_count("from-b");
-    wait_message_growth(&node_a, "from-b", before, EXPECT_TIMEOUT).await?;
+    wait_message_growth(&node_a, &node_b, "from-b", before + 3, EXPECT_TIMEOUT).await?;
     let new_ip_b = node_b
         .dev
         .ip()
