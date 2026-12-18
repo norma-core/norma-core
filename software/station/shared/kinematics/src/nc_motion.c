@@ -3853,6 +3853,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               walk.pair.rate,walk.pair.drift);
         loop invariant walk_kept: motion_inputs_kept{Here,Pre}((nc_model*)m,(double*)start,
           (double*)goal,(nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape);
+        loop invariant walk_out_init: \initialized(&out->fraction) && \initialized(&out->samples) &&
+          \initialized(&out->contacts) && \initialized(&out->release);
         loop invariant walk_counts: \at(out->samples,Pre) <= out->samples <= NC_MOTION_MAX_SAMPLES &&
           \at(out->contacts,Pre) <= out->contacts <= \at(out->contacts,Pre) + 1;
         loop invariant walk_out: \is_finite(out->fraction) && 0 <= out->fraction <= 1 &&
@@ -3898,6 +3900,52 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               (b->kind == NC_CONVEX ==> \forall integer j; 0 <= j < b->mesh.vertex_count ==>
                 \separated(vb[j]+(0..2),&d[0]+(0..2)) && \separated(vb[j]+(0..2),&sum) &&
                 \separated(vb[j]+(0..2),&radius)); */
+        /*@ assert call_tip_kept: fk_pose_numeric_equal{Here,Pre}(&m->tip); */
+        /*@ assert call_limits_kept: \forall integer j; 0 <= j < 16 ==>
+              motion_value_kept{Here,Pre}(&m->joints[j].lower) &&
+              motion_value_kept{Here,Pre}(&m->joints[j].upper); */
+        /*@ assert call_model_pre: \at(model_quality((nc_model*)m),Pre); */
+        /*@ assert call_model_quality: 1 <= m->count <= 16 && model_quality((nc_model*)m); */
+        /*@ assert call_model_ready: motion_model_ready((nc_model*)m); */
+        /*@ assert call_model_cells: \valid_read(m) && \initialized(&m->count) &&
+              \initialized(&m->tip) && \initialized(m->joints+(0..m->count-1)) &&
+              (\forall integer j; 0 <= j < m->count ==> \initialized(m->joints[j].axis+(0..2))) &&
+              motion_model_ready((nc_model*)m) && motion_model_cells((nc_model*)m); */
+        /*@ assert call_path: walk_path((nc_model*)m,(double*)start,(double*)goal); */
+        /*@ assert call_operands: \valid(w) && \valid(out) &&
+              \separated(m,w) && \separated(m+(..),&__fc_errno) && \separated(w+(..),&__fc_errno) &&
+              \separated(start+(0..15),w) && \separated(goal+(0..15),w) &&
+              \separated(out,w) && \separated(out,m) && \separated(out,start+(0..15)) &&
+              \separated(out,goal+(0..15)) && \separated(out,&__fc_errno); */
+        /*@ assert call_walk_apart: \valid(&walk) && \separated(&walk,out) &&
+              \separated(&walk,start+(0..15)) && \separated(&walk,goal+(0..15)) &&
+              \separated(&walk,&__fc_errno) && \separated(&walk,m) && \separated(&walk,&m->tip) &&
+              (\forall integer i; 0 <= i < 16 ==> \separated(&walk,&m->joints[i])) &&
+              motion_model_walk_apart((nc_model*)m,&walk) && motion_links_walk_apart(w,&walk) &&
+              walk_fk_apart(w,&walk); */
+        /*@ assert call_shape_a: walk_shape((nc_shape*)a,(nc_model*)m,w,&walk) &&
+              motion_shape_fk_apart((nc_shape*)a,w) &&
+              motion_shape_fields_walk_apart((nc_shape*)a,&walk) &&
+              motion_shape_vertices_walk_apart((nc_shape*)a,&walk) &&
+              motion_shape_out_apart((nc_shape*)a,out); */
+        /*@ assert call_shape_b: walk_shape((nc_shape*)b,(nc_model*)m,w,&walk) &&
+              motion_shape_fk_apart((nc_shape*)b,w) &&
+              motion_shape_fields_walk_apart((nc_shape*)b,&walk) &&
+              motion_shape_vertices_walk_apart((nc_shape*)b,&walk) &&
+              motion_shape_out_apart((nc_shape*)b,out); */
+        /*@ assert call_shapes: walk.low.shape->link < walk.high.shape->link &&
+              walk_shape((nc_shape*)walk.low.shape,(nc_model*)m,w,&walk) &&
+              walk_shape((nc_shape*)walk.high.shape,(nc_model*)m,w,&walk) &&
+              motion_shape_fk_apart((nc_shape*)walk.low.shape,w) &&
+              motion_shape_fk_apart((nc_shape*)walk.high.shape,w) &&
+              motion_shape_fields_walk_apart((nc_shape*)walk.low.shape,&walk) &&
+              motion_shape_fields_walk_apart((nc_shape*)walk.high.shape,&walk) &&
+              motion_shape_vertices_walk_apart((nc_shape*)walk.low.shape,&walk) &&
+              motion_shape_vertices_walk_apart((nc_shape*)walk.high.shape,&walk) &&
+              motion_shape_out_apart((nc_shape*)walk.low.shape,out) &&
+              motion_shape_out_apart((nc_shape*)walk.high.shape,out); */
+        /*@ assert call_result: \initialized(&out->samples) &&
+              out->samples <= NC_MOTION_MAX_SAMPLES; */
         /*@ ghost Iter: ; */
         if (!walk_place(m, start, goal, w, &walk, out) /*@ ghost (first) */)
             return NC_MOTION_BLOCKED;

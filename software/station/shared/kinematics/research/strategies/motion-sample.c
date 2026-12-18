@@ -660,7 +660,7 @@
         \children(sample_default)),
       sample_default;
 */
-/*@ proof init_lemma: pair_cells, sample_fk_ready; */
+/*@ proof init_lemma: pair_cells, sample_fk_ready, call_model_ready; */
 /*@ strategy init_pre:
       \tactic("Wp.unfold", \goal(g:P_motion_model_ready((..))), \select(g), \children(init_pre)),
       \tactic("Wp.split", \goal(g), \children(init_pre)),

@@ -182,6 +182,26 @@ CHECK_PAIR_SAMPLING = {
             "walk_d_apart",
         ),
     ),
+    "check_pair_calls": (
+        "check_pair",
+        (
+            "call_tip_kept",
+            "call_limits_kept",
+            "call_model_pre",
+            "call_model_ready",
+            "call_model_cells",
+            "call_path",
+            "call_operands",
+            "call_walk_apart",
+            "call_result",
+            "place_model",
+            "place_path",
+            "place_operands",
+            "place_walk_apart",
+            "place_shapes",
+            "place_result",
+        ),
+    ),
     "walk_place_sampling": (
         "walk_place",
         (
@@ -291,17 +311,27 @@ CHECK_PAIR_SAMPLING = {
         ),
     ),
 }
-# Stated in check_pair and not proved: the call preconditions of walk_place that the
-# iteration head does not yet close.
+# Stated in check_pair and not proved. The walk_place call preconditions are restated as
+# asserts at the iteration head (call_*), and the check_pair_calls group proves the call
+# preconditions from them, so the following are proved only assuming the open ones:
+# place_model rests on call_model_quality, place_shapes on call_shape_a, call_shape_b and
+# call_shapes, and call_result and place_result on the loop invariant walk_out_init.
 OPEN = {
     "check_pair": (
-        "place_model",
-        "place_path",
-        "place_operands",
-        "place_walk_apart",
-        "place_shapes",
-        "place_result",
+        "call_model_quality",
+        "call_shape_a",
+        "call_shape_b",
+        "call_shapes",
+        "walk_out_init",
     ),
+}
+# The proved properties of the groups that rest on an open one, by the open property.
+ASSUMING_OPEN = {
+    "call_model_quality": ("place_model",),
+    "call_shape_a": ("place_shapes",),
+    "call_shape_b": ("place_shapes",),
+    "call_shapes": ("place_shapes",),
+    "walk_out_init": ("call_result", "place_result"),
 }
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
@@ -337,6 +367,14 @@ CONTROLS = {
         "place_samples_init",
         "    requires place_result: \\initialized(&out->samples) && out->samples <= NC_MOTION_MAX_SAMPLES;\n",
         "    requires place_result: out->samples <= NC_MOTION_MAX_SAMPLES;\n",
+    ),
+    "out_init_without_samples": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_result",
+        "        loop invariant walk_out_init: \\initialized(&out->fraction) && \\initialized(&out->samples) &&\n",
+        "        loop invariant walk_out_init: \\initialized(&out->fraction) &&\n",
     ),
     "pick_rows_crossed": (
         MOTION_SOURCE,
@@ -1051,6 +1089,7 @@ def check_pair_sampling(args, build, sources, inputs, before):
         "check_pair_proved": False,
         "walk_place_proved": False,
         "open": OPEN,
+        "proved_assuming_open": ASSUMING_OPEN,
         "source_unchanged": unchanged,
         "results": results,
         "input_sha256": before,
@@ -1058,6 +1097,8 @@ def check_pair_sampling(args, build, sources, inputs, before):
     (build / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     for function, properties in OPEN.items():
         print("open in", function + ":", ", ".join(properties))
+    for name, properties in ASSUMING_OPEN.items():
+        print("proved assuming", name + ":", ", ".join(properties))
     print("check_pair and walk_place are not proved as a whole")
     print(f"check_pair sampling: passed={passed}")
     return 0 if passed else 1
@@ -1165,6 +1206,7 @@ def main():
         "check_pair_proved": False,
         "walk_place_proved": False,
         "open": OPEN,
+        "proved_assuming_open": ASSUMING_OPEN,
         "source_unchanged": unchanged,
         "results": results,
         "negative_controls": controls,

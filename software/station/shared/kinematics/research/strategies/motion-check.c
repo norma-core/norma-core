@@ -1344,6 +1344,65 @@
       \prover("alt-ergo","cvc5",180);
 */
 /*@ proof iter_rows_valid_open: iter_rows_valid; */
+/* The operands of the placement call at the head of an iteration, from the contract at Pre
+ * across the loop's havoc, which writes none of them. call_shape_a, call_shape_b and
+ * call_shapes are open: the shape predicates at the head read the shapes through memory
+ * the havoc rewrites, and no step here carries them from Pre. */
+/*@ strategy call_open:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(call_open)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(call_open)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(call_open)),
+      \tactic("Wp.split", \goal(a && b), \children(call_open)),
+      \prover("alt-ergo","cvc5",10),
+      \tactic("Wp.unfold", \goal(g:P_walk_path((..))), \select(g), \children(call_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_ready((..))), \select(h), \children(call_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_apart((..))), \select(h), \children(call_open)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(call_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(call_open)),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof call_open: call_model_cells, call_path, call_operands, call_walk_apart, call_shape_a,
+    call_shape_b, call_shapes, call_result; */
+/* The model's tip and joint limits at the head of an iteration, cell by cell across the
+ * loop's havoc, apart from its writes by motion_model_apart. */
+/*@ strategy call_frame:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(call_frame)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(call_frame)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(call_frame)),
+      \tactic("Wp.unfold", \pattern(P_fk_pose_numeric_equal((..))), \children(call_frame)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(call_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_apart((..))), \select(h), \children(call_frame)),
+      \tactic("Wp.split", \goal(a && b), \children(call_frame)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(call_frame)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(call_frame)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \tactic("Wp.filter", \children(call_filtered));
+*/
+/*@ strategy call_filtered:
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof call_frame: call_tip_kept, call_limits_kept; */
+/* The model's quality at the head of an iteration by motion_model_quality_kept. Open: every
+ * premise of the lemma is a hypothesis, but the lemma step does not fire and the goal left
+ * after the split times out, also after Wp.filter. */
+/*@ strategy call_quality:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(call_quality)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(call_quality)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(call_quality)),
+      \tactic("Wp.split", \goal(a && b), \children(call_quality)),
+      \tactic("Wp.lemma", \goal(P_model_quality(fb,ib,m)), \incontext(P_model_quality(fa,ia,m)),
+        \param("lemma","motion_model_quality_kept"), \param("P1",fa), \param("P2",ia),
+        \param("P3",fb), \param("P4",ib), \param("P5",m), \children(call_quality_leaf)),
+      call_quality_leaf;
+*/
+/*@ strategy call_quality_leaf:
+      \tactic("Wp.split", \goal(a && b), \children(call_quality_leaf)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof call_quality: call_model_quality; */
 /* The shape cells after the placement call, opened to the vertex parameters and the shape parts. */
 /*@ strategy place_cells_open:
       \tactic("Wp.unfold", \incontext(h:P_shape_cells((..))), \select(h), \children(place_cells_open)),
