@@ -318,12 +318,12 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Workspace ranges and input separation | ✅ Rules proved | **6 theorems** establish equivalent array write ranges and separation of target-pose values from FK outputs. The updated FK contracts passed, and the solver proof uses them. |
 | Geometry error-budget calculation | ✅ Component proved | **15 functions / 972 obligations** establish the budget updates actually executed for each origin, joint motion, and local transform. |
 | Geometry, FK, and acceptance mathematics | ✅ Theorems proved | **133 Lean theorems**, including dependencies, pass kernel checking. They include conditional chain bounds and the final position/angle theorem in [AcceptanceTrace.lean](research/math/AcceptanceTrace.lean). |
-| Applying FK error bounds at call sites | 🟡 Proved for `nc_ik_solve` | The mathematics requires matching FK/budget traces and validated inputs. `nc_ik_solve` is proved to supply them for a converged result. The fast and batch entry points are not proved to. |
+| Applying FK error bounds at call sites | 🟡 Proved for `nc_ik_solve` and `nc_ik_solve_fast` | The mathematics requires matching FK/budget traces and validated inputs. `nc_ik_solve` and `nc_ik_solve_fast` are proved to supply them for a converged result. The batch entry points are not proved to. |
 | Acceptance error-bound calculation | ✅ Component proved | **28 functions / 1,718 obligations**, including **819** for the acceptance function, establish its executed trace and returned-bound contracts. The conditional position/angle theorem is linked to that C witness. |
 | Moving the acceptance trace to the result | ✅ Rules proved | **5 theorems** show that the validated error bounds carry over when the solver returns the same joint values and preserves the model and poses. `nc_ik_solve` is proved to establish those premises. See the [proof scope](research/acceptance-trace-transport.json). |
 | Validator output and acceptance input | ✅ Rules proved | Validated target poses, joint origins, and tool transforms meet the error-bound routine’s numeric domain. A local replay checks these rules, the acceptance trace transfer, and their dependencies. |
 | Final IK pose acceptance (`nc_ik_solve`) | ✅ Contract proved | When `nc_ik_solve` returns `NC_IK_CONVERGED`, the returned joints are finite and within the model's limits, the reported errors are within the tolerances, and an FK trace and acceptance trace exist for exactly the returned joint values with the reported errors as their bounds. The Lean theorem in [AcceptanceTrace.lean](research/math/AcceptanceTrace.lean) turns that trace into a bound on the ideal pose error. The C and Lean statements are tied by a [source comparison](research/check_acceptance_math_interface.py), which is a checked correspondence and not one proof across both tools. |
-| Solver search, statuses, and joint limits | 🟡 `nc_ik_solve` proved; fast and batch open | **16,496 obligations** in 170 functions and 74 lemma stages cover `nc_ik_solve` and everything it calls: memory, initialization, finite arithmetic, termination, and the meaning of `NC_IK_CONVERGED` above. The [replay](research/check_solver.py) rejects 22 broken versions; it takes about seven hours. `NC_IK_NO_CONVERGENCE` claims nothing about reachability. `nc_ik_solve_fast` and the four batch functions have no proved contract. |
+| Solver search, statuses, and joint limits | 🟡 `nc_ik_solve` and `nc_ik_solve_fast` proved; batch open | **18,626 obligations** in 185 functions and 77 lemma stages cover `nc_ik_solve`, the per-seed fast solver `nc_ik_solve_fast` that the batch functions call, and everything they call: memory, initialization, finite arithmetic, termination, and the meaning of `NC_IK_CONVERGED` above, which `nc_ik_solve_fast` gives for the options it is passed. The [replay](research/check_solver.py) rejects 44 broken versions; it takes about thirteen hours on a shared machine. `NC_IK_NO_CONVERGENCE` claims nothing about reachability. The four batch functions have no proved contract. |
 | Shape validation | ✅ Helper contract proved | **269 obligations** cover shape bounds, initialized vertex access, and rejection of unsupported meshes. The [scope](research/shape-validation.json) records the verified pose and vector dependencies. |
 | Shape poses from world and link transforms | ✅ Helper contract proved | **77 obligations** cover world-pose copies and link-attached binary64 composition. Public FK also proves finite cached link bounds for the scene caller. See the [proof scope](research/shape-transform.json). |
 | Collision projection arithmetic | ✅ Helpers proved | **136 obligations** cover signed upper addition, bounded dot-product error, and conservative padded projections. The dot product also has an exact binary64 evaluation contract. [replay](research/check_projection_arithmetic.py) checks all 34 dot obligations and rejects a wrong-component mutation. |
@@ -428,7 +428,7 @@ python3 $K/research/check_budget_math_interface.py
 python3 $K/research/check_acceptance_transport.py --why3-config target/ik-gappa.conf
 python3 $K/research/check_path_sampling.py --why3-config target/ik-gappa.conf
 python3 $K/research/check_fk_budget.py --why3-config target/ik-gappa.conf    # about two hours
-python3 $K/research/check_solver.py --why3-config target/ik-gappa.conf       # about seven hours
+python3 $K/research/check_solver.py --why3-config target/ik-gappa.conf       # about thirteen hours
 python3 $K/research/check_projection_arithmetic.py --why3-config target/ik-gappa.conf
 python3 $K/research/check_scene.py
 python3 $K/research/check_clear.py --solver-report target/ik-c/solver/report.json
@@ -455,8 +455,8 @@ trace witness. The C acceptance function establishes that witness, and
 its helper and lemma dependencies are closed. `nc_ik_solve` is proved to
 supply matching traces and validated inputs for a converged result. The
 remaining work is the motion check (`check_pair` and `nc_motion_check`), the
-path of `nc_ik_solve_clear` that uses it, `nc_ik_solve_fast` and the batch
-functions, and `nc_path_check`.
+path of `nc_ik_solve_clear` that uses it, the batch functions, and
+`nc_path_check`.
 
 The budget trace has a separate read-only definition check:
 

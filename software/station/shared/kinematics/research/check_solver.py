@@ -1,10 +1,10 @@
-"""Replay the proofs of nc_ik_solve and of every function it reaches.
+"""Replay the proofs of nc_ik_solve, nc_ik_solve_fast and every function they reach.
 
-The function list comes from the Frama-C call graph rooted at nc_ik_solve and
-at the helpers in HELPERS, ghost calls included, and must equal the plan below
-exactly. HELPERS are the Jacobian, normal-equation and normalization parts of
-the fast batch path and small public wrappers. nc_ik_solve_fast and the batch
-entries are NOT proved here. The forward kinematics part reuses the stages and recipes of
+The function list comes from the Frama-C call graph rooted at nc_ik_solve, at
+nc_ik_solve_fast and at the helpers in HELPERS, ghost calls included, and must
+equal the plan below exactly. HELPERS are the Jacobian, normal-equation and
+normalization parts of the fast path and small public wrappers. The four batch
+entries and batch_solve_impl are NOT proved here. The forward kinematics part reuses the stages and recipes of
 check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
 only after its own proof passed, and a saved proof script that cites any
 other lemma fails the run.
