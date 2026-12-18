@@ -336,6 +336,51 @@
       kept_leaf;
 */
 /*@ proof kept_quality: motion_quality_kept; */
+/* motion_quality_back as scene_local_quality is proved in scene-check.c: the rows by
+ * scene_local_row in either direction of the equality, the rest cell by cell. */
+/*@ strategy kept_quality_back:
+      \tactic("Wp.unfold", \goal(g:P_pose_quality((..))), \select(g), \children(kept_quality_back)),
+      \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(kept_quality_back)),
+      \tactic("Wp.split", \goal(g), \children(kept_back_part)),
+      kept_back_part;
+*/
+/*@ strategy kept_back_part:
+      \prover("alt-ergo","cvc5",5),
+      \tactic("Wp.lemma", \ingoal(L_pose_row_inner(f,p,i,j)), \when(P_fk_pose_numeric_equal(f,g,p)),
+        \param("lemma","scene_local_row"), \param("P1",f), \param("P2",g),
+        \param("P3",p), \param("P4",i), \param("P5",j), \children(kept_back_leaf)),
+      \tactic("Wp.lemma", \ingoal(L_pose_row_inner(f,p,i,j)), \when(P_fk_pose_numeric_equal(g,f,p)),
+        \param("lemma","scene_local_row"), \param("P1",g), \param("P2",f),
+        \param("P3",p), \param("P4",i), \param("P5",j), \children(kept_back_leaf)),
+      \tactic("Wp.unfold", \pattern(P_pose_bounded((..))), \children(kept_back_part)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(kept_back_part)),
+      \tactic("Wp.split", \goal(a && b), \children(kept_back_leaf)),
+      kept_back_leaf;
+*/
+/*@ strategy kept_back_leaf:
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof kept_quality_back: motion_quality_back; */
+/*@ strategy kept_model_quality:
+      \tactic("Wp.unfold", \goal(g:P_model_quality((..))), \select(g), \children(kept_model_quality)),
+      \tactic("Wp.unfold", \incontext(h:P_model_quality((..))), \select(h), \children(kept_model_quality)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_kept((..))), \select(h), \children(kept_model_quality)),
+      \tactic("Wp.split", \goal(a && b), \children(kept_model_quality)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof kept_model_quality: motion_model_quality_kept; */
+/* motion_joint_quality_kept: each field of joint_quality from its kept value. */
+/*@ strategy kept_joint_quality:
+      \tactic("Wp.unfold", \goal(g:P_joint_quality((..))), \select(g), \children(kept_joint_quality)),
+      \tactic("Wp.unfold", \incontext(h:P_joint_quality((..))), \select(h), \children(kept_joint_quality)),
+      \tactic("Wp.split", \goal(a && b), \children(kept_joint_quality)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_value_kept((..))), \select(h), \children(kept_joint_quality)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof kept_joint_quality: motion_joint_quality_kept; */
 /*@ strategy kept_complete:
       \tactic("Wp.unfold", \goal(g:P_budget_value_complete((..))), \select(g), \children(kept_complete)),
       \tactic("Wp.instance", \goal(g), \when(P_budget_trace_origin(f,local,prefix,finished)),
@@ -973,27 +1018,26 @@
  * against the shape order kept by walk_shapes, with the context filtered to those facts. */
 /*@ strategy place_case_open:
       \tactic("Wp.split", \goal(a && b), \children(place_case_open)),
-      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(place_case_open)),
-      \tactic("Wp.unfold", \incontext(h:P_walk_cells((..))), \select(h), \children(place_case_open)),
-      \tactic("Wp.lemma", \goal(P_motion_placed(i,ma,p,f,n,s)), \param("lemma","placed_from_parts"),
-        \param("P1",i), \param("P2",ma), \param("P3",p), \param("P4",f), \param("P5",n),
-        \param("P6",s), \children(place_case_open)),
-      \tactic("Wp.unfold", \goal(g:P_motion_output((..))), \select(g), \children(place_case_open)),
-      \tactic("Wp.unfold", \goal(g:P_motion_apart((..))), \select(g), \children(place_case_open)),
-      \tactic("Wp.unfold", \goal(g:P_placed_parts((..))), \select(g), \children(place_case_open)),
       \prover("alt-ergo","cvc5",10),
-      \tactic("Wp.filter", \children(place_case_leaf));
+      \prover("alt-ergo","cvc5",60);
 */
 /*@ strategy place_case_leaf:
       \prover("alt-ergo","cvc5",10),
       \prover("alt-ergo","cvc5",60);
 */
-/*@ proof place_case_open: place_ab, place_ba; */
+/*@ proof place_case_open: place_low_cells_0, place_low_cells_1, place_low_cells; */
 /* The placed shapes, outputs and apart facts of the walk from the four cases above and place_pick. */
 /*@ strategy walk_call_cases:
       \tactic("Wp.split", \goal(a && b), \children(walk_call_cases)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_cells((..))), \select(h), \children(walk_call_cases)),
+      \tactic("Wp.lemma", \goal(P_motion_placed(i,ma,p,f,n,s)), \param("lemma","placed_from_parts"),
+        \param("P1",i), \param("P2",ma), \param("P3",p), \param("P4",f), \param("P5",n),
+        \param("P6",s), \children(walk_call_cases)),
+      \tactic("Wp.unfold", \goal(g:P_motion_output((..))), \select(g), \children(walk_call_cases)),
+      \tactic("Wp.unfold", \goal(g:P_motion_apart((..))), \select(g), \children(walk_call_cases)),
+      \tactic("Wp.unfold", \goal(g:P_placed_parts((..))), \select(g), \children(walk_call_cases)),
       \prover("alt-ergo","cvc5",10),
-      \prover("alt-ergo","cvc5",60);
+      \tactic("Wp.filter", \children(place_case_leaf));
 */
 /*@ proof walk_call_cases: walk_low_placed, walk_high_placed, walk_output, walk_d_apart; */
 /* The pair at the out stores of the iteration head: the walk's shape pointers there. */
@@ -1248,7 +1292,7 @@
       \prover("alt-ergo","cvc5",10),
       \prover("alt-ergo","cvc5",60);
 */
-/*@ proof place_fraction_peel: place_fraction; */
+/*@ proof place_fraction_peel: place_fraction, place_samples_init; */
 /* The shape parts after walk_place, from those at Pre: the loop and the call write only the
  * walk, the workspace and the out fields, which shape_apart separates from each cell. */
 /*@ strategy place_shapes_frame:
@@ -1287,16 +1331,78 @@
       \prover("alt-ergo","cvc5",10),
       \prover("alt-ergo","cvc5",60);
 */
-/*@ proof pick_open: pick_start, pick_shapes, iter_pick, place_pick, iter_distinct; */
+/*@ proof pick_open: pick_start, pick_shapes, iter_pick, pair_link, iter_distinct; */
 /* The convex rows readable in the iteration's allocation: the rows of shape_cells at Pre,
  * on the vertex parameters, which are no block local. */
 /*@ strategy iter_rows_valid_open:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(iter_rows_valid_open)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(iter_rows_valid_open)),
       \tactic("Wp.split", \goal(a && b), \children(iter_rows_valid_open)),
       \tactic("Wp.unfold", \incontext(h:P_shape_cells((..))), \select(h), \children(iter_rows_valid_open)),
       \prover("alt-ergo","cvc5",10),
-      \prover("alt-ergo","cvc5",60);
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
 */
 /*@ proof iter_rows_valid_open: iter_rows_valid; */
+/* The operands of the placement call at the head of an iteration, from the contract at Pre
+ * across the loop's havoc, which writes none of them. call_shape_a, call_shape_b and
+ * call_shapes are open: the shape predicates at the head read the shapes through memory
+ * the havoc rewrites, and no step here carries them from Pre. */
+/*@ strategy call_open:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(call_open)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(call_open)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(call_open)),
+      \tactic("Wp.split", \goal(a && b), \children(call_open)),
+      \prover("alt-ergo","cvc5",10),
+      \tactic("Wp.unfold", \goal(g:P_walk_path((..))), \select(g), \children(call_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_ready((..))), \select(h), \children(call_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_apart((..))), \select(h), \children(call_open)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(call_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(call_open)),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof call_open: call_model_cells, call_path, call_operands, call_walk_apart, call_shape_a,
+    call_shape_b, call_shapes, call_result; */
+/* The model's tip and joint limits at the head of an iteration, cell by cell across the
+ * loop's havoc, apart from its writes by motion_model_apart. */
+/*@ strategy call_frame:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(call_frame)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(call_frame)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(call_frame)),
+      \tactic("Wp.unfold", \pattern(P_fk_pose_numeric_equal((..))), \children(call_frame)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(call_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_apart((..))), \select(h), \children(call_frame)),
+      \tactic("Wp.split", \goal(a && b), \children(call_frame)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(call_frame)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(call_frame)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \tactic("Wp.filter", \children(call_filtered));
+*/
+/*@ strategy call_filtered:
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof call_frame: call_tip_kept, call_limits_kept; */
+/* The model's quality at the head of an iteration by motion_model_quality_kept. Open: every
+ * premise of the lemma is a hypothesis, but the lemma step does not fire and the goal left
+ * after the split times out, also after Wp.filter. */
+/*@ strategy call_quality:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(call_quality)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(call_quality)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(call_quality)),
+      \tactic("Wp.split", \goal(a && b), \children(call_quality)),
+      \tactic("Wp.lemma", \goal(P_model_quality(fb,ib,m)), \incontext(P_model_quality(fa,ia,m)),
+        \param("lemma","motion_model_quality_kept"), \param("P1",fa), \param("P2",ia),
+        \param("P3",fb), \param("P4",ib), \param("P5",m), \children(call_quality_leaf)),
+      call_quality_leaf;
+*/
+/*@ strategy call_quality_leaf:
+      \tactic("Wp.split", \goal(a && b), \children(call_quality_leaf)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof call_quality: call_model_quality; */
 /* The shape cells after the placement call, opened to the vertex parameters and the shape parts. */
 /*@ strategy place_cells_open:
       \tactic("Wp.unfold", \incontext(h:P_shape_cells((..))), \select(h), \children(place_cells_open)),
@@ -1305,4 +1411,50 @@
       \prover("alt-ergo","cvc5",10),
       \prover("alt-ergo","cvc5",60);
 */
-/*@ proof place_cells_open: place_vertices, place_parts_ab; */
+
+/* The rows of the placed pair apart from the walk's direction and the block's d: the vertex
+ * parameters are formals and the two cells are locals. */
+/*@ strategy place_rows_open:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(place_rows_open)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(place_rows_open)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(place_rows_open)),
+      \tactic("Wp.split", \goal(a && b), \children(place_rows_open)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof place_rows_open: place_rows_apart; */
+/*@ proof place_cells_open: place_low_vertices, place_low_parts; */
+/* placed_side's precondition at its two calls in check_pair: the world cells and pose quality
+ * from walk_place's ensures, the shape parts from place_low_parts. */
+/*@ strategy side_call:
+      \tactic("Wp.split", \goal(a && b), \children(side_call)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(side_call)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(side_call)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof side_call: side_low, side_high, walk_shape_init; */
+/* placed_side and pick_rows in their own context. */
+/*@ strategy side_placed_open:
+      \tactic("Wp.lemma", \goal(P_motion_placed(i,ma,p,f,n,s)), \param("lemma","placed_from_parts"),
+        \param("P1",i), \param("P2",ma), \param("P3",p), \param("P4",f), \param("P5",n),
+        \param("P6",s), \children(side_placed_open)),
+      \tactic("Wp.split", \goal(a && b), \children(side_placed_open)),
+      \tactic("Wp.unfold", \goal(g:P_placed_parts((..))), \select(g), \children(side_placed_open)),
+      \tactic("Wp.unfold", \incontext(h:P_world_cells((..))), \select(h), \children(side_placed_open)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof side_placed_open: side_placed, pick_result; */
+/* walk_place's world cells, one per goal: the low cells of low_world_cells past the second
+ * placement and the pose checks, the high cells of high_world_cells. */
+/*@ strategy world_cells_open:
+      \tactic("Wp.unfold", \goal(g:P_world_cells((..))), \select(g), \children(world_cells_open)),
+      \tactic("Wp.split", \goal(a && b), \children(world_cells_open)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(world_cells_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(world_cells_open)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof world_cells_open: place_world_cells; */

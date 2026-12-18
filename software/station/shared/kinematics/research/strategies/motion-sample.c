@@ -415,19 +415,25 @@
       \prover("alt-ergo","cvc5",30);
 */
 /*@ proof place_seg: step_high_model, step_high_fields, step_high_vertices; */
+/* The leaves of walk_apart, with a longer try for a loaded machine. */
+/*@ strategy walk_apart_leaf:
+      \prover("alt-ergo","cvc5",5),
+      \prover("alt-ergo","cvc5",60),
+      sample_default;
+*/
 /*@ strategy walk_apart:
       \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(walk_apart)),
       \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(walk_apart)),
       \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(walk_apart)),
       \tactic("Wp.lemma", \goal(P_motion_model_walk_apart(m,k)),
         \param("lemma","motion_model_walk_apart_cells"), \param("P1",m), \param("P2",k),
-        \children(sample_default)),
+        \children(walk_apart_leaf)),
       \tactic("Wp.split", \goal(g), \children(walk_apart)),
       \tactic("Wp.lemma", \goal(P_motion_shape_fields_walk_apart(s,k)),
         \param("lemma","motion_shape_fields_walk_apart_cells"), \param("P1",s), \param("P2",k),
-        \children(sample_default)),
-      \tactic("Wp.unfold", \goal(g:P_motion_shape_vertices_walk_apart((..))), \select(g), \children(sample_default)),
-      sample_default;
+        \children(walk_apart_leaf)),
+      \tactic("Wp.unfold", \goal(g:P_motion_shape_vertices_walk_apart((..))), \select(g), \children(walk_apart_leaf)),
+      walk_apart_leaf;
 */
 /*@ strategy links_walk_apart:
       \tactic("Wp.lemma", \goal(P_motion_links_walk_apart(w,k)),
@@ -639,6 +645,8 @@
       \tactic("Wp.unfold", \goal(g:P_motion_joint_cells((..))), \select(g), \children(init_kept)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(init_kept)),
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(init_kept)),
+      \prover("alt-ergo","cvc5",5),
+      \prover("alt-ergo","cvc5",60),
       sample_default;
 */
 /*@ proof init_kept: sample_init_iter; */
@@ -652,7 +660,7 @@
         \children(sample_default)),
       sample_default;
 */
-/*@ proof init_lemma: pair_cells, sample_fk_ready; */
+/*@ proof init_lemma: pair_cells, sample_fk_ready, call_model_ready; */
 /*@ strategy init_pre:
       \tactic("Wp.unfold", \goal(g:P_motion_model_ready((..))), \select(g), \children(init_pre)),
       \tactic("Wp.split", \goal(g), \children(init_pre)),
