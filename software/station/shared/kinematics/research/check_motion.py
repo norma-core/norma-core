@@ -306,6 +306,22 @@ OPEN = {
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
 CONTROLS = {
+    "model_quality_without_tip": (
+        MOTION_SOURCE,
+        PAIR,
+        None,
+        "motion_model_quality_kept",
+        "      motion_model_kept{B,A}(m) && fk_pose_numeric_equal{B,A}(\\at(&m->tip,A)) &&\n",
+        "      motion_model_kept{B,A}(m) &&\n",
+    ),
+    "joint_quality_without_kind": (
+        MOTION_SOURCE,
+        PAIR,
+        None,
+        "motion_joint_quality_kept",
+        "      \\at(j->kind,A) == \\at(j->kind,B) &&\n",
+        "",
+    ),
     "contact_init_unrequired": (
         MOTION_SOURCE,
         WALK,

@@ -1710,6 +1710,21 @@ typedef struct motion_sample {
       motion_model_kept{A,B}(m) && 0 <= n <= 16 ==> motion_budget_matches{A,B}(m,v,n);
     lemma motion_quality_kept{A,B}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) && pose_quality{A}(p) ==> pose_quality{B}(p);
+    lemma motion_quality_back{A,B}: \forall nc_pose *p;
+      fk_pose_numeric_equal{B,A}(p) && pose_quality{A}(p) ==> pose_quality{B}(p);
+    lemma motion_joint_quality_kept{A,B}: \forall nc_joint *j;
+      fk_pose_numeric_equal{B,A}(\at(&j->origin,A)) &&
+      motion_value_kept{B,A}(\at(&j->axis[0],A)) && motion_value_kept{B,A}(\at(&j->axis[1],A)) &&
+      motion_value_kept{B,A}(\at(&j->axis[2],A)) &&
+      \at(j->kind,A) == \at(j->kind,B) &&
+      motion_value_kept{B,A}(\at(&j->lower,A)) && motion_value_kept{B,A}(\at(&j->upper,A)) &&
+      joint_quality{A}(j) ==> joint_quality{B}(j);
+    lemma motion_model_quality_kept{A,B}: \forall nc_model *m;
+      motion_model_kept{B,A}(m) && fk_pose_numeric_equal{B,A}(\at(&m->tip,A)) &&
+      (\forall integer j; 0 <= j < 16 ==>
+        motion_value_kept{B,A}(\at(&m->joints[j].lower,A)) &&
+        motion_value_kept{B,A}(\at(&m->joints[j].upper,A))) &&
+      model_quality{A}(m) ==> model_quality{B}(m);
     lemma motion_complete_kept{A,B}: \forall nc_model *m, motion_sample v, integer n,
         nc_pose *local, pose_budget prefix, finished, real rotation, position;
       motion_model_kept{A,B}(m) && fk_pose_numeric_equal{A,B}(local) && 0 <= n <= 16 &&

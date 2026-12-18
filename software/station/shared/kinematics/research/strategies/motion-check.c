@@ -336,6 +336,51 @@
       kept_leaf;
 */
 /*@ proof kept_quality: motion_quality_kept; */
+/* motion_quality_back as scene_local_quality is proved in scene-check.c: the rows by
+ * scene_local_row in either direction of the equality, the rest cell by cell. */
+/*@ strategy kept_quality_back:
+      \tactic("Wp.unfold", \goal(g:P_pose_quality((..))), \select(g), \children(kept_quality_back)),
+      \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(kept_quality_back)),
+      \tactic("Wp.split", \goal(g), \children(kept_back_part)),
+      kept_back_part;
+*/
+/*@ strategy kept_back_part:
+      \prover("alt-ergo","cvc5",5),
+      \tactic("Wp.lemma", \ingoal(L_pose_row_inner(f,p,i,j)), \when(P_fk_pose_numeric_equal(f,g,p)),
+        \param("lemma","scene_local_row"), \param("P1",f), \param("P2",g),
+        \param("P3",p), \param("P4",i), \param("P5",j), \children(kept_back_leaf)),
+      \tactic("Wp.lemma", \ingoal(L_pose_row_inner(f,p,i,j)), \when(P_fk_pose_numeric_equal(g,f,p)),
+        \param("lemma","scene_local_row"), \param("P1",g), \param("P2",f),
+        \param("P3",p), \param("P4",i), \param("P5",j), \children(kept_back_leaf)),
+      \tactic("Wp.unfold", \pattern(P_pose_bounded((..))), \children(kept_back_part)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(kept_back_part)),
+      \tactic("Wp.split", \goal(a && b), \children(kept_back_leaf)),
+      kept_back_leaf;
+*/
+/*@ strategy kept_back_leaf:
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof kept_quality_back: motion_quality_back; */
+/*@ strategy kept_model_quality:
+      \tactic("Wp.unfold", \goal(g:P_model_quality((..))), \select(g), \children(kept_model_quality)),
+      \tactic("Wp.unfold", \incontext(h:P_model_quality((..))), \select(h), \children(kept_model_quality)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_kept((..))), \select(h), \children(kept_model_quality)),
+      \tactic("Wp.split", \goal(a && b), \children(kept_model_quality)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof kept_model_quality: motion_model_quality_kept; */
+/* motion_joint_quality_kept: each field of joint_quality from its kept value. */
+/*@ strategy kept_joint_quality:
+      \tactic("Wp.unfold", \goal(g:P_joint_quality((..))), \select(g), \children(kept_joint_quality)),
+      \tactic("Wp.unfold", \incontext(h:P_joint_quality((..))), \select(h), \children(kept_joint_quality)),
+      \tactic("Wp.split", \goal(a && b), \children(kept_joint_quality)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_value_kept((..))), \select(h), \children(kept_joint_quality)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof kept_joint_quality: motion_joint_quality_kept; */
 /*@ strategy kept_complete:
       \tactic("Wp.unfold", \goal(g:P_budget_value_complete((..))), \select(g), \children(kept_complete)),
       \tactic("Wp.instance", \goal(g), \when(P_budget_trace_origin(f,local,prefix,finished)),
