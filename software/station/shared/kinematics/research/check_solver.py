@@ -3,8 +3,13 @@
 The function list comes from the Frama-C call graph rooted at nc_ik_solve, at
 nc_ik_solve_fast and at the helpers in HELPERS, ghost calls included, and must
 equal the plan below exactly. HELPERS are the Jacobian, normal-equation and
-normalization parts of the fast path and small public wrappers. The four batch
-entries and batch_solve_impl are NOT proved here. The forward kinematics part reuses the stages and recipes of
+normalization parts of the fast path and small public wrappers.
+
+The batch functions (the four nc_ik_*batch* entries, batch_solve_impl and every
+batch_* helper) are NOT proved here. The run fails if the call closure reaches
+any of them, so no proved function calls one or uses its contract.
+
+The forward kinematics part reuses the stages and recipes of
 check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
 only after its own proof passed, and a saved proof script that cites any
 other lemma fails the run.
@@ -982,6 +987,85 @@ def solver_plan():
 # first assertion the mutation falsifies: WP assumes earlier assertions when it
 # proves later ones, so a later one would still prove.
 CONTROLS = {
+    # Without the whole-struct reset, position_only and the padding stay unset;
+    # the ensures follows from the loop invariant, so the invariant is aimed at.
+    "default_unreset": (
+        "nc_ik_options_default",
+        "default_loop_initialized",
+        "nc_solver.c",
+        "    *o = (nc_ik_options){0};\n    o->max_iterations = 256;",
+        "    o->max_iterations = 256;",
+    ),
+    "reset_counts_one": (
+        "solve_reset",
+        "reset_iterations",
+        "nc_solver.c",
+        "    *out = (nc_ik_result){0};\n    out->status = NC_IK_INVALID;",
+        "    *out = (nc_ik_result){.iterations = 1};\n    out->status = NC_IK_INVALID;",
+    ),
+    # The last pass marks the full budget, so the count can reach it.
+    "solve_iterations_strict": (
+        "nc_ik_solve",
+        "solve_iterations",
+        "nc_solver.c",
+        (
+            "        out->iterations == 0 || (o != \\null && out->iterations <= \\old(o->max_iterations));\n"
+            "*/\nnc_ik_status nc_ik_solve("
+        ),
+        (
+            "        out->iterations == 0 || (o != \\null && out->iterations < \\old(o->max_iterations));\n"
+            "*/\nnc_ik_status nc_ik_solve("
+        ),
+    ),
+    "fast_iterations_strict": (
+        "nc_ik_solve_fast",
+        "fast_iterations",
+        "nc_solver.c",
+        (
+            "    ensures fast_iterations: out != \\null ==>\n"
+            "        out->iterations == 0 || (o != \\null && out->iterations <= \\old(o->max_iterations));"
+        ),
+        (
+            "    ensures fast_iterations: out != \\null ==>\n"
+            "        out->iterations == 0 || (o != \\null && out->iterations < \\old(o->max_iterations));"
+        ),
+    ),
+    # A write to an input on the null-result return breaks the frame there.
+    "solve_kept_result": (
+        "nc_ik_solve",
+        "solve_inputs_kept",
+        "nc_solver.c",
+        "    if (!out)\n        return NC_IK_INVALID;\n    /* Validation reads",
+        (
+            "    if (!out) {\n        if (o)\n            ((nc_ik_options *)o)->damping = -1;\n"
+            "        return NC_IK_INVALID;\n    }\n    /* Validation reads"
+        ),
+    ),
+    "fast_kept_result": (
+        "nc_ik_solve_fast",
+        "fast_inputs_kept",
+        "nc_solver.c",
+        "    if (!out)\n        return NC_IK_INVALID;\n    /* The inputs are checked",
+        (
+            "    if (!out) {\n        if (o)\n            ((nc_ik_options *)o)->damping = -1;\n"
+            "        return NC_IK_INVALID;\n    }\n    /* The inputs are checked"
+        ),
+    ),
+    # The bound must be exported at each link: evaluate's, then the state's.
+    "evaluate_bound_dropped": (
+        "solve_evaluate",
+        "evaluate_bounded",
+        "nc_solver.c",
+        "    ensures evaluate_bounded: \\result == 1 ==> *position <= 2e50 && *angle <= 2e30;\n",
+        "",
+    ),
+    "state_bound_dropped": (
+        "solve_record",
+        "record_bounded",
+        "nc_solver.c",
+        "        \\is_finite(position) && 0 <= position && position <= 2e50 &&",
+        "        \\is_finite(position) && 0 <= position &&",
+    ),
     "tangent_unchecked": (
         "linearize_coefficient",
         "coefficient_real",
@@ -1263,6 +1347,11 @@ CONTROLS = {
 }
 
 
+def batch_reach(reached):
+    """Batch functions in the call closure; none may be there."""
+    return sorted(name for name in reached if "batch" in name)
+
+
 def call_closure(args, build):
     graph = build / "calls.dot"
     sources = sorted((CORE / "src").glob("*.c"))
@@ -1296,6 +1385,108 @@ def call_closure(args, build):
             reached.add(name)
             pending.extend(calls.get(name, ()))
     return reached
+
+
+# Property names bound to a strategy that occur in more than one function, by
+# intent: a binding is by bare name, so it applies in every function where the
+# name occurs. A collision missing from here, or an entry that no longer
+# matches the sources, fails before any prover runs.
+SHARED_BINDINGS = {
+    "acceptance_complete_trace": ("acceptance_budget", "nc_pose_error_bound"),
+    "advance_step_finite": ("fast_advance", "walk_advance"),
+    "aggregate_initialized": ("fk_store_link", "motion", "nc_rodrigues", "pose_store"),
+    "evaluate_traced": ("evaluate", "solve_evaluate"),
+    "fk_frame_initialization": (
+        "fk_store_link",
+        "nc_compose",
+        "nc_normalize_axis",
+        "nc_rotate",
+        "pose_store",
+        "vector3_store",
+    ),
+    "fk_frame_numeric": (
+        "fk_store_link",
+        "nc_compose",
+        "nc_normalize_axis",
+        "nc_rotate",
+        "pose_store",
+        "vector3_store",
+    ),
+    "motion_frame_initialization": ("motion", "nc_pose_identity", "nc_rodrigues"),
+    "motion_frame_numeric": ("motion", "nc_pose_identity", "nc_rodrigues"),
+    "pair_ready": ("check_pair", "nc_pair_projection"),
+    "pair_second_ready": ("check_scene_pair", "shapes_collide_with_budget"),
+    "placed_world": ("lowest_point", "walk_place"),
+    "rotation_residual_budget_margin": (
+        "acceptance_subtraction_step",
+        "nc_pose_error_bound",
+    ),
+    "step_model": ("check_solution", "walk_place"),
+}
+
+CLAUSE = re.compile(
+    r"\b(?:requires|ensures|assert|check|invariant)\s+([A-Za-z_]\w*)\s*:(?!:)"
+)
+DEFINITION = re.compile(r"^[A-Za-z_][\w \*]*?\b([A-Za-z_]\w*)\s*\(")
+PROOF = re.compile(r"/\*@\s*proof\s+(\w+)\s*:(.*?)\*/", re.DOTALL)
+PIECE = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"', re.DOTALL)
+
+
+def clause_functions(text):
+    """Map each named ACSL clause of a C file to the functions it occurs in.
+
+    A clause inside a function body belongs to that function; a clause in a
+    contract before a definition belongs to the next function defined. Brace
+    depth is counted on the code outside comments and strings.
+    """
+    sites, depth, current, pending, start = {}, 0, None, [], 0
+    pieces = []
+    for m in PIECE.finditer(text):
+        pieces += [(False, text[start : m.start()]), (m[0].startswith("/"), m[0])]
+        start = m.end()
+    pieces.append((False, text[start:]))
+    for comment, piece in pieces:
+        if comment:
+            names = CLAUSE.findall(piece) if piece[:3] in ("/*@", "//@") else []
+            if depth > 0:
+                for name in names:
+                    sites.setdefault(name, set()).add(current)
+            else:
+                pending += names
+            continue
+        for line in piece.split("\n"):
+            if depth == 0:
+                definition = DEFINITION.match(line)
+                if definition and not line.rstrip().endswith(";"):
+                    current = definition[1]
+            opened = line.count("{")
+            if depth == 0 and opened and current:
+                for name in pending:
+                    sites.setdefault(name, set()).add(current)
+                pending = []
+            depth += opened - line.count("}")
+    return sites
+
+
+def binding_collisions():
+    """Bound names whose functions differ from SHARED_BINDINGS."""
+    sites = {}
+    for path in [*CORE.glob("src/*.[ch]"), *CORE.glob("include/*.h")]:
+        for name, found in clause_functions(path.read_text()).items():
+            sites.setdefault(name, set()).update(found)
+    bound = set()
+    for path in sorted((HERE / "strategies").glob("*.c")):
+        for proof in PROOF.finditer(path.read_text()):
+            bound.update(n for n in re.split(r"[\s,;]+", proof[2]) if n)
+    bad = {}
+    for name in sorted(bound):
+        found = tuple(sorted(sites.get(name, ())))
+        if len(found) > 1 and SHARED_BINDINGS.get(name) != found:
+            bad[name] = found
+    for name, recorded in SHARED_BINDINGS.items():
+        if tuple(sorted(sites.get(name, ()))) != recorded or name not in bound:
+            bad[name] = tuple(sorted(sites.get(name, ())))
+    return bad
 
 
 def control_sites(functions, stages):
@@ -1377,10 +1568,18 @@ def main():
     stages = {**stages, **solver_stages()}
     functions = {**fk.function_plan(forward_lemmas), **solver_plan()}
     reached = call_closure(args, build)
+    batch = batch_reach(reached)
+    if batch:
+        raise ValueError(f"The proved functions reach batch functions: {batch}")
     functions = {name: recipe for name, recipe in functions.items() if name in reached}
     missing = reached - {*functions, *EXTERNAL}
     if missing:
         raise ValueError(f"No recipe for {sorted(missing)}")
+    collisions = binding_collisions()
+    if collisions:
+        raise ValueError(
+            f"Strategy binding by a name shared across functions: {collisions}"
+        )
     bad = control_sites(functions, stages)
     if bad:
         raise ValueError(f"Control site missing or repeated: {bad}")

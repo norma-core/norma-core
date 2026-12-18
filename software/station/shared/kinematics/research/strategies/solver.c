@@ -434,6 +434,7 @@
 /* A result past solve_evaluate: block frames, one cell predicate at a time
  * without the trace hypotheses. */
 /*@ strategy accept_out_frame:
+      \tactic("Wp.unfold", \ingoal(P_solve_out_bounded((..))), \children(accept_out_frame)),
       \tactic("Wp.unfold", \ingoal(P_control_out_init((..))), \children(accept_out_frame)),
       \tactic("Wp.unfold", \ingoal(P_control_q_limits((..))), \children(accept_out_frame)),
       \tactic("Wp.unfold", \ingoal(P_control_q_domain((..))), \children(accept_out_frame)),
@@ -443,7 +444,10 @@
       solver_leaf;
 */
 /*@ proof accept_out_frame: evaluate_result_frame, fast_evaluate_result_frame,
-      advance_result_frame, advance_out_kept, advance_stepped_out, fail_out, open_out, fast_keep_out; */
+      advance_result_frame, advance_out_kept, advance_stepped_out, fail_out, open_out, fast_keep_out,
+      evaluate_bounded_frame, fast_evaluate_bounded_frame, mark_bounded, fail_bounded,
+      advance_bounded, fast_keep_bounded, measure_bounded, model_bounded, step_bounded,
+      decide_bounded, attempt_bounded, fast_step_bounded, accept_bounded, seed_bounded, open_bounded; */
 /*@ proof solver_frame: accept_model_init, accept_tip_init; */
 /* nc_ik_solve_fast's step: its frames across each call, with the wrappers'
  * strategy; the rest of the step needs only the provers, and the frame
@@ -454,4 +458,5 @@
 /*@ proof solve_wrap: fast_counted_kept, fast_failed_kept, fast_evaluated_kept,
       fast_recorded_kept, fast_accepted_kept, fast_open_kept, fast_stuck_kept,
       fast_advanced_kept, advance_kept, advance_stepped_kept, advance_loop_kept,
-      fast_checked_kept, fast_seeded_kept, fast_kept, fast_stepped_kept; */
+      fast_checked_kept, fast_seeded_kept, fast_kept, fast_stepped_kept,
+      solve_inputs_kept, fast_inputs_kept; */
