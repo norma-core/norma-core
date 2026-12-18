@@ -361,14 +361,15 @@ CONTROLS = {
         "    requires contact_in_6: out->contacts < 4294967295u;\n",
     ),
     # Not the requires: walk_place reads out->samples, and the RTE assertion of that read
-    # gives the initialization on every path. The release is neither required nor written.
-    "samples_init_on_release": (
+    # gives the initialization on every path. The low world is written only when a sample
+    # is placed, and walk_cells does not require it.
+    "samples_init_on_world": (
         MOTION_SOURCE,
         PAIR,
         "walk_place",
         "place_samples_init",
         "    ensures place_samples_init: \\initialized(&out->samples);\n",
-        "    ensures place_samples_init: \\initialized(&out->release);\n",
+        "    ensures place_samples_init: \\initialized(&walk->low.world);\n",
     ),
     "out_init_without_samples": (
         MOTION_SOURCE,
@@ -1050,8 +1051,16 @@ def run_controls(args, build, sources, names):
             and result["selected"]
             and result["proved"] < result["goals"]
         )
+        # A run without verdicts neither rejects nor accepts the mutant: it fails the gate
+        # under its own name, with the reason.
+        if result["rejected"]:
+            result["verdict"] = "rejected"
+        elif result["outcome"] == "completed":
+            result["verdict"] = "ACCEPTED"
+        else:
+            result["verdict"] = "NO VERDICT: " + result["outcome"]
         controls[name] = result
-        print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
+        print(name, result["verdict"], flush=True)
     return controls
 
 
