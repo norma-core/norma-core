@@ -202,6 +202,31 @@ CHECK_PAIR_SAMPLING = {
             "place_result",
         ),
     ),
+    "check_pair_result": (
+        "check_pair",
+        (
+            "step_out_start",
+            "step_out_iter",
+            "place_out_init",
+            "place_out_state",
+            "step_out_place",
+            "step_s_place",
+            "step_out_gap",
+            "step_s_gap",
+            "step_out_first",
+            "step_s_first",
+            "flip_s",
+            "flip_release",
+            "flip_out",
+            "step_out_flip",
+            "advance_out",
+            "step_out_advance",
+            "walk_out_init",
+            "walk_counts",
+            "walk_out",
+            "walk_release",
+        ),
+    ),
     "walk_place_sampling": (
         "walk_place",
         (
@@ -291,6 +316,11 @@ CHECK_PAIR_SAMPLING = {
             "place_sample",
             "place_world_cells",
             "place_samples_init",
+            "place_samples_bound",
+            "place_contacts_kept",
+            "place_release_kept",
+            "place_out_state",
+            "place_s",
         ),
     ),
     "walk_place_walk": (
@@ -299,6 +329,7 @@ CHECK_PAIR_SAMPLING = {
             "place_walk_cells_apart",
             "place_fraction_apart",
             "place_samples_apart",
+            "place_out_apart",
             "seg_out_walk",
             "seg_q_walk",
             "seg_fk_walk",
@@ -315,14 +346,23 @@ CHECK_PAIR_SAMPLING = {
 # asserts at the iteration head (call_*), and the check_pair_calls group proves the call
 # preconditions from them, so the following are proved only assuming the open ones:
 # place_model rests on call_model_quality, place_shapes on call_shape_a, call_shape_b and
-# call_shapes, and call_result and place_result on the loop invariant walk_out_init.
+# call_shapes. The result fields are carried as walk_out_state from step to step of an
+# iteration (check_pair_result); at the flip the state is split into flip_init, flip_counts,
+# flip_fraction and flip_value, which hold on all but the four paths (parts 03, 06, 09 and 12
+# of each) that reach the flip after walk_contact on the first iteration. There the branch is
+# not taken (walk_contact sets contact to !(sum < -NC_MOTION_CLEARANCE)), but no run has
+# proved that yet, so each is open, and through the loop invariants so is everything that
+# rests on the state at the head of the next iteration.
 OPEN = {
     "check_pair": (
         "call_model_quality",
         "call_shape_a",
         "call_shape_b",
         "call_shapes",
-        "walk_out_init",
+        "flip_init",
+        "flip_counts",
+        "flip_fraction",
+        "flip_value",
     ),
 }
 # The proved properties of the groups that rest on an open one, by the open property.
@@ -331,7 +371,32 @@ ASSUMING_OPEN = {
     "call_shape_a": ("place_shapes",),
     "call_shape_b": ("place_shapes",),
     "call_shapes": ("place_shapes",),
-    "walk_out_init": ("call_result", "place_result"),
+    **{
+        flip: (
+            "call_result",
+            "place_result",
+            "step_out_iter",
+            "place_out_init",
+            "place_out_state",
+            "step_out_place",
+            "step_s_place",
+            "step_out_gap",
+            "step_s_gap",
+            "step_out_first",
+            "step_s_first",
+            "flip_s",
+            "flip_release",
+            "flip_out",
+            "step_out_flip",
+            "advance_out",
+            "step_out_advance",
+            "walk_out_init",
+            "walk_counts",
+            "walk_out",
+            "walk_release",
+        )
+        for flip in ("flip_init", "flip_counts", "flip_fraction", "flip_value")
+    },
 }
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
@@ -370,6 +435,46 @@ CONTROLS = {
         "place_samples_init",
         "    ensures place_samples_init: \\initialized(&out->samples);\n",
         "    ensures place_samples_init: \\initialized(&walk->low.world);\n",
+    ),
+    "out_state_dropped": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "step_out_place",
+        "    ensures place_out_state: \\result == 1 ==> walk_out_state(out,s0,c0,rel0,r);\n",
+        "",
+    ),
+    "advance_state_dropped": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "step_out_advance",
+        "    ensures advance_out_state: walk_out_state(out,s0,c0,rel0,r);\n",
+        "",
+    ),
+    "place_s_dropped": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "step_s_place",
+        "    ensures place_s: walk_s_state(walk);\n",
+        "",
+    ),
+    "walk_place_release_written": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_release_kept",
+        "    out->fraction = walk->s;\n",
+        "    out->fraction = walk->s;\n    out->release = 2.0;\n",
+    ),
+    "entry_contacts_shifted": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "step_out_start",
+        "        uint32_t c0 = out->contacts;\n",
+        "        uint32_t c0 = out->contacts + 1;\n",
     ),
     "out_init_without_samples": (
         MOTION_SOURCE,

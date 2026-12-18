@@ -1292,7 +1292,36 @@
       \prover("alt-ergo","cvc5",10),
       \prover("alt-ergo","cvc5",60);
 */
-/*@ proof place_fraction_peel: place_fraction, place_samples_init; */
+/*@ proof place_fraction_peel: place_fraction, place_samples_init, place_samples_bound,
+      place_contacts_kept, place_release_kept; */
+/* The result fields of check_pair through walk_place: walk_out_state opened in the goal and
+ * in the requires, then each field peeled as for place_fraction; walk->s the same way from
+ * walk_phase. */
+/*@ strategy place_out_peel:
+      \tactic("Wp.unfold", \goal(g:P_walk_out_state((..))), \select(g), \children(place_out_peel)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_out_state((..))), \select(h), \children(place_out_peel)),
+      place_fraction_peel;
+*/
+/*@ strategy place_s_peel:
+      \tactic("Wp.unfold", \goal(g:P_walk_s_state((..))), \select(g), \children(place_s_peel)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_phase((..))), \select(h), \children(place_s_peel)),
+      place_fraction_peel;
+*/
+/*@ proof place_out_peel: place_out_state; */
+/*@ proof place_s_peel: place_s; */
+/* The result fields of check_pair through walk_advance, which writes only walk->s and
+ * walk->least: walk_out_state opened in the goal and in the requires, each field read past
+ * the stores and the calls. */
+/*@ strategy advance_out_peel:
+      \tactic("Wp.unfold", \goal(g:P_walk_out_state((..))), \select(g), \children(advance_out_peel)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_out_state((..))), \select(h), \children(advance_out_peel)),
+      \tactic("Wp.split", \goal(a && b), \children(advance_out_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(advance_out_peel)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(advance_out_peel)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof advance_out_peel: advance_out_state; */
 /* The shape parts after walk_place, from those at Pre: the loop and the call write only the
  * walk, the workspace and the out fields, which shape_apart separates from each cell. */
 /*@ strategy place_shapes_frame:
@@ -1403,6 +1432,58 @@
       \prover("alt-ergo","cvc5",60);
 */
 /*@ proof call_quality: call_model_quality; */
+/* The result fields and walk->s from one step of the iteration to the next: walk_out_state and
+ * walk_s_state opened in the goal and in the step before, and the calls between them peeled
+ * off each field. Only the havocs of the calls are peeled: those of the loop, over the whole
+ * walk (44) and workspace (754), would lead past the invariants at the head of the iteration
+ * to unknowns. Three clears only: each tactic is one level of -wp-auto-depth, and a longer
+ * list of clears used it up before the unfold. Also the flip: walk_out_state split into its
+ * fields before the stores, and flip_release closes from them in step_out_call. */
+/*@ strategy step_out:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(step_out)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(step_out)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(step_out)),
+      \tactic("Wp.unfold", \goal(g:P_walk_out_state((..))), \select(g), \children(step_out)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_out_state((..))), \select(h), \children(step_out)),
+      \tactic("Wp.unfold", \goal(g:P_walk_s_state((..))), \select(g), \children(step_out)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_s_state((..))), \select(h), \children(step_out)),
+      \tactic("Wp.split", \goal(a && b), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,2)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,3)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,6)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,9)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,12)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,16)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,48)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,192)[q]), \select(e), \children(step_out)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(step_out)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof step_out: step_out_start, step_out_gap, step_out_first, step_s_place, step_s_gap,
+    step_s_first, flip_init, flip_counts, flip_fraction, flip_value, flip_out,
+    step_out_flip, step_out_advance; */
+/* Before walk_place: walk_out_state from the invariants at the head of the iteration, with
+ * s0, c0 and rel0 the values at Pre; the call hands it back in place_out_state. At the flip,
+ * walk_out_state from its fields. */
+/*@ strategy step_out_call:
+      \tactic("Wp.unfold", \goal(g:P_walk_out_state((..))), \select(g), \children(step_out_call)),
+      \tactic("Wp.split", \goal(a && b), \children(step_out_call)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof step_out_call: step_out_iter, flip_release; */
+/* The invariants on the result fields at the end of an iteration: step_out_advance opened, with
+ * s0, c0 and rel0 the values at Pre. */
+/*@ strategy step_out_loop:
+      \tactic("Wp.unfold", \incontext(h:P_walk_out_state((..))), \select(h), \children(step_out_loop)),
+      \tactic("Wp.split", \goal(a && b), \children(step_out_loop)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof step_out_loop: walk_out_init, walk_counts, walk_out, walk_release; */
 /* The shape cells after the placement call, opened to the vertex parameters and the shape parts. */
 /*@ strategy place_cells_open:
       \tactic("Wp.unfold", \incontext(h:P_shape_cells((..))), \select(h), \children(place_cells_open)),
