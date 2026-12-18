@@ -231,6 +231,17 @@ CHECK_PAIR_SAMPLING = {
             "walk_release",
         ),
     ),
+    "check_pair_helpers": (
+        "check_pair",
+        (
+            "call_gap_slots",
+            "call_gap_ready",
+            "direction_ready",
+            "gap_ready",
+            "gap_slots",
+            "contact_ready",
+        ),
+    ),
     "walk_place_sampling": (
         "walk_place",
         (
@@ -432,6 +443,22 @@ CONTROLS = {
         "flip_value",
         "            const double release = fmax(out->release, walk.s);\n",
         "            const double release = fmax(out->release, 2.0);\n",
+    ),
+    "direction_ready_unrequired": (
+        MOTION_SOURCE,
+        WALK,
+        "walk_direction",
+        "direction_ready_low",
+        "    requires direction_ready: motion_ready(&walk->low) && motion_ready(&walk->high);\n",
+        "    requires direction_ready: motion_ready(&walk->high);\n",
+    ),
+    "contact_ready_unrequired": (
+        MOTION_SOURCE,
+        WALK,
+        "walk_contact",
+        "contact_ready_low",
+        "    requires contact_ready: motion_ready(&walk->low) && motion_ready(&walk->high);\n",
+        "    requires contact_ready: motion_ready(&walk->high);\n",
     ),
     "place_s_dropped": (
         MOTION_SOURCE,
