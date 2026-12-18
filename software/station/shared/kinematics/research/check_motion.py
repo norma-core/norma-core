@@ -445,14 +445,16 @@ CONTROLS = {
         "",
     ),
     # Not the ensures: without it step_out_advance still closes, by peeling walk_advance's
-    # havoc of walk->s and walk->least in about 25 minutes instead of by Qed.
-    "advance_state_unrequired": (
+    # havoc of walk->s and walk->least in about 25 minutes instead of by Qed. Dropping the whole
+    # state from the requires gave no verdict in 1800 s; only r is dropped, so that one field
+    # fails.
+    "advance_release_unrequired": (
         MOTION_SOURCE,
         WALK,
         "walk_advance",
         "advance_out_state",
         "    requires advance_out: \\separated(walk,out) && walk_out_state(out,s0,c0,rel0,r);\n",
-        "    requires advance_out: \\separated(walk,out);\n",
+        "    requires advance_out: \\separated(walk,out) && walk_out_state(out,s0,c0,rel0,0.0);\n",
     ),
     "place_s_dropped": (
         MOTION_SOURCE,
