@@ -6272,6 +6272,112 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
  */
 #include "nc_batch.h"
 
+/* batch_solve_impl's phases, each proved on its own: as one function the
+ * provers do not finish its goals. */
+static int batch_valid(const nc_model *m, const nc_pose *target,
+                       const double seeds[][NC_IK_MAX_DOF], uint32_t count, const nc_ik_options *o,
+                       const nc_ik_workspace *w) {
+    if (!w || !seeds || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
+        return 0;
+    for (uint32_t s = 0; s < count; s++)
+        for (uint32_t j = 0; j < m->count; j++)
+            if (!isfinite(seeds[s][j]))
+                return 0;
+    return 1;
+}
+
+/* The geometric full-pose phase is an optional search policy. Keep the
+ * bounded policy for constrained/position-only chains and small budgets;
+ * these do not have a qualified recovery reserve for the fast phase. */
+static int batch_fast_eligible(const nc_model *m, const nc_ik_options *o) {
+    int fast_eligible = !o->position_only && o->max_iterations >= 64;
+    for (uint32_t j = 0; j < m->count; j++)
+        fast_eligible = fast_eligible && m->joints[j].kind == NC_REVOLUTE &&
+                        m->joints[j].lower < m->joints[j].upper;
+    return fast_eligible;
+}
+
+static nc_ik_status batch_outcome(const nc_ik_result *results, uint32_t count, uint32_t successes) {
+    if (successes != 0)
+        return NC_IK_CONVERGED;
+    for (uint32_t s = 0; s < count; s++)
+        if (results[s].status == NC_IK_NUMERIC)
+            return NC_IK_NUMERIC;
+    return NC_IK_NO_CONVERGENCE;
+}
+
+static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
+                                const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                                const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results) {
+    uint32_t successes = 0;
+    for (uint32_t s = 0; s < count; s++)
+        successes += nc_ik_solve(m, target, seeds[s], o, w, &results[s]) == NC_IK_CONVERGED;
+    return batch_outcome(results, count, successes);
+}
+
+static uint32_t batch_fast(const nc_model *m, const nc_pose *target,
+                           const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                           const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results) {
+    uint32_t successes = 0;
+    nc_ik_options fast_options = *o;
+    fast_options.max_iterations = o->max_iterations / 4;
+    if (fast_options.max_iterations > 32)
+        fast_options.max_iterations = 32;
+    for (uint32_t s = 0; s < count; s++)
+        successes +=
+            nc_ik_solve_fast(m, target, seeds[s], &fast_options, w, &results[s]) == NC_IK_CONVERGED;
+    return successes;
+}
+
+static double batch_residual(double scale, double position, double angle) {
+    return position * position + scale * scale * angle * angle;
+}
+
+/* One slot after the fast pass. Returns 1 when its recovery converged. */
+static int batch_recover_slot(const nc_model *m, const nc_pose *target,
+                              const double seed[NC_IK_MAX_DOF], const nc_ik_options *o,
+                              nc_ik_workspace *w, nc_ik_result *out, int recover_all, uint32_t bit,
+                              uint32_t *recovered, uint32_t *pending) {
+    const nc_ik_result fast = *out;
+    if (!recover_all && fast.status != NC_IK_NUMERIC) {
+        if (pending)
+            *pending |= bit;
+        return 0;
+    }
+    if (fast.iterations >= o->max_iterations)
+        return 0;
+    nc_ik_options remaining = *o;
+    remaining.max_iterations -= fast.iterations;
+    (*recovered)++;
+    nc_ik_solve(m, target, seed, &remaining, w, out);
+    out->iterations += fast.iterations;
+    if (out->status == NC_IK_CONVERGED)
+        return 1;
+    if (out->status == NC_IK_NO_CONVERGENCE && fast.status == NC_IK_NO_CONVERGENCE) {
+        const double scale = o->position_only ? 0.0 : o->orientation_scale;
+        const double a = batch_residual(scale, fast.position_error, fast.angle_error);
+        const double b = batch_residual(scale, out->position_error, out->angle_error);
+        if (a < b) {
+            const uint32_t iterations = out->iterations;
+            *out = fast;
+            out->iterations = iterations;
+        }
+    }
+    return 0;
+}
+
+static nc_ik_status batch_recover(const nc_model *m, const nc_pose *target,
+                                  const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                                  const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results,
+                                  uint32_t *recovered, uint32_t *pending, uint32_t successes) {
+    const int recover_all = successes == 0;
+    for (uint32_t s = 0; s < count; s++)
+        successes +=
+            (uint32_t)batch_recover_slot(m, target, seeds[s], o, w, &results[s], recover_all,
+                                         UINT32_C(1) << s, recovered, pending);
+    return batch_outcome(results, count, successes);
+}
+
 static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
                                      const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                                      const nc_ik_options *o, nc_ik_workspace *w,
@@ -6284,78 +6390,14 @@ static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
     *recovered = 0;
     if (!results || count == 0 || count > NC_IK_BATCH_MAX_SEEDS)
         return NC_IK_INVALID;
-    for (uint32_t s = 0; s < count; s++) {
-        results[s] = (nc_ik_result){0};
-        results[s].status = NC_IK_INVALID;
-    }
-    if (!w || !seeds || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
+    for (uint32_t s = 0; s < count; s++)
+        solve_reset(&results[s]);
+    if (!batch_valid(m, target, seeds, count, o, w))
         return NC_IK_INVALID;
-    for (uint32_t s = 0; s < count; s++)
-        for (uint32_t j = 0; j < m->count; j++)
-            if (!isfinite(seeds[s][j]))
-                return NC_IK_INVALID;
-    uint32_t successes = 0;
-    /* The geometric full-pose phase is an optional search policy. Keep the
-   * bounded policy for constrained/position-only chains and small budgets;
-   * these do not have a qualified recovery reserve for the fast phase. */
-    int fast_eligible = !o->position_only && o->max_iterations >= 64;
-    for (uint32_t j = 0; j < m->count; j++)
-        fast_eligible = fast_eligible && m->joints[j].kind == NC_REVOLUTE &&
-                        m->joints[j].lower < m->joints[j].upper;
-    if (!fast_eligible) {
-        for (uint32_t s = 0; s < count; s++)
-            successes += nc_ik_solve(m, target, seeds[s], o, w, &results[s]) == NC_IK_CONVERGED;
-        if (successes != 0)
-            return NC_IK_CONVERGED;
-        for (uint32_t s = 0; s < count; s++)
-            if (results[s].status == NC_IK_NUMERIC)
-                return NC_IK_NUMERIC;
-        return NC_IK_NO_CONVERGENCE;
-    }
-    nc_ik_options fast_options = *o;
-    fast_options.max_iterations = o->max_iterations / 4;
-    if (fast_options.max_iterations > 32)
-        fast_options.max_iterations = 32;
-    for (uint32_t s = 0; s < count; s++)
-        successes +=
-            nc_ik_solve_fast(m, target, seeds[s], &fast_options, w, &results[s]) == NC_IK_CONVERGED;
-    const int recover_all = successes == 0;
-    for (uint32_t s = 0; s < count; s++) {
-        const nc_ik_result fast = results[s];
-        if (!recover_all && fast.status != NC_IK_NUMERIC) {
-            if (pending)
-                *pending |= UINT32_C(1) << s;
-            continue;
-        }
-        if (fast.iterations >= o->max_iterations)
-            continue;
-        nc_ik_options remaining = *o;
-        remaining.max_iterations -= fast.iterations;
-        (*recovered)++;
-        nc_ik_solve(m, target, seeds[s], &remaining, w, &results[s]);
-        results[s].iterations += fast.iterations;
-        if (results[s].status == NC_IK_CONVERGED) {
-            successes++;
-        } else if (results[s].status == NC_IK_NO_CONVERGENCE &&
-                   fast.status == NC_IK_NO_CONVERGENCE) {
-            const double scale = o->position_only ? 0.0 : o->orientation_scale;
-            const double a = fast.position_error * fast.position_error +
-                             scale * scale * fast.angle_error * fast.angle_error;
-            const double b = results[s].position_error * results[s].position_error +
-                             scale * scale * results[s].angle_error * results[s].angle_error;
-            if (a < b) {
-                const uint32_t iterations = results[s].iterations;
-                results[s] = fast;
-                results[s].iterations = iterations;
-            }
-        }
-    }
-    if (successes != 0)
-        return NC_IK_CONVERGED;
-    for (uint32_t s = 0; s < count; s++)
-        if (results[s].status == NC_IK_NUMERIC)
-            return NC_IK_NUMERIC;
-    return NC_IK_NO_CONVERGENCE;
+    if (!batch_fast_eligible(m, o))
+        return batch_plain(m, target, seeds, count, o, w, results);
+    const uint32_t successes = batch_fast(m, target, seeds, count, o, w, results);
+    return batch_recover(m, target, seeds, count, o, w, results, recovered, pending, successes);
 }
 
 nc_ik_status nc_ik_solve_batch(const nc_model *m, const nc_pose *target,
