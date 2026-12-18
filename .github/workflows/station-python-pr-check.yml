@@ -61,6 +61,18 @@ jobs:
               cd software/station/examples/elrobot-ik-api
               uv run --locked ruff check .
               uv run --locked pytest -q
+          - name: lerobot-export-py
+            run: |-
+              tag_proto_output=$(mktemp -d)
+              python3 shared/gremlin_py/gremlin.py \
+                --proto-root protobufs/station --target-root "$tag_proto_output" \
+                --project-root . --gremlin-import-path shared.gremlin_py.gremlin
+              uv run --project software/station/examples/lerobot-export-py \
+                --python 3.12 --locked --extra test ruff format "$tag_proto_output/inference_tags.py"
+              diff -u target/gen_python/protobuf/station/inference_tags.py "$tag_proto_output/inference_tags.py"
+              cd software/station/examples/lerobot-export-py
+              uv run --python 3.12 --locked --extra test ruff check .
+              uv run --python 3.12 --locked --extra test python -m pytest -q
           - name: yahboom-dogzilla-lite-monitor
             # pytest is not one of the project's dev dependencies, so it is
             # added for this run only. The tests import the generated protobufs
