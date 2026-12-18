@@ -3124,6 +3124,7 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
 /*@ requires direction_in_1: \valid(walk);
     requires direction_high: motion_placed(&walk->high);
     requires direction_low: motion_placed(&walk->low);
+    requires direction_ready: motion_ready(&walk->low) && motion_ready(&walk->high);
     requires direction_in_2: \initialized(&walk->contact) && (walk->contact == 0 || walk->contact == 1);
     requires direction_in_3: motion_direction(&walk->direction[0],64) && motion_direction(&walk->fixed[0],12.2);
     requires direction_in_4: walk_base((double*)base) && \separated(base+(0..8),walk);
@@ -3140,6 +3141,8 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
       d[i] == -walk->direction[i];
     ensures direction_first: motion_placed(&walk->low);
     ensures direction_second: motion_placed(&walk->high);
+    ensures direction_ready_low: motion_ready(&walk->low);
+    ensures direction_ready_high: motion_ready(&walk->high);
 */
 static void walk_direction(pair_walk *walk, const double *base, int first, double d[3]) {
     if (first)
@@ -3174,6 +3177,9 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
             value = walk->fixed[i];
         d[i] = value;
     }
+    /*@ assert direction_world: fk_pose_numeric_equal{Pre,Here}(&walk->low.world) &&
+          fk_pose_numeric_equal{Pre,Here}(&walk->high.world) &&
+          \initialized(walk->low.allowance+(0..1)) && \initialized(walk->high.allowance+(0..1)); */
 }
 
 /* Quotient bounds from products, for walk_advance. In a block so that only goals that
@@ -3219,6 +3225,7 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
     requires contact_in_4: \separated(walk,&__fc_errno) && \separated(out,&__fc_errno);
     requires contact_in_5: \is_finite(sum) && -1.4e10 <= sum;
     requires contact_in_6: \initialized(&out->contacts) && out->contacts < 4294967295u;
+    requires contact_ready: motion_ready(&walk->low) && motion_ready(&walk->high);
     terminates \true; exits \false;
     assigns walk->contact, walk->least, walk->direction[0..2], walk->fixed[0..2], out->contacts;
     ensures contact_status: \result == 0 || \result == 1;
@@ -3229,6 +3236,8 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
       out->contacts == \old(out->contacts) + walk->contact;
     ensures contact_directions: \result == 1 ==> motion_direction(&walk->direction[0],4) &&
       motion_direction(&walk->fixed[0],12.2);
+    ensures contact_ready_low: motion_ready(&walk->low);
+    ensures contact_ready_high: motion_ready(&walk->high);
 */
 /* The start of a pair measured along d: blocked if it overlaps too much, in contact if it is
  * closer than NC_MOTION_CLEARANCE. In contact, d stays fixed to the lower link. */
@@ -3264,6 +3273,9 @@ static int walk_contact(pair_walk *walk, const double *base, const double d[3], 
         /*@ assert contact_stored: contact_value(&walk->direction[i],4) &&
               contact_value(&walk->fixed[i],12.2); */
     }
+    /*@ assert contact_world: fk_pose_numeric_equal{Pre,Here}(&walk->low.world) &&
+          fk_pose_numeric_equal{Pre,Here}(&walk->high.world) &&
+          \initialized(walk->low.allowance+(0..1)) && \initialized(walk->high.allowance+(0..1)); */
     return 1;
 }
 
@@ -3774,6 +3786,19 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
   }
 */
 
+/* walk_direction's direction in the flat form that pair_gap requires, in a context of its
+ * own: check_pair's context reads it back past the call's havoc of d. */
+/*@ ghost
+  /@ requires flat_in: \valid_read(d+(0..2)) && \separated(d+(0..2),&__fc_errno) &&
+       motion_direction(d,64);
+     assigns \nothing;
+     ensures flat_out: \valid_read(d+(0..2)) && \initialized(d+(0..2)) &&
+       \separated(d+(0..2),&__fc_errno) &&
+       \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]); @/
+  void direction_flat(double *d) {
+  }
+*/
+
 /* One placed side of the pair from its parts in flat form, in a context of its own. */
 /*@ ghost
   /@ requires side_parts: \valid_read(s) && \initialized(&s->shape) &&
@@ -3919,6 +3944,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
     for (int first = 1; walk.s < 1.0; first = 0) {
         double d[3], sum = 0.0, radius = 0.0;
         const double *base;
+        /*@ assert iter_d_apart: \separated(d+(0..2),w) && \separated(d+(0..2),&walk) &&
+              \separated(d+(0..2),&__fc_errno) && \separated(d+(0..2),(double*)\null+(0..8)); */
         /*@ assert iter_cells: walk_cells(&walk,first); */
         /*@ assert sample_path_iter: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
         /*@ assert iter_inputs: motion_model_kept{Here,Pre}((nc_model*)m) &&
@@ -4042,7 +4069,19 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               motion_output(&walk.high,&walk.direction[0]); */
         /*@ assert walk_d_apart: motion_apart(&walk.low,&d[0]) && motion_apart(&walk.high,&d[0]); */
         base = walk.low.shape->link < 0 ? NULL : w->links[walk.low.shape->link].r;
+        /*@ assert call_gap_slots: motion_slot(&walk.low,&sum) && motion_slot(&walk.high,&sum) &&
+              motion_slot(&walk.low,&radius) && motion_slot(&walk.high,&radius); */
+        /*@ assert call_gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
+        /*@ assert call_direction_d: \valid(d+(0..2)) && \separated(d+(0..2),&walk) &&
+              \separated(d+(0..2),base+(0..8)) && \separated(d+(0..2),&__fc_errno); */
         walk_direction(&walk, base, first, d);
+        /*@ ghost direction_flat(d); */
+        /*@ assert gap_d: \valid_read(d+(0..2)) && \initialized(d+(0..2)) &&
+              \separated(d+(0..2),&__fc_errno) &&
+              \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]); */
+        /*@ assert gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
+        /*@ assert gap_slots: motion_slot(&walk.low,&sum) && motion_slot(&walk.high,&sum) &&
+              motion_slot(&walk.low,&radius) && motion_slot(&walk.high,&radius); */
         if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius))
             return NC_MOTION_BLOCKED;
         /*@ assert step_out_gap: walk_out_state(out,s0,c0,rel0,r); */
@@ -4074,7 +4113,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert flip_s: walk_s_state(&walk); */
         if (walk.contact && sum < -NC_MOTION_CLEARANCE) {
             walk.contact = 0;
-            out->release = fmax(out->release, walk.s);
+            const double release = fmax(out->release, walk.s);
+            out->release = release;
             /*@ ghost r = walk.s; */
             /* walk_out_state field by field after the raise, then whole for the loop below. */
             /*@ assert flip_init: \initialized(&out->fraction) && \initialized(&out->samples) &&

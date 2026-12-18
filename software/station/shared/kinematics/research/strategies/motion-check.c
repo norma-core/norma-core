@@ -208,7 +208,8 @@
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_world)),
       \prover("alt-ergo","z3","cvc5",20);
 */
-/*@ proof motion_world: pair_gap_world, axis_world, turn_world, aim_world; */
+/*@ proof motion_world: pair_gap_world, axis_world, turn_world, aim_world, direction_world,
+    contact_world; */
 /* The pose facts read only cells that fk_pose_numeric_equal equates; the Gram entries go
  * through motion_row_transfer. */
 /*@ strategy motion_ready_lemma:
@@ -1539,3 +1540,25 @@
       \prover("alt-ergo","cvc5",60);
 */
 /*@ proof world_cells_open: place_world_cells; */
+/* Helper-call preconditions restated before the call: the goal's predicates opened, then the
+ * provers. After the call the helper hands motion_ready back, and the slots, which it does not
+ * write, close by Qed. */
+/*@ strategy call_pre:
+      \tactic("Wp.split", \goal(a && b), \children(call_pre)),
+      \tactic("Wp.unfold", \goal(g:P_walk_base((..))), \select(g), \children(call_pre)),
+      \tactic("Wp.unfold", \goal(g:P_motion_slot((..))), \select(g), \children(call_pre)),
+      \tactic("Wp.unfold", \goal(g:P_motion_ready((..))), \select(g), \children(call_pre)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof call_pre: call_gap_slots, call_gap_ready; */
+/* The direction d, a local of the iteration: apart from the walk, the base and errno before
+ * walk_direction, then its cells from direction_result, each part by the provers. */
+/*@ strategy call_d:
+      \tactic("Wp.split", \goal(a && b), \children(call_d)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof call_d: iter_d_apart, call_direction_d; */
