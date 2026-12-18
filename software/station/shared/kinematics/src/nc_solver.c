@@ -6289,10 +6289,19 @@ static void batch_mark(uint32_t *pending, uint32_t bit) {
         *pending |= bit;
 }
 
-static void batch_options_copy(const nc_ik_options *o, nc_ik_options *copy,
-                               uint32_t max_iterations) {
-    *copy = *o;
+/* Only the model's joint count of step limits is copied: no reader of the
+ * options looks past it, and the caller's options need not be initialized
+ * past it either. */
+static void batch_options_copy(const nc_ik_options *o, nc_ik_options *copy, uint32_t max_iterations,
+                               uint32_t count) {
     copy->max_iterations = max_iterations;
+    copy->position_tolerance = o->position_tolerance;
+    copy->angle_tolerance = o->angle_tolerance;
+    copy->orientation_scale = o->orientation_scale;
+    copy->damping = o->damping;
+    copy->position_only = o->position_only;
+    for (uint32_t j = 0; j < count; j++)
+        copy->max_step[j] = o->max_step[j];
 }
 
 static void batch_spend(nc_ik_result *out, uint32_t spent) {
@@ -6301,9 +6310,27 @@ static void batch_spend(nc_ik_result *out, uint32_t spent) {
 
 /* The fast result back in place, with the recovered attempt's update count. */
 static void batch_restore(nc_ik_result *out, const nc_ik_result *fast) {
-    const uint32_t iterations = out->iterations;
-    *out = *fast;
-    out->iterations = iterations;
+    for (uint32_t j = 0; j < NC_IK_MAX_DOF; j++)
+        out->q[j] = fast->q[j];
+    out->position_error = fast->position_error;
+    out->angle_error = fast->angle_error;
+    out->status = fast->status;
+}
+
+/* The recovery's solve, as a call of its own: the caller's options are not
+ * the ones solved with, and their frame across the solve is stated where the
+ * context is this call alone. */
+static nc_ik_status batch_solve_call(const nc_model *m, const nc_pose *target,
+                                     const double seed[NC_IK_MAX_DOF], const nc_ik_options *options,
+                                     nc_ik_workspace *w, nc_ik_result *out) {
+    return nc_ik_solve(m, target, seed, options, w, out);
+}
+
+/* The same for the fast pass. */
+static nc_ik_status batch_fast_call(const nc_model *m, const nc_pose *target,
+                                    const double seed[NC_IK_MAX_DOF], const nc_ik_options *options,
+                                    nc_ik_workspace *w, nc_ik_result *out) {
+    return nc_ik_solve_fast(m, target, seed, options, w, out);
 }
 
 static int batch_valid(const nc_model *m, const nc_pose *target,
@@ -6355,10 +6382,10 @@ static uint32_t batch_fast(const nc_model *m, const nc_pose *target,
     if (budget > 32)
         budget = 32;
     nc_ik_options fast_options;
-    batch_options_copy(o, &fast_options, budget);
+    batch_options_copy(o, &fast_options, budget, m->count);
     for (uint32_t s = 0; s < count; s++)
         successes +=
-            nc_ik_solve_fast(m, target, seeds[s], &fast_options, w, &results[s]) == NC_IK_CONVERGED;
+            batch_fast_call(m, target, seeds[s], &fast_options, w, &results[s]) == NC_IK_CONVERGED;
     return successes;
 }
 
@@ -6378,10 +6405,10 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
     }
     if (fast.iterations >= o->max_iterations)
         return 0;
-    nc_ik_options remaining;
-    batch_options_copy(o, &remaining, o->max_iterations - fast.iterations);
     batch_count(recovered);
-    nc_ik_solve(m, target, seed, &remaining, w, out);
+    nc_ik_options remaining;
+    batch_options_copy(o, &remaining, o->max_iterations - fast.iterations, m->count);
+    batch_solve_call(m, target, seed, &remaining, w, out);
     batch_spend(out, fast.iterations);
     if (out->status == NC_IK_CONVERGED)
         return 1;
@@ -6483,9 +6510,9 @@ nc_ik_status nc_ik_batch_continue(const nc_model *m, const nc_pose *target,
         const uint32_t bit = UINT32_C(1) << s;
         if (!(state->pending_mask & bit))
             continue;
-        nc_ik_options remaining = *o;
         const uint32_t spent = state->spent[s];
-        remaining.max_iterations -= spent;
+        nc_ik_options remaining;
+        batch_options_copy(o, &remaining, o->max_iterations - spent, m->count);
         nc_ik_solve(m, target, seeds[s], &remaining, w, &results[s]);
         results[s].iterations += spent;
         state->spent[s] = results[s].iterations;
