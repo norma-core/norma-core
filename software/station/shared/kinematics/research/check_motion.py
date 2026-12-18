@@ -591,8 +591,8 @@ CONTROLS = {
         PAIR,
         "walk_place",
         "place_status",
-        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    return 1;\n}\n",
-        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    return 2;\n}\n",
+        "        pose_base(&w->links[walk->low.shape->link]);\n    */\n    return 1;\n}\n",
+        "        pose_base(&w->links[walk->low.shape->link]);\n    */\n    return 2;\n}\n",
     ),
     "walk_place_count_doubled": (
         MOTION_SOURCE,
@@ -615,8 +615,8 @@ CONTROLS = {
         PAIR,
         "walk_place",
         "place_walk",
-        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    return 1;\n}\n",
-        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    walk->least = walk->s;\n    return 1;\n}\n",
+        "        pose_base(&w->links[walk->low.shape->link]);\n    */\n    return 1;\n}\n",
+        "        pose_base(&w->links[walk->low.shape->link]);\n    */\n    walk->least = walk->s;\n    return 1;\n}\n",
     ),
     "walk_place_high_pose_unchecked": (
         MOTION_SOURCE,
@@ -639,8 +639,8 @@ CONTROLS = {
         PAIR,
         "walk_place",
         "place_sample",
-        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    return 1;\n}\n",
-        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    walk->low.allowance[0] = 0.0;\n    return 1;\n}\n",
+        "        pose_base(&w->links[walk->low.shape->link]);\n    */\n    return 1;\n}\n",
+        "        pose_base(&w->links[walk->low.shape->link]);\n    */\n    walk->low.allowance[0] = 0.0;\n    return 1;\n}\n",
     ),
     "pick_high_from_low": (
         MOTION_SOURCE,
