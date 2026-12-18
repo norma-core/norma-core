@@ -1308,6 +1308,30 @@
       \tactic("Wp.unfold", \incontext(h:P_walk_phase((..))), \select(h), \children(place_s_peel)),
       place_fraction_peel;
 */
+/* The link poses that nc_fk initializes, opened per link for the low link, which both
+ * placements keep (place_links_kept). */
+/*@ strategy place_links_open:
+      \tactic("Wp.unfold", \incontext(h:P_fk_cache_initialized((..))), \select(h),
+        \children(place_links_open)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof place_links_open: place_links_init; */
+/*@ strategy link_apart_open:
+      \tactic("Wp.split", \goal(a && b), \children(link_apart_open)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof link_apart_open: link_apart_out; */
+/*@ strategy place_link_step:
+      \tactic("Wp.split", \goal(a && b), \children(place_link_step)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof place_link_step: place_link_pre, place_low_apart, place_link_low, place_high_apart,
+      place_link_init; */
 /*@ proof place_out_peel: place_out_state; */
 /*@ proof place_s_peel: place_s; */
 /* The result fields of check_pair through walk_advance, which writes only walk->s and
