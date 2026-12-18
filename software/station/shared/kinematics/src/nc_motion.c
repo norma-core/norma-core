@@ -3786,6 +3786,19 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
   }
 */
 
+/* walk_direction's direction in the flat form that pair_gap requires, in a context of its
+ * own: check_pair's context reads it back past the call's havoc of d. */
+/*@ ghost
+  /@ requires flat_in: \valid_read(d+(0..2)) && \separated(d+(0..2),&__fc_errno) &&
+       motion_direction(d,64);
+     assigns \nothing;
+     ensures flat_out: \valid_read(d+(0..2)) && \initialized(d+(0..2)) &&
+       \separated(d+(0..2),&__fc_errno) &&
+       \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]); @/
+  void direction_flat(double *d) {
+  }
+*/
+
 /* One placed side of the pair from its parts in flat form, in a context of its own. */
 /*@ ghost
   /@ requires side_parts: \valid_read(s) && \initialized(&s->shape) &&
@@ -3931,6 +3944,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
     for (int first = 1; walk.s < 1.0; first = 0) {
         double d[3], sum = 0.0, radius = 0.0;
         const double *base;
+        /*@ assert iter_d_apart: \separated(d+(0..2),w) && \separated(d+(0..2),&walk) &&
+              \separated(d+(0..2),&__fc_errno) && \separated(d+(0..2),(double*)\null+(0..8)); */
         /*@ assert iter_cells: walk_cells(&walk,first); */
         /*@ assert sample_path_iter: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
         /*@ assert iter_inputs: motion_model_kept{Here,Pre}((nc_model*)m) &&
@@ -4057,7 +4072,13 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert call_gap_slots: motion_slot(&walk.low,&sum) && motion_slot(&walk.high,&sum) &&
               motion_slot(&walk.low,&radius) && motion_slot(&walk.high,&radius); */
         /*@ assert call_gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
+        /*@ assert call_direction_d: \valid(d+(0..2)) && \separated(d+(0..2),&walk) &&
+              \separated(d+(0..2),base+(0..8)) && \separated(d+(0..2),&__fc_errno); */
         walk_direction(&walk, base, first, d);
+        /*@ ghost direction_flat(d); */
+        /*@ assert gap_d: \valid_read(d+(0..2)) && \initialized(d+(0..2)) &&
+              \separated(d+(0..2),&__fc_errno) &&
+              \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]); */
         /*@ assert gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
         /*@ assert gap_slots: motion_slot(&walk.low,&sum) && motion_slot(&walk.high,&sum) &&
               motion_slot(&walk.low,&radius) && motion_slot(&walk.high,&radius); */

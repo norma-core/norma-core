@@ -1553,3 +1553,12 @@
       \prover("alt-ergo","cvc5",180);
 */
 /*@ proof call_pre: call_gap_slots, call_gap_ready; */
+/* The direction d, a local of the iteration: apart from the walk, the base and errno before
+ * walk_direction, then its cells from direction_result, each part by the provers. */
+/*@ strategy call_d:
+      \tactic("Wp.split", \goal(a && b), \children(call_d)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof call_d: iter_d_apart, call_direction_d; */
