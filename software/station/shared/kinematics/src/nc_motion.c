@@ -3267,6 +3267,25 @@ static int walk_contact(pair_walk *walk, const double *base, const double d[3], 
     return 1;
 }
 
+/* The result fields of check_pair within an iteration, against s0, c0 and rel0, the samples,
+ * contacts and release at its entry: initialized, the counts and the fractions within the
+ * bounds of check_pair's ensures, and the release at least r. walk_place and walk_advance
+ * take and return it whole, so that check_pair restates it after each step without opening it. */
+/*@ predicate walk_out_state{L}(nc_motion_result *out, integer s0, integer c0, real rel0,
+        real r) =
+      \initialized(&out->fraction) && \initialized(&out->samples) &&
+      \initialized(&out->contacts) && \initialized(&out->release) &&
+      s0 <= out->samples <= NC_MOTION_MAX_SAMPLES && c0 <= out->contacts <= c0 + 1 &&
+      \is_finite(out->fraction) && 0 <= out->fraction <= 1 &&
+      \is_finite(out->release) && rel0 <= out->release <= 1 && r <= out->release;
+*/
+
+/* The path fraction of check_pair's walk, which no call of an iteration writes before
+ * walk_advance: restated after each call, as walk_out_state, for the release at the flip. */
+/*@ predicate walk_s_state{L}(pair_walk *k) =
+      \initialized(&k->s) && \is_finite(k->s) && 0 <= k->s <= 1;
+*/
+
 /* Accept the interval from walk->s that the gap along d certifies, and move past it. With
  * contact, the interval may overlap by CONTACT_LIMIT and |d| is at least 0.999; otherwise
  * it is apart. rate is at least 1e-301, so both steps are finite. */
@@ -3276,10 +3295,12 @@ static int walk_contact(pair_walk *walk, const double *base, const double d[3], 
       \separated(d+(0..2),&__fc_errno);
     requires advance_in_4: \is_finite(sum) && -1.4e10 <= sum;
     requires advance_in_5: \is_finite(radius);
+    requires advance_out: \separated(walk,out) && walk_out_state(out,s0,c0,rel0,r);
     terminates \true; exits \false;
     assigns walk->s, walk->least;
     ensures advance_status: \result == 0 || \result == 1;
     ensures advance_phase: walk_phase(walk);
+    ensures advance_out_state: walk_out_state(out,s0,c0,rel0,r);
     ensures advance_moved: \result == 1 ==> \old(walk->s) < walk->s;
     ensures advance_radius: \result == 1 ==> radius <= walk->pair.radius;
     ensures advance_free: \result == 1 && walk->contact == 0 ==> \exists real dn;
@@ -3291,7 +3312,8 @@ static int walk_contact(pair_walk *walk, const double *base, const double d[3], 
       (real)sum+(((real)walk->s-\old(walk->s))*walk->pair.rate+walk->pair.drift)*dn <
         0.0066*0.999;
 */
-static int walk_advance(pair_walk *walk, const double d[3], double sum, double radius) {
+static int walk_advance(pair_walk *walk, const double d[3], double sum, double radius)
+/*@ ghost (nc_motion_result *out, uint32_t s0, uint32_t c0, double rel0, double r) */ {
     double norm = 0.0, step = 0.0, end = 0.0, least = 0.0;
     norm = nc_upper_norm(d);
     /*@ assert advance_norm: 0 <= norm <= 200 &&
@@ -3429,6 +3451,8 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
       walk_phase(walk) && motion_direction(&walk->direction[0],64) &&
       motion_direction(&walk->fixed[0],12.2) && (first == 0 ==> walk_pair(walk));
     requires place_result: \initialized(&out->samples) && out->samples <= NC_MOTION_MAX_SAMPLES;
+    requires place_out_init: \initialized(&out->contacts) && \initialized(&out->release);
+    requires place_out_state: walk_out_state(out,s0,c0,rel0,r);
     terminates \true; exits \false;
     assigns out->fraction, out->samples, w->links[0..15], w->end,
       ((double *)w->axes)[0..47], ((double *)w->origins)[0..47],
@@ -3438,6 +3462,12 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
       (\result == 0 && out->samples <= \old(out->samples) + 1);
     ensures place_fraction: \initialized(&out->fraction) && out->fraction == \old(walk->s);
     ensures place_samples_init: \initialized(&out->samples);
+    ensures place_samples_bound: out->samples <= NC_MOTION_MAX_SAMPLES;
+    ensures place_contacts_kept: \initialized(&out->contacts) &&
+      out->contacts == \old(out->contacts);
+    ensures place_release_kept: \initialized(&out->release) && out->release == \old(out->release);
+    ensures place_out_state: \result == 1 ==> walk_out_state(out,s0,c0,rel0,r);
+    ensures place_s: walk_s_state(walk);
     ensures place_walk: \result == 1 ==> walk_fields_kept{Pre,Post}(walk) &&
       walk_cells(walk,first) && walk_phase(walk) &&
       motion_direction(&walk->direction[0],64) && motion_direction(&walk->fixed[0],12.2) &&
@@ -3460,7 +3490,7 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
 */
 static int walk_place(const nc_model *m, const double *start, const double *goal,
                       nc_ik_workspace *w, pair_walk *walk, nc_motion_result *out)
-/*@ ghost (int first) */ {
+/*@ ghost (int first, uint32_t s0, uint32_t c0, double rel0, double r) */ {
     double q[NC_IK_MAX_DOF];
     /*@ assert place_q_apart: \separated(q+(0..15),&walk->low.world) &&
           \separated(q+(0..15),walk->low.allowance+(0..1)) &&
@@ -3526,6 +3556,21 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
           \separated(&out->samples,&w->end) &&
           \separated(&out->samples,((double *)w->axes)+(0..47)) &&
           \separated(&out->samples,((double *)w->origins)+(0..47)); */
+    /*@ assert place_out_apart: \separated(&out->contacts,q+(0..15)) &&
+          \separated(&out->contacts,&walk->low.world) &&
+          \separated(&out->contacts,walk->low.allowance+(0..1)) &&
+          \separated(&out->contacts,&walk->high.world) &&
+          \separated(&out->contacts,walk->high.allowance+(0..1)) &&
+          \separated(&out->contacts,w->links+(0..15)) && \separated(&out->contacts,&w->end) &&
+          \separated(&out->contacts,((double *)w->axes)+(0..47)) &&
+          \separated(&out->contacts,((double *)w->origins)+(0..47)) &&
+          \separated(&out->release,q+(0..15)) && \separated(&out->release,&walk->low.world) &&
+          \separated(&out->release,walk->low.allowance+(0..1)) &&
+          \separated(&out->release,&walk->high.world) &&
+          \separated(&out->release,walk->high.allowance+(0..1)) &&
+          \separated(&out->release,w->links+(0..15)) && \separated(&out->release,&w->end) &&
+          \separated(&out->release,((double *)w->axes)+(0..47)) &&
+          \separated(&out->release,((double *)w->origins)+(0..47)); */
     out->fraction = walk->s;
     if (out->samples == NC_MOTION_MAX_SAMPLES)
         return 0;
@@ -3801,7 +3846,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
           shape_cells{Pre}((nc_shape*)b,vb); */
     /*@ assert pair_shape_apart: shape_apart((nc_shape*)a,va,&walk,w,out) &&
           shape_apart((nc_shape*)b,vb,&walk,w,out); */
-    /*@ ghost double r = 0.0; */
+    /* s0, c0 and rel0: the result fields at entry, for walk_out_state. */
+    /*@ ghost double r = 0.0;
+        uint32_t s0 = out->samples;
+        uint32_t c0 = out->contacts;
+        double rel0 = out->release; */
     if (a->link > b->link) {
         walk.pair.low = b;
         walk.pair.high = a;
@@ -3833,6 +3882,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
           motion_shape_vertices_walk_apart{Pre}((nc_shape*)b,&walk); */
     /*@ assert pair_shape_out_apart: motion_shape_out_apart{Pre}((nc_shape*)a,out) &&
           motion_shape_out_apart{Pre}((nc_shape*)b,out); */
+    /*@ assert step_out_start: walk_out_state(out,s0,c0,rel0,r); */
     /*@ loop invariant walk_shapes: walk.low.shape == motion_low{Pre}((nc_shape*)a,(nc_shape*)b) &&
           walk.high.shape == motion_high{Pre}((nc_shape*)a,(nc_shape*)b) &&
           walk.pair.low == walk.low.shape && walk.pair.high == walk.high.shape &&
@@ -3945,10 +3995,14 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               motion_shape_out_apart((nc_shape*)walk.low.shape,out) &&
               motion_shape_out_apart((nc_shape*)walk.high.shape,out); */
         /*@ assert call_result: \initialized(&out->samples) &&
-              out->samples <= NC_MOTION_MAX_SAMPLES; */
+              out->samples <= NC_MOTION_MAX_SAMPLES && \initialized(&out->contacts) &&
+              \initialized(&out->release); */
+        /*@ assert step_out_iter: walk_out_state(out,s0,c0,rel0,r); */
         /*@ ghost Iter: ; */
-        if (!walk_place(m, start, goal, w, &walk, out) /*@ ghost (first) */)
+        if (!walk_place(m, start, goal, w, &walk, out) /*@ ghost (first, s0, c0, rel0, r) */)
             return NC_MOTION_BLOCKED;
+        /*@ assert step_out_place: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert step_s_place: walk_s_state(&walk); */
         /*@ assert place_shape_a: shape_cells((nc_shape*)a,va); */
         /*@ assert place_shape_b: shape_cells((nc_shape*)b,vb); */
         /*@ assert pair_link: (swapped == 0 ==> walk.low.shape == a && walk.high.shape == b &&
@@ -3991,6 +4045,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         walk_direction(&walk, base, first, d);
         if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius))
             return NC_MOTION_BLOCKED;
+        /*@ assert step_out_gap: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert step_s_gap: walk_s_state(&walk); */
         if (first) {
             walk.pair.radius = radius;
             bound_travel(m, start, goal, &walk.pair);
@@ -4005,6 +4061,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
                     return NC_MOTION_BLOCKED;
             }
         }
+        /*@ assert step_out_first: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert step_s_first: walk_s_state(&walk); */
         /*@ assert walk_gap: \exists real ul, ral, uh;
               projection_value_certificate((nc_shape*)walk.low.shape,walk.low.world,
                 (real)d[0],(real)d[1],(real)d[2],walk.low.allowance[0],walk.low.allowance[1],
@@ -4013,19 +4071,32 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
                 -(real)d[0],-(real)d[1],-(real)d[2],walk.high.allowance[0],
                 walk.high.allowance[1],uh,radius) &&
               ul+uh <= sum; */
+        /*@ assert flip_s: walk_s_state(&walk); */
         if (walk.contact && sum < -NC_MOTION_CLEARANCE) {
             walk.contact = 0;
             out->release = fmax(out->release, walk.s);
             /*@ ghost r = walk.s; */
+            /* walk_out_state field by field after the raise, then whole for the loop below. */
+            /*@ assert flip_init: \initialized(&out->fraction) && \initialized(&out->samples) &&
+                  \initialized(&out->contacts) && \initialized(&out->release); */
+            /*@ assert flip_counts: s0 <= out->samples <= NC_MOTION_MAX_SAMPLES &&
+                  c0 <= out->contacts <= c0 + 1; */
+            /*@ assert flip_fraction: \is_finite(out->fraction) && 0 <= out->fraction <= 1; */
+            /*@ assert flip_value: \is_finite(out->release) && rel0 <= out->release <= 1 &&
+                  r <= out->release; */
+            /*@ assert flip_release: walk_out_state(out,s0,c0,rel0,r); */
             /*@ loop invariant flip_index: 0 <= i <= 3;
+                loop invariant flip_out: walk_out_state(out,s0,c0,rel0,r);
                 loop assigns i, walk.direction[0..2];
                 loop variant 3 - i; */
             for (int i = 0; i < 3; i++)
                 walk.direction[i] = -d[i];
         }
+        /*@ assert step_out_flip: walk_out_state(out,s0,c0,rel0,r); */
         /*@ ghost Measured: ; */
-        if (!walk_advance(&walk, d, sum, radius))
+        if (!walk_advance(&walk, d, sum, radius) /*@ ghost (out, s0, c0, rel0, r) */)
             return NC_MOTION_BLOCKED;
+        /*@ assert step_out_advance: walk_out_state(out,s0,c0,rel0,r); */
         /*@ assert walk_interval: motion_interval{Pre}((nc_model*)m,(double*)start,(double*)goal,
               (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape,
               walk.contact ? 0.0066 : 0.0,\at(walk.s,Measured),walk.s); */
