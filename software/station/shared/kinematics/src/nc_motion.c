@@ -3207,6 +3207,7 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
     terminates \true; exits \false;
     assigns walk->contact, walk->least, walk->direction[0..2], walk->fixed[0..2], out->contacts;
     ensures contact_status: \result == 0 || \result == 1;
+    ensures contact_init: \initialized(&out->contacts);
     ensures contact_blocked: \result == 0 ==> out->contacts == \old(out->contacts);
     ensures contact_phase: \result == 1 ==> sum <= (double)NC_MOTION_START_OVERLAP &&
       walk->least == sum && walk->contact == (sum < (double)-NC_MOTION_CLEARANCE ? 0 : 1) &&
@@ -3421,6 +3422,7 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
     ensures place_count: out->samples == \old(out->samples) + (\result == 1 ? 1 : 0) ||
       (\result == 0 && out->samples <= \old(out->samples) + 1);
     ensures place_fraction: \initialized(&out->fraction) && out->fraction == \old(walk->s);
+    ensures place_samples_init: \initialized(&out->samples);
     ensures place_walk: \result == 1 ==> walk_fields_kept{Pre,Post}(walk) &&
       walk_cells(walk,first) && walk_phase(walk) &&
       motion_direction(&walk->direction[0],64) && motion_direction(&walk->fixed[0],12.2) &&
@@ -3500,6 +3502,15 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
           \separated(&out->fraction,&w->end) &&
           \separated(&out->fraction,((double *)w->axes)+(0..47)) &&
           \separated(&out->fraction,((double *)w->origins)+(0..47)); */
+    /*@ assert place_samples_apart: \separated(&out->samples,q+(0..15)) &&
+          \separated(&out->samples,&walk->low.world) &&
+          \separated(&out->samples,walk->low.allowance+(0..1)) &&
+          \separated(&out->samples,&walk->high.world) &&
+          \separated(&out->samples,walk->high.allowance+(0..1)) &&
+          \separated(&out->samples,w->links+(0..15)) &&
+          \separated(&out->samples,&w->end) &&
+          \separated(&out->samples,((double *)w->axes)+(0..47)) &&
+          \separated(&out->samples,((double *)w->origins)+(0..47)); */
     out->fraction = walk->s;
     if (out->samples == NC_MOTION_MAX_SAMPLES)
         return 0;

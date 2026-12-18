@@ -1247,7 +1247,7 @@
       \prover("alt-ergo","cvc5",10),
       \prover("alt-ergo","cvc5",60);
 */
-/*@ proof place_fraction_peel: place_fraction; */
+/*@ proof place_fraction_peel: place_fraction, place_samples_init; */
 /* The shape parts after walk_place, from those at Pre: the loop and the call write only the
  * walk, the workspace and the out fields, which shape_apart separates from each cell. */
 /*@ strategy place_shapes_frame:

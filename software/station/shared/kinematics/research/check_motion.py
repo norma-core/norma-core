@@ -270,6 +270,7 @@ CHECK_PAIR_SAMPLING = {
             "place_link",
             "place_sample",
             "place_world_cells",
+            "place_samples_init",
         ),
     ),
     "walk_place_walk": (
@@ -277,6 +278,7 @@ CHECK_PAIR_SAMPLING = {
         (
             "place_walk_cells_apart",
             "place_fraction_apart",
+            "place_samples_apart",
             "seg_out_walk",
             "seg_q_walk",
             "seg_fk_walk",
@@ -304,6 +306,22 @@ OPEN = {
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
 CONTROLS = {
+    "contact_init_unrequired": (
+        MOTION_SOURCE,
+        WALK,
+        "walk_contact",
+        "contact_init",
+        "    requires contact_in_6: \\initialized(&out->contacts) && out->contacts < 4294967295u;\n",
+        "    requires contact_in_6: out->contacts < 4294967295u;\n",
+    ),
+    "samples_init_unrequired": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_samples_init",
+        "    requires place_result: \\initialized(&out->samples) && out->samples <= NC_MOTION_MAX_SAMPLES;\n",
+        "    requires place_result: out->samples <= NC_MOTION_MAX_SAMPLES;\n",
+    ),
     "pick_rows_crossed": (
         MOTION_SOURCE,
         MOTION,
