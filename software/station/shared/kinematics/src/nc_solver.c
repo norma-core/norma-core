@@ -6273,7 +6273,39 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
 #include "nc_batch.h"
 
 /* batch_solve_impl's phases, each proved on its own: as one function the
- * provers do not finish its goals. */
+ * provers do not finish its goals. The small helpers below are single stores
+ * made calls, whose footprints the frames of the phases get past. */
+static void batch_zero(uint32_t *p) {
+    if (p)
+        *p = 0;
+}
+
+static void batch_count(uint32_t *recovered) {
+    (*recovered)++;
+}
+
+static void batch_mark(uint32_t *pending, uint32_t bit) {
+    if (pending)
+        *pending |= bit;
+}
+
+static void batch_options_copy(const nc_ik_options *o, nc_ik_options *copy,
+                               uint32_t max_iterations) {
+    *copy = *o;
+    copy->max_iterations = max_iterations;
+}
+
+static void batch_spend(nc_ik_result *out, uint32_t spent) {
+    out->iterations += spent;
+}
+
+/* The fast result back in place, with the recovered attempt's update count. */
+static void batch_restore(nc_ik_result *out, const nc_ik_result *fast) {
+    const uint32_t iterations = out->iterations;
+    *out = *fast;
+    out->iterations = iterations;
+}
+
 static int batch_valid(const nc_model *m, const nc_pose *target,
                        const double seeds[][NC_IK_MAX_DOF], uint32_t count, const nc_ik_options *o,
                        const nc_ik_workspace *w) {
@@ -6319,10 +6351,11 @@ static uint32_t batch_fast(const nc_model *m, const nc_pose *target,
                            const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                            const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results) {
     uint32_t successes = 0;
-    nc_ik_options fast_options = *o;
-    fast_options.max_iterations = o->max_iterations / 4;
-    if (fast_options.max_iterations > 32)
-        fast_options.max_iterations = 32;
+    uint32_t budget = o->max_iterations / 4;
+    if (budget > 32)
+        budget = 32;
+    nc_ik_options fast_options;
+    batch_options_copy(o, &fast_options, budget);
     for (uint32_t s = 0; s < count; s++)
         successes +=
             nc_ik_solve_fast(m, target, seeds[s], &fast_options, w, &results[s]) == NC_IK_CONVERGED;
@@ -6340,28 +6373,24 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
                               uint32_t *recovered, uint32_t *pending) {
     const nc_ik_result fast = *out;
     if (!recover_all && fast.status != NC_IK_NUMERIC) {
-        if (pending)
-            *pending |= bit;
+        batch_mark(pending, bit);
         return 0;
     }
     if (fast.iterations >= o->max_iterations)
         return 0;
-    nc_ik_options remaining = *o;
-    remaining.max_iterations -= fast.iterations;
-    (*recovered)++;
+    nc_ik_options remaining;
+    batch_options_copy(o, &remaining, o->max_iterations - fast.iterations);
+    batch_count(recovered);
     nc_ik_solve(m, target, seed, &remaining, w, out);
-    out->iterations += fast.iterations;
+    batch_spend(out, fast.iterations);
     if (out->status == NC_IK_CONVERGED)
         return 1;
     if (out->status == NC_IK_NO_CONVERGENCE && fast.status == NC_IK_NO_CONVERGENCE) {
         const double scale = o->position_only ? 0.0 : o->orientation_scale;
         const double a = batch_residual(scale, fast.position_error, fast.angle_error);
         const double b = batch_residual(scale, out->position_error, out->angle_error);
-        if (a < b) {
-            const uint32_t iterations = out->iterations;
-            *out = fast;
-            out->iterations = iterations;
-        }
+        if (a < b)
+            batch_restore(out, &fast);
     }
     return 0;
 }
@@ -6383,11 +6412,10 @@ static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
                                      const nc_ik_options *o, nc_ik_workspace *w,
                                      nc_ik_result *results, uint32_t *recovered,
                                      uint32_t *pending) {
-    if (pending)
-        *pending = 0;
+    batch_zero(pending);
     if (!recovered)
         return NC_IK_INVALID;
-    *recovered = 0;
+    batch_zero(recovered);
     if (!results || count == 0 || count > NC_IK_BATCH_MAX_SEEDS)
         return NC_IK_INVALID;
     for (uint32_t s = 0; s < count; s++)
