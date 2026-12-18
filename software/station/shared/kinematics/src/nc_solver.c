@@ -6289,6 +6289,16 @@ static void batch_mark(uint32_t *pending, uint32_t bit) {
         *pending |= bit;
 }
 
+/* A field added to nc_ik_options needs its line in batch_options_copy; the
+ * array below has a negative size until the field list here is updated. */
+typedef char batch_options_fields[sizeof(nc_ik_options) == sizeof(struct {
+                                      uint32_t a;
+                                      double b, c, d, e, f[NC_IK_MAX_DOF];
+                                      int g;
+                                  })
+                                      ? 1
+                                      : -1];
+
 /* Only the model's joint count of step limits is copied: no reader of the
  * options looks past it, and the caller's options need not be initialized
  * past it either. */
@@ -6370,7 +6380,7 @@ static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
                                 const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results) {
     uint32_t successes = 0;
     for (uint32_t s = 0; s < count; s++)
-        successes += nc_ik_solve(m, target, seeds[s], o, w, &results[s]) == NC_IK_CONVERGED;
+        successes += batch_solve_call(m, target, seeds[s], o, w, &results[s]) == NC_IK_CONVERGED;
     return batch_outcome(results, count, successes);
 }
 
