@@ -444,13 +444,15 @@ CONTROLS = {
         "    ensures place_out_state: \\result == 1 ==> walk_out_state(out,s0,c0,rel0,r);\n",
         "",
     ),
-    "advance_state_dropped": (
+    # Not the ensures: without it step_out_advance still closes, by peeling walk_advance's
+    # havoc of walk->s and walk->least in about 25 minutes instead of by Qed.
+    "advance_state_unrequired": (
         MOTION_SOURCE,
-        PAIR,
-        "check_pair",
-        "step_out_advance",
-        "    ensures advance_out_state: walk_out_state(out,s0,c0,rel0,r);\n",
-        "",
+        WALK,
+        "walk_advance",
+        "advance_out_state",
+        "    requires advance_out: \\separated(walk,out) && walk_out_state(out,s0,c0,rel0,r);\n",
+        "    requires advance_out: \\separated(walk,out);\n",
     ),
     "place_s_dropped": (
         MOTION_SOURCE,
