@@ -18,6 +18,9 @@ mac:
     - dmg
     - zip
   artifactName: ${productName}-${version}-${arch}.${ext}
+# The default AppImage tools need FUSE 2 (libfuse2), which Ubuntu does not install.
+toolsets:
+  appimage: "1.0.3"
 linux:
   icon: build/icon.png
   category: Development
