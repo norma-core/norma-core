@@ -216,6 +216,10 @@ CHECK_PAIR_SAMPLING = {
             "step_out_first",
             "step_s_first",
             "flip_s",
+            "flip_init",
+            "flip_counts",
+            "flip_fraction",
+            "flip_value",
             "flip_release",
             "flip_out",
             "step_out_flip",
@@ -347,22 +351,13 @@ CHECK_PAIR_SAMPLING = {
 # preconditions from them, so the following are proved only assuming the open ones:
 # place_model rests on call_model_quality, place_shapes on call_shape_a, call_shape_b and
 # call_shapes. The result fields are carried as walk_out_state from step to step of an
-# iteration (check_pair_result); at the flip the state is split into flip_init, flip_counts,
-# flip_fraction and flip_value, which hold on all but the four paths (parts 03, 06, 09 and 12
-# of each) that reach the flip after walk_contact on the first iteration. There the branch is
-# not taken (walk_contact sets contact to !(sum < -NC_MOTION_CLEARANCE)), but no run has
-# proved that yet, so each is open, and through the loop invariants so is everything that
-# rests on the state at the head of the next iteration.
+# iteration (check_pair_result).
 OPEN = {
     "check_pair": (
         "call_model_quality",
         "call_shape_a",
         "call_shape_b",
         "call_shapes",
-        "flip_init",
-        "flip_counts",
-        "flip_fraction",
-        "flip_value",
     ),
 }
 # The proved properties of the groups that rest on an open one, by the open property.
@@ -371,32 +366,6 @@ ASSUMING_OPEN = {
     "call_shape_a": ("place_shapes",),
     "call_shape_b": ("place_shapes",),
     "call_shapes": ("place_shapes",),
-    **{
-        flip: (
-            "call_result",
-            "place_result",
-            "step_out_iter",
-            "place_out_init",
-            "place_out_state",
-            "step_out_place",
-            "step_s_place",
-            "step_out_gap",
-            "step_s_gap",
-            "step_out_first",
-            "step_s_first",
-            "flip_s",
-            "flip_release",
-            "flip_out",
-            "step_out_flip",
-            "advance_out",
-            "step_out_advance",
-            "walk_out_init",
-            "walk_counts",
-            "walk_out",
-            "walk_release",
-        )
-        for flip in ("flip_init", "flip_counts", "flip_fraction", "flip_value")
-    },
 }
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
@@ -455,6 +424,14 @@ CONTROLS = {
         "advance_out_state",
         "    requires advance_out: \\separated(walk,out) && walk_out_state(out,s0,c0,rel0,r);\n",
         "    requires advance_out: \\separated(walk,out) && walk_out_state(out,s0,c0,rel0,0.0);\n",
+    ),
+    "flip_release_past_one": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "flip_value",
+        "            const double release = fmax(out->release, walk.s);\n",
+        "            const double release = fmax(out->release, 2.0);\n",
     ),
     "place_s_dropped": (
         MOTION_SOURCE,
