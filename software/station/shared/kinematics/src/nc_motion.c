@@ -4074,7 +4074,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert flip_s: walk_s_state(&walk); */
         if (walk.contact && sum < -NC_MOTION_CLEARANCE) {
             walk.contact = 0;
-            out->release = fmax(out->release, walk.s);
+            const double release = fmax(out->release, walk.s);
+            out->release = release;
             /*@ ghost r = walk.s; */
             /* walk_out_state field by field after the raise, then whole for the loop below. */
             /*@ assert flip_init: \initialized(&out->fraction) && \initialized(&out->samples) &&
