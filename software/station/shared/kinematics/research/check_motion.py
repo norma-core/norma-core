@@ -360,13 +360,15 @@ CONTROLS = {
         "    requires contact_in_6: \\initialized(&out->contacts) && out->contacts < 4294967295u;\n",
         "    requires contact_in_6: out->contacts < 4294967295u;\n",
     ),
-    "samples_init_unrequired": (
+    # Not the requires: walk_place reads out->samples, and the RTE assertion of that read
+    # gives the initialization on every path. The release is neither required nor written.
+    "samples_init_on_release": (
         MOTION_SOURCE,
         PAIR,
         "walk_place",
         "place_samples_init",
-        "    requires place_result: \\initialized(&out->samples) && out->samples <= NC_MOTION_MAX_SAMPLES;\n",
-        "    requires place_result: out->samples <= NC_MOTION_MAX_SAMPLES;\n",
+        "    ensures place_samples_init: \\initialized(&out->samples);\n",
+        "    ensures place_samples_init: \\initialized(&out->release);\n",
     ),
     "out_init_without_samples": (
         MOTION_SOURCE,
