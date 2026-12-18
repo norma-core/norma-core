@@ -66,4 +66,4 @@ Clang at -O2: 49768 CONVERGED, 49230 NO_CONVERGENCE, 1002 INVALID. Two remarks:
 2. `nc_ik_solve`, split into a validation wrapper and a search body if the goal count requires it.
 3. Each function is committed separately and replayed by `research/check_solver.py`.
 
-`nc_ik_solve_batch` would additionally need contracts for `batch_solve_impl`, the conditional `nc_ik_solve_fast` and the `chan_*` step, plus results that stay separated per seed.
+`nc_ik_solve_fast` and the `chan_*` step now have proved contracts in the same replay. `nc_ik_solve_batch` still needs contracts for `batch_solve_impl` and its entry points, plus results that stay separated per seed.

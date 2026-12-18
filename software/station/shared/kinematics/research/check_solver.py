@@ -1,10 +1,10 @@
-"""Replay the proofs of nc_ik_solve and of every function it reaches.
+"""Replay the proofs of nc_ik_solve, nc_ik_solve_fast and every function they reach.
 
-The function list comes from the Frama-C call graph rooted at nc_ik_solve and
-at the helpers in HELPERS, ghost calls included, and must equal the plan below
-exactly. HELPERS are the Jacobian, normal-equation and normalization parts of
-the fast batch path and small public wrappers. nc_ik_solve_fast and the batch
-entries are NOT proved here. The forward kinematics part reuses the stages and recipes of
+The function list comes from the Frama-C call graph rooted at nc_ik_solve, at
+nc_ik_solve_fast and at the helpers in HELPERS, ghost calls included, and must
+equal the plan below exactly. HELPERS are the Jacobian, normal-equation and
+normalization parts of the fast path and small public wrappers. The four batch
+entries and batch_solve_impl are NOT proved here. The forward kinematics part reuses the stages and recipes of
 check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
 only after its own proof passed, and a saved proof script that cites any
 other lemma fails the run.
@@ -65,7 +65,7 @@ HELPERS = (
     "nc_ik_options_default",
     "nc_pose_rotation_bound",
 )
-ROOTS = ("nc_ik_solve", *HELPERS)
+ROOTS = ("nc_ik_solve", "nc_ik_solve_fast", *HELPERS)
 EXTERNAL = {
     *fk.EXTERNAL,
     "atan2",
@@ -582,6 +582,25 @@ def solver_stages():
                 active=("solve_converged_result_moved", "solve_frame_model_inputs"),
             ),
         ),
+        "kept-result-back": (
+            ("solve_kept_result_back",),
+            fk.Recipe(
+                ("converged-value.c", "kept_back"),
+                timeout=15,
+                active=(
+                    "acceptance_pose_numeric_symmetric",
+                    "solve_converged_result_framed",
+                    "solve_frame_option_fields_equal",
+                    "solve_frame_pose_equal",
+                    "solve_model_frame_reverse",
+                ),
+            ),
+        ),
+        "cache-init-kept": (("fk_cache_init_kept",), LEMMA),
+        "fast-step-fits": (
+            ("fast_step_fits",),
+            fk.Recipe(provers="alt-ergo,z3,cvc5,gappa", timeout=30),
+        ),
     }
 
 
@@ -596,12 +615,12 @@ LEMMA_CONTROLS = {
             "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
             "      \\at(o->position_only,A) == \\at(o->position_only,B) &&\n"
             "      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n"
-            "*/\n/*@ ghost"
+            "*/\n/* The same back at an earlier state"
         ),
         (
             "      \\at((real)o->angle_tolerance,A) == \\at((real)o->angle_tolerance,B) &&\n"
             "      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n"
-            "*/\n/*@ ghost"
+            "*/\n/* The same back at an earlier state"
         ),
     ),
     # Two results with different statuses do not share the fact.
@@ -632,6 +651,22 @@ LEMMA_CONTROLS = {
         ),
         "      acceptance_position_square(actual,target) <= position*position &&",
     ),
+    # Near DBL_MAX a finite step can overflow the sum.
+    "step_fits_unbounded": (
+        "fast-step-fits",
+        "fast_step_fits",
+        "nc_solver.c",
+        "      \\is_finite(q) && -1e6 <= q <= 1e6 && \\is_finite(s) ==>",
+        "      \\is_finite(q) && \\is_finite(s) ==>",
+    ),
+    # Without the stores' monotonicity the cache may be lost.
+    "cache_kept_without_monotone": (
+        "cache-init-kept",
+        "fk_cache_init_kept",
+        "nc_solver.c",
+        "      (\\forall char *p; \\initialized{A}(p) ==> \\initialized{B}(p)) &&\n",
+        "",
+    ),
 }
 
 
@@ -653,6 +688,9 @@ def solver_plan():
             "evaluate_members",
             "evaluate_members_cache",
             "evaluate_members_end",
+            "evaluate_whole_end",
+            "fast_cache_members",
+            "fast_cache_whole",
             "evaluate_vectors",
             "form_term",
             "free_gather",
@@ -693,7 +731,6 @@ def solver_plan():
                 "objective_hessian",
                 "objective_redamp",
                 "evaluate",
-                "evaluate_cost",
                 "evaluate_errors",
                 "linearize",
                 "linearize_coefficient",
@@ -758,6 +795,9 @@ def solver_plan():
                 "solve_mark",
                 "solve_keep",
                 "solve_reset_q",
+                "advance_chan",
+                "fast_keep",
+                "fast_open",
             ),
             wrap,
         )
@@ -895,6 +935,46 @@ def solver_plan():
             ("chan_factorization", "chan_step", "jacobian_numeric_rows"), factor
         )
     )
+    # nc_ik_solve_fast and its phases.
+    # The prefix invariants only close once the frame strategy unfolds the
+    # limits predicate past the two stores.
+    plan["evaluate_cost"] = replace(frame, active=("fk_cache_init_kept",))
+    plan["fast_domain"] = SMT
+    plan["fast_seed"] = frame
+    plan.update(dict.fromkeys(("fast_evaluate", "fast_record"), wrap))
+    plan["fast_advance"] = replace(frame, active=("fast_step_fits",))
+    plan["fast_converge"] = replace(
+        plan["solve_converged"],
+        active=(*plan["solve_converged"].active, "solve_converged_held_bridge"),
+    )
+    # Its calls are wrapped as in nc_ik_solve's phases; the kept result moves
+    # back to entry.
+    plan["fast_accept"] = replace(
+        wrap,
+        active=(
+            *phase_lemmas,
+            *plan["solve_converged"].active,
+            "solve_kept_result_back",
+        ),
+    )
+    # The step's frames are its callees' ensures, and the kept asserts are
+    # bound to the wrappers' strategy; unfolding the rest does not finish.
+    plan["fast_step"] = fk.Recipe(
+        ("solver.c", "fast_plain"),
+        depth=10,
+        timeout=20,
+        active=(*phase_lemmas, "solve_kept_result_back", "solve_kept_limits"),
+    )
+    plan["nc_ik_solve_fast"] = replace(
+        plan["fast_step"],
+        depth=40,
+        active=(
+            *phase_lemmas,
+            "solve_kept_result_back",
+            "solve_kept_limits",
+            "solve_frame_option_fields_equal",
+        ),
+    )
     return plan
 
 
@@ -1030,6 +1110,156 @@ CONTROLS = {
         "moved = nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i]));",
         "moved = nc_upper_mul(7.105427357601001858711242675781250e-15, fabs(q[i]));",
     ),
+    # Accepting on the angle bound alone loses the position tolerance.
+    "fast_accept_without_position": (
+        "fast_accept",
+        "converge_bounds",
+        "nc_solver.c",
+        "        position_bound <= o->position_tolerance &&\n        (o->position_only || angle_bound <= o->angle_tolerance)) {",
+        "        (o->position_only || angle_bound <= o->angle_tolerance)) {",
+    ),
+    # A finished step may carry NUMERIC or NO_CONVERGENCE.
+    "fast_finished_as_converged": (
+        "nc_ik_solve_fast",
+        "fast_converged_result",
+        "nc_solver.c",
+        "out->angle_error <= \\at(o->angle_tolerance,Pre)); */\n            return out->status;\n        }\n    }\n",
+        "out->angle_error <= \\at(o->angle_tolerance,Pre)); */\n            return NC_IK_CONVERGED;\n        }\n    }\n",
+    ),
+    # A finished recheck reported as a step would run on past CONVERGED.
+    "fast_step_continues_finished": (
+        "fast_step",
+        "step_continue",
+        "nc_solver.c",
+        "            return 1;\n        }\n        next = recheck.cost;",
+        "            return 0;\n        }\n        next = recheck.cost;",
+    ),
+    # A numeric failure reported as a step would run the loop on past NUMERIC.
+    "fast_step_failure_continues": (
+        "fast_step",
+        "step_continue",
+        "nc_solver.c",
+        "    if (!fast_domain(m, w)) {\n        solve_fail(out) /*@ ghost (m, target, o) */;\n        return 1;",
+        "    if (!fast_domain(m, w)) {\n        solve_fail(out) /*@ ghost (m, target, o) */;\n        return 0;",
+    ),
+    # A step must hand on a cost the next pass can compare against.
+    "fast_keep_unranged": (
+        "fast_keep",
+        "fast_keep_value",
+        "nc_solver.c",
+        "    requires keep_range: \\is_finite(value) && 0 <= value;\n",
+        "",
+    ),
+    # A driver that misses the flag steps a finished solve again.
+    "fast_driver_misses_finish": (
+        "nc_ik_solve_fast",
+        "fast_loop_out",
+        "nc_solver.c",
+        "        if (fast_step(m, target, o, w, out, &best, iteration)) {",
+        "        if (fast_step(m, target, o, w, out, &best, iteration) == 2) {",
+    ),
+    # Frames of the helpers carved out of nc_ik_solve_fast: each fails once
+    # the separation or the call it rests on is gone.
+    "record_unseparated": (
+        "fast_record",
+        "record_links",
+        "nc_solver.c",
+        "    requires \\valid_read(w) && \\valid(out) && \\separated(out,w) && \\separated(out,m);",
+        "    requires \\valid_read(w) && \\valid(out) && \\separated(out,m);",
+    ),
+    "keep_unseparated": (
+        "fast_keep",
+        "fast_keep_out",
+        "nc_solver.c",
+        "        \\separated(best,w) && \\separated(best,out);\n    requires keep_range:",
+        "        \\separated(best,w);\n    requires keep_range:",
+    ),
+    "open_writes_q": (
+        "fast_open",
+        "open_out",
+        "nc_solver.c",
+        "static void fast_open(nc_ik_result *out)\n/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {\n    out->status = NC_IK_NO_CONVERGENCE;\n}\n",
+        "static void fast_open(nc_ik_result *out)\n/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {\n    out->status = NC_IK_NO_CONVERGENCE;\n    out->q[0] = 1e300;\n}\n",
+    ),
+    "fail_writes_q": (
+        "solve_fail",
+        "fail_out",
+        "nc_solver.c",
+        "    out->status = NC_IK_NUMERIC;\n}\n",
+        "    out->status = NC_IK_NUMERIC;\n    out->q[0] = 1e300;\n}\n",
+    ),
+    "chan_skipped": (
+        "advance_chan",
+        "advance_chan_step",
+        "nc_solver.c",
+        "    return chan_step(m, o, w, cost);",
+        "    (void)chan_step(m, o, w, cost);\n    return 1;",
+    ),
+    "advance_unseparated": (
+        "fast_advance",
+        "advance_result_frame",
+        "nc_solver.c",
+        "    requires \\valid_read(out) && \\separated(out,w) && \\separated(out,m);",
+        "    requires \\valid_read(out) && \\separated(out,m);",
+    ),
+    "evaluate_frame_unpremised": (
+        "fast_evaluate",
+        "fast_evaluate_result_frame",
+        "nc_solver.c",
+        "    ensures fast_evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && \\separated(r,e) && \\separated(r,m) && control_out_init{Pre}(r) &&",
+        "    ensures fast_evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && \\separated(r,e) && \\separated(r,m) &&",
+    ),
+    "solve_evaluate_frame_unpremised": (
+        "solve_evaluate",
+        "evaluate_result_frame",
+        "nc_solver.c",
+        "    ensures evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && \\separated(r,e) && \\separated(r,m) && control_out_init{Pre}(r) &&",
+        "    ensures evaluate_result_frame: \\forall nc_ik_result *r; \\valid_read{Pre}(r) &&\n        \\separated(r,w) && \\separated(r,e) && \\separated(r,m) &&",
+    ),
+    "errors_cache_unrequired": (
+        "evaluate_errors",
+        "errors_cache_kept",
+        "nc_solver.c",
+        "    requires errors_cache_init: fk_cache_initialized(w,n);\n",
+        "",
+    ),
+    "cost_cache_unrequired": (
+        "evaluate_cost",
+        "cost_cache_kept",
+        "nc_solver.c",
+        "    requires cost_cache_init: fk_cache_initialized(w,n);\n",
+        "",
+    ),
+    "whole_end_unrequired": (
+        "evaluate_whole_end",
+        "members_whole",
+        "nc_solver.c",
+        "/@ requires \\valid(w) && \\initialized(w->end.r+(0..8)) && \\initialized(w->end.p+(0..2));",
+        "/@ requires \\valid(w) && \\initialized(w->end.r+(0..8));",
+    ),
+    # evaluate_cache itself rests on the ghost calls' postconditions; their
+    # preconditions are where a missing forward pass shows.
+    "evaluate_cache_unforwarded": (
+        "evaluate",
+        "members_from_whole",
+        "nc_solver.c",
+        "    evaluate_forward(m, q, w);\n    /*@ ghost Forwarded: ; */",
+        "    /*@ ghost Forwarded: ; */",
+    ),
+    "cache_whole_unrequired": (
+        "fast_cache_whole",
+        "cache_whole",
+        "nc_solver.c",
+        "   requires \\forall integer j; 0 <= j < n ==>\n       \\initialized(w->links[j].r+(0..8)) && \\initialized(w->links[j].p+(0..2));\n   requires",
+        "   requires",
+    ),
+    "record_links_unrebuilt": (
+        "fast_step",
+        "fast_recorded_ready",
+        "nc_solver.c",
+        "        /*@ ghost fast_cache_whole(w, m->count); */\n",
+        "",
+    ),
 }
 
 
@@ -1066,6 +1296,38 @@ def call_closure(args, build):
             reached.add(name)
             pending.extend(calls.get(name, ()))
     return reached
+
+
+def control_sites(functions, stages):
+    """Names of the controls whose mutation site does not occur exactly once.
+
+    Checked as fk.snapshot will see each file, before any prover runs, so that
+    a stale site fails in seconds rather than at the end of the replay.
+    """
+    paths = [*CORE.glob("src/*.[ch]"), *CORE.glob("include/*.h")]
+    bad = []
+    controls = [
+        (name, functions[function].active, mutation)
+        for name, (function, _, *mutation) in CONTROLS.items()
+        if function in functions
+    ] + [
+        (name, stages[stage][1].active, mutation)
+        for name, (stage, _, *mutation) in LEMMA_CONTROLS.items()
+    ]
+    for name, active, (file, site, _) in controls:
+        texts = [
+            fk.LEMMA.sub(
+                lambda m, active=active: (
+                    f"{m[1]}{'' if m[2] in active else 'check '}lemma {m[2]}"
+                ),
+                path.read_text(),
+            )
+            for path in paths
+            if path.name == file
+        ]
+        if len(texts) != 1 or texts[0].count(site) != 1:
+            bad.append(name)
+    return bad
 
 
 def main():
@@ -1119,6 +1381,9 @@ def main():
     missing = reached - {*functions, *EXTERNAL}
     if missing:
         raise ValueError(f"No recipe for {sorted(missing)}")
+    bad = control_sites(functions, stages)
+    if bad:
+        raise ValueError(f"Control site missing or repeated: {bad}")
     if args.only:
         functions = {name: functions[name] for name in args.only}
     if args.functions:

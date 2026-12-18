@@ -1022,6 +1022,12 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
       \at(o->position_only,A) == \at(o->position_only,B) &&
       solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);
 */
+/* The same back at an earlier state, for a callee's result held by value. */
+/*@ check lemma solve_kept_result_back{A,B}: \forall nc_model *m, nc_pose *t,
+        nc_ik_options *o, nc_ik_result r;
+      1 <= \at(m->count,B) <= 16 && solve_kept{B,A}(m,t,o) &&
+      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);
+*/
 /*@ ghost
 /@ requires fk_trace_identity(before);
    requires fk_trace_step(before,origin,kind,(real)a,(real)b,(real)c,(real)q,after);
@@ -1825,12 +1831,21 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
 
 /* forward states initialization over whole objects; its readers need members. */
 /*@ ghost
-/@ requires \valid(w) && \initialized(&w->end);
+/@ requires members_from_whole: \valid(w) && \initialized(&w->end);
    terminates \true; exits \false;
    assigns \nothing;
    ensures members_end: \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
 @/
 static void evaluate_members_end(nc_ik_workspace *w) {}
+*/
+/* The converse: no prover carries the whole-object form past a store. */
+/*@ ghost
+/@ requires \valid(w) && \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures members_whole: \initialized(&w->end);
+@/
+static void evaluate_whole_end(nc_ik_workspace *w) {}
 */
 /*@ ghost
 /@ requires \valid(w) && n <= 16 && fk_cache_initialized(w,n);
@@ -1840,6 +1855,30 @@ static void evaluate_members_end(nc_ik_workspace *w) {}
        \initialized(w->axes[j]+(0..2)) && \initialized(w->origins[j]+(0..2));
 @/
 static void evaluate_members_cache(nc_ik_workspace *w, uint32_t n) {}
+*/
+/* The cache's links as members and back, for fast_step's frame across
+ * fast_record: the whole-object form does not get past the call. */
+/*@ ghost
+/@ requires \valid(w) && n <= 16 && fk_cache_initialized(w,n);
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures cache_members: \forall integer j; 0 <= j < n ==>
+       \initialized(w->links[j].r+(0..8)) && \initialized(w->links[j].p+(0..2)) &&
+       \initialized(w->axes[j]+(0..2)) && \initialized(w->origins[j]+(0..2));
+@/
+static void fast_cache_members(nc_ik_workspace *w, uint32_t n) {}
+*/
+/*@ ghost
+/@ requires \valid(w) && n <= 16;
+   requires \forall integer j; 0 <= j < n ==>
+       \initialized(w->links[j].r+(0..8)) && \initialized(w->links[j].p+(0..2));
+   requires \forall integer j; 0 <= j < n ==>
+       \initialized(w->axes[j]+(0..2)) && \initialized(w->origins[j]+(0..2));
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures cache_whole: fk_cache_initialized(w,n);
+@/
+static void fast_cache_whole(nc_ik_workspace *w, uint32_t n) {}
 */
 /*@ ghost
 /@ requires \valid(w) && n <= 16;
@@ -1929,9 +1968,11 @@ static void evaluate_forward(const nc_model *m, const double *q, nc_ik_workspace
     requires \is_finite(e3) && -1e6 <= e3 <= 1e6 && \is_finite(e4) && -1e6 <= e4 <= 1e6;
     requires \is_finite(e5) && -1e6 <= e5 <= 1e6;
     requires \valid_read(m) && \separated(w,m);
+    requires errors_cache_init: fk_cache_initialized(w,n);
     terminates \true; exits \false;
     assigns w->error[0..5];
     ensures errors_stored: evaluate_cache(w,n) && search_linear_inputs(w,n);
+    ensures errors_cache_kept: fk_cache_initialized(w,n);
     ensures errors_model: solve_model_frame{Pre,Post}((nc_model *)m);
 */
 static void evaluate_errors(nc_ik_workspace *w, double e0, double e1, double e2, double e3,
@@ -1944,6 +1985,12 @@ static void evaluate_errors(nc_ik_workspace *w, double e0, double e1, double e2,
     w->error[5] = e5;
 }
 
+/* No prover carries a whole-object initialization past a store elsewhere;
+ * stores only add initialized cells, so the cache follows from that. */
+/*@ check lemma fk_cache_init_kept{A,B}: \forall nc_ik_workspace *w, integer n;
+      (\forall char *p; \initialized{A}(p) ==> \initialized{B}(p)) &&
+      fk_cache_initialized{A}(w,n) ==> fk_cache_initialized{B}(w,n);
+*/
 /*@ requires \valid_read(w) && 1 <= n <= 16 && evaluate_cache(w,n) && search_linear_inputs(w,n);
     requires \valid(position) && \valid(angle) && \valid(cost);
     requires \separated(position,angle,cost) && \separated(position,w) &&
@@ -1952,9 +1999,11 @@ static void evaluate_errors(nc_ik_workspace *w, double e0, double e1, double e2,
     requires \is_finite(r0) && -1e6 <= r0 <= 1e6 && \is_finite(r1) && -1e6 <= r1 <= 1e6;
     requires \is_finite(r2) && -1e6 <= r2 <= 1e6;
     requires \is_finite(weight) && 0.0 <= weight <= 1e12;
+    requires cost_cache_init: fk_cache_initialized(w,n);
     terminates \true; exits \false;
     assigns *position,*angle,*cost;
     ensures cost_status: \result == 0 || \result == 1;
+    ensures cost_cache_kept: fk_cache_initialized(w,n);
     ensures cost_kept: evaluate_cache(w,n) && search_linear_inputs(w,n);
     ensures cost_values: \result == 1 ==> \initialized(position) && \initialized(angle) &&
         \initialized(cost) && \is_finite(*position) && 0 <= *position &&
@@ -1974,6 +2023,7 @@ static int evaluate_cost(const nc_ik_workspace *w, double r0, double r1, double 
     *position = distance;
     *angle = turn;
     *cost = total;
+    /*@ assert cost_init_kept: \forall char *p; \initialized{Pre}(p) ==> \initialized(p); */
     return isfinite(total) ? 1 : 0;
 }
 
@@ -2012,6 +2062,8 @@ static int evaluate_cost(const nc_ik_workspace *w, double r0, double r1, double 
     ensures \result == 1 ==> \is_finite(*angle) && 0 <= *angle;
     ensures evaluate_linear_inputs: \result == 1 ==> search_linear_inputs(w,m->count);
     ensures evaluate_traced: \result == 1 ==> fk_endpoint_trace(m,q,&w->end);
+    ensures evaluate_cache: \result == 1 ==> \initialized(&w->end) &&
+        fk_cache_initialized(w,m->count);
 */
 static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
                     const nc_ik_options *o, nc_ik_workspace *w, double *position, double *angle,
@@ -2031,6 +2083,7 @@ static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
     if (!rotation_error(&goal, &w->end, rot))
         return 0;
     /*@ assert evaluate_rotated_model: solve_model_frame{Forwarded,Here}((nc_model *)m); */
+    /*@ assert evaluate_rotated_cache: \initialized(&w->end) && fk_cache_initialized(w,n); */
     r0 = rot[0];
     r1 = rot[1];
     r2 = rot[2];
@@ -2053,6 +2106,7 @@ static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
     /*@ assert evaluate_traced_inputs:
             solve_trace_inputs{Forwarded,Here}((nc_model *)m,(double *)q,(double *)q); */
     /*@ assert evaluate_traced_end: pose_real_equal{Forwarded,Here}(&w->end); */
+    /*@ ghost evaluate_whole_end(w); */
     return valid;
 }
 
@@ -3001,6 +3055,12 @@ typedef struct {
     ensures evaluate_q_kept: \initialized(q+(0..m->count-1)) && control_q_limits(m,q,m->count);
     ensures evaluate_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures evaluate_traced: \result == 1 ==> fk_endpoint_trace(m,q,&w->end);
+    ensures evaluate_cache_ready: \result == 1 ==> \initialized(&w->end) &&
+        fk_cache_initialized(w,m->count);
+    ensures evaluate_result_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+        \separated(r,w) && \separated(r,e) && \separated(r,m) && control_out_init{Pre}(r) &&
+        control_q_limits{Pre}(m,r->q+0,m->count) ==>
+        control_out_init(r) && control_q_limits(m,r->q+0,m->count);
 */
 static int solve_evaluate(const nc_model *m, const nc_pose *target, const double *q,
                           const nc_ik_options *o, nc_ik_workspace *w, solve_errors *e) {
@@ -4017,6 +4077,10 @@ static int solve_attempt(const nc_model *m, const nc_pose *target, const nc_ik_o
     assigns (&out->status)[0..0];
     ensures fail_status: \initialized(&out->status) && out->status == NC_IK_NUMERIC;
     ensures fail_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures fail_out: \initialized{Pre}(&m->count) && control_out_init{Pre}(out) &&
+        control_q_limits{Pre}((nc_model *)m,out->q+0,m->count) ==>
+        control_out_init(out) && control_q_limits((nc_model *)m,out->q+0,m->count) &&
+        out->iterations == \old(out->iterations);
 */
 static void solve_fail(nc_ik_result *out)
 /*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
@@ -5576,6 +5640,532 @@ static void chan_normalize(const nc_model *m, double q[NC_IK_MAX_DOF]) {
     }
 }
 
+/* nc_ik_solve_fast's phases, each proved on its own: as one function the
+ * provers time out on its paths. */
+/* evaluate with solve_evaluate's block footprint, for a q that is only in the
+ * domain: the fast path does not keep q within the joint limits. */
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) && control_options_quality(o,m->count);
+    requires \valid_read(q+(0..15)) && \initialized(q+(0..m->count-1));
+    requires control_q_domain(q,m->count) && \valid(w) && \valid(e);
+    requires \separated(e,w) && \separated(e,m) && \separated(e,target);
+    requires \separated(e,o) && \separated(e,q+(0..15));
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o);
+    requires \separated(q+(0..15),w->links+(0..15),&w->end,((double *)w->axes)+(0..47),
+        ((double *)w->origins)+(0..47),w->error+(0..5));
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(o+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
+    requires \separated(q+(..),&__fc_errno) && \separated(e+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns w->links[0..15],w->end,((double *)w->axes)[0..47],((double *)w->origins)[0..47],
+        w->error[0..5],*e;
+    ensures fast_evaluate_status: \result == 0 || \result == 1;
+    ensures fast_evaluate_errors: \result == 1 ==> \initialized(&e->position) &&
+        \initialized(&e->angle) && \initialized(&e->cost) &&
+        \is_finite(e->position) && 0 <= e->position && \is_finite(e->angle) && 0 <= e->angle &&
+        \is_finite(e->cost) && 0 <= e->cost;
+    ensures fast_evaluate_q: \initialized(q+(0..m->count-1)) && control_q_domain(q,m->count);
+    ensures fast_evaluate_ready: \result == 1 ==> search_linear_inputs(w,m->count) &&
+        \initialized(&w->end) && fk_cache_initialized(w,m->count);
+    ensures fast_evaluate_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures fast_evaluate_result_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+        \separated(r,w) && \separated(r,e) && \separated(r,m) && control_out_init{Pre}(r) &&
+        control_q_limits{Pre}(m,r->q+0,m->count) ==>
+        control_out_init(r) && control_q_limits(m,r->q+0,m->count) &&
+        r->status == \at(r->status,Pre) && r->iterations == \at(r->iterations,Pre);
+*/
+static int fast_evaluate(const nc_model *m, const nc_pose *target, const double *q,
+                         const nc_ik_options *o, nc_ik_workspace *w, solve_errors *e) {
+    return evaluate(m, target, q, o, w, &e->position, &e->angle, &e->cost);
+}
+
+/* A finite step added to a joint within 1e6 stays finite: the exact sum is at
+ * most DBL_MAX + 1e6, below DBL_MAX plus half its ulp, so it rounds to at
+ * most DBL_MAX. */
+/*@ check lemma fast_step_fits: \forall double q, s;
+      \is_finite(q) && -1e6 <= q <= 1e6 && \is_finite(s) ==> \is_finite(\add_double(q,s));
+*/
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(seed+(0..15)) && \initialized(seed+(0..m->count-1));
+    requires \valid(w) && \valid(out) && \separated(w,out);
+    requires \separated(w,m) && \separated(out,m);
+    requires \separated(w,seed+(0..15)) && \separated(out,seed+(0..15));
+    requires \separated(seed+(..),&__fc_errno) && \separated(m+(..),&__fc_errno);
+    requires control_out_init(out);
+    terminates \true; exits \false;
+    assigns w->q[0..m->count-1],out->q[0..m->count-1];
+    ensures seed_status: \result == 0 || \result == 1;
+    ensures seed_initialized: control_out_init(out);
+    ensures seed_ready: \result == 1 ==> \initialized(w->q+(0..m->count-1)) &&
+        control_q_limits(m,w->q+0,m->count) && control_q_limits(m,out->q+0,m->count);
+*/
+static int fast_seed(const nc_model *m, const double seed[NC_IK_MAX_DOF], nc_ik_workspace *w,
+                     nc_ik_result *out) {
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant control_out_init(out);
+        loop invariant seed_prefix: \initialized(w->q+(0..i-1)) &&
+            control_q_limits(m,w->q+0,i) && control_q_limits(m,out->q+0,i);
+        loop assigns i,w->q[0..m->count-1],out->q[0..m->count-1];
+        loop variant m->count-i; */
+    for (uint32_t i = 0; i < m->count; i++) {
+        if (!isfinite(seed[i]))
+            return 0;
+        /*@ assert seed_joint: \is_finite(m->joints[i].lower) && \is_finite(m->joints[i].upper) &&
+              m->joints[i].lower <= m->joints[i].upper; */
+        out->q[i] = w->q[i] = (seed[i] < m->joints[i].lower
+                                   ? m->joints[i].lower
+                                   : (seed[i] > m->joints[i].upper ? m->joints[i].upper : seed[i]));
+        /*@ assert seed_stored: \is_finite(w->q[i]) &&
+              m->joints[i].lower <= w->q[i] <= m->joints[i].upper && out->q[i] == w->q[i]; */
+    }
+    return 1;
+}
+
+/*@ requires \valid_read(m) && \initialized(&m->count) && 1 <= m->count <= 16;
+    requires \valid_read(w) && \initialized(w->q+(0..m->count-1));
+    requires \separated(w+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures domain_status: \result == 0 || \result == 1;
+    ensures domain_ok: \result == 1 ==> control_q_domain((double *)w->q+0,m->count);
+*/
+static int fast_domain(const nc_model *m, const nc_ik_workspace *w) {
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant domain_prefix: control_q_domain((double *)w->q+0,i);
+        loop assigns i; loop variant m->count-i; */
+    for (uint32_t i = 0; i < m->count; i++)
+        if (!isfinite(w->q[i]) || fabs(w->q[i]) > 1e6)
+            return 0;
+    return 1;
+}
+
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(w) && \valid(out) && \separated(out,w) && \separated(out,m);
+    requires \valid_read(target) && \valid_read(o) && \separated(out,target) && \separated(out,o);
+    requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,(double *)w->q+0,m->count);
+    requires control_out_init(out);
+    terminates \true; exits \false;
+    assigns out->q[0..15],(&out->position_error)[0..0],(&out->angle_error)[0..0];
+    ensures record_initialized: control_out_init(out);
+    ensures record_limits: control_q_limits(m,out->q+0,m->count);
+    ensures record_counts: out->status == \old(out->status) &&
+        out->iterations == \old(out->iterations);
+    ensures record_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures record_q: \initialized(w->q+(0..m->count-1)) &&
+        control_q_limits(m,(double *)w->q+0,m->count) &&
+        (control_q_domain{Pre}((double *)w->q+0,m->count) ==>
+          control_q_domain((double *)w->q+0,m->count));    ensures record_end: \initialized{Pre}(w->end.r+(0..8)) &&
+        \initialized{Pre}(w->end.p+(0..2)) ==>
+        \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
+    ensures record_links: m->count <= 16 && (\forall integer j; 0 <= j < m->count ==>
+          \initialized{Pre}(w->links[j].r+(0..8)) && \initialized{Pre}(w->links[j].p+(0..2))) ==>
+        (\forall integer j; 0 <= j < m->count ==>
+          \initialized(w->links[j].r+(0..8)) && \initialized(w->links[j].p+(0..2)));
+    ensures record_vectors: m->count <= 16 && (\forall integer j; 0 <= j < m->count ==>
+          \initialized{Pre}(w->axes[j]+(0..2)) && \initialized{Pre}(w->origins[j]+(0..2))) ==>
+        (\forall integer j; 0 <= j < m->count ==>
+          \initialized(w->axes[j]+(0..2)) && \initialized(w->origins[j]+(0..2)));
+    ensures record_inputs: m->count <= 16 &&
+        search_linear_inputs{Pre}((nc_ik_workspace *)w,m->count) ==>
+        search_linear_inputs((nc_ik_workspace *)w,m->count);
+*/
+static void fast_record(const nc_model *m, const nc_ik_workspace *w, nc_ik_result *out,
+                        double position, double angle)
+/*@ ghost (const nc_pose *target, const nc_ik_options *o) */ {
+    /* solve_copy_kept is the same loop, with its frame stated; it goes first
+     * so that its preconditions are the entry's. */
+    solve_copy_kept(m, w->q, out) /*@ ghost (target, o) */;
+    out->position_error = position;
+    out->angle_error = angle;
+}
+
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \valid_read(w) && \valid(out);
+    requires \separated(out,w) && \separated(out,m) && \separated(out,target) &&
+        \separated(out,o);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
+    requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    requires control_out_init(out);
+    requires converge_bounds: \is_finite(position) && 0 <= position <= o->position_tolerance &&
+        \is_finite(angle) && 0 <= angle && (o->position_only != 0 || angle <= o->angle_tolerance);
+    requires converge_trace: solve_converged_trace(m,&w->q[0],target,position,angle);
+    terminates \true; exits \false;
+    assigns out->q[0..m->count-1],out->position_error,out->angle_error,out->status;
+    ensures converge_status: out->status == NC_IK_CONVERGED;
+    ensures converge_initialized: control_out_init(out);
+    ensures converge_limits: control_q_limits(m,out->q+0,m->count);
+    ensures converge_result: solve_converged_result((nc_model *)m,(nc_pose *)target,
+        (nc_ik_options *)o,*out);
+    ensures converge_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static void fast_converge(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                          const nc_ik_workspace *w, nc_ik_result *out, double position,
+                          double angle) {
+    (void)target;
+    (void)o;
+    /* solve_copy is the same loop; as a call its frame is a range, which the
+     * provers carry past where they do not carry single stores. */
+    solve_copy(m, w->q, out);
+    /*@ assert converge_copied_q: \forall integer j; 0 <= j < \at(m->count,Pre) ==>
+          \at((real)w->q[j],Pre) == (real)out->q[j]; */
+    out->position_error = position;
+    out->angle_error = angle;
+    out->status = NC_IK_CONVERGED;
+    /*@ assert converge_out_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert converge_out_q: \forall integer j; 0 <= j < \at(m->count,Pre) ==>
+          \at((real)w->q[j],Pre) == (real)out->q[j]; */
+    /*@ assert converge_out_inputs:
+          solve_trace_inputs{Pre,Here}((nc_model *)m,&w->q[0],&out->q[0]); */
+    /*@ assert converge_out_target: fk_pose_numeric_equal{Pre,Here}(target) &&
+          fk_pose_numeric_equal{Here,Pre}(target); */
+    /*@ assert converge_out_trace:
+          solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error); */
+    /*@ assert converge_held: solve_converged_held((nc_model *)m,*out,(nc_pose *)target); */
+}
+
+/* Returns 1 when the solve is finished, with out->status set. */
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \valid(w) && \valid(out) && \valid(e);
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) && \separated(w,out);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \separated(e,w) && \separated(e,m) && \separated(e,target) &&
+        \separated(e,o) && \separated(e,out);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(o+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
+    requires \separated(out+(..),&__fc_errno) && \separated(e+(..),&__fc_errno);
+    requires \initialized(w->q+(0..m->count-1)) && control_q_domain(w->q+0,m->count);
+    requires control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    requires control_q_limits(m,out->q+0,m->count);
+    terminates \true; exits \false;
+    assigns w->q[0..m->count-1],w->links[0..15],w->end,((double *)w->axes)[0..47],
+        ((double *)w->origins)[0..47],w->error[0..5],*e,out->q[0..m->count-1],
+        out->position_error,out->angle_error,out->status;
+    ensures accept_status: \result == 0 || \result == 1;
+    ensures accept_initialized: control_out_init(out);
+    ensures accept_limits: control_q_limits(m,out->q+0,m->count);
+    ensures accept_continue: \result == 0 ==> out->status == NC_IK_NO_CONVERGENCE &&
+        \initialized(w->q+(0..m->count-1)) && control_q_domain(w->q+0,m->count) &&
+        \initialized(&e->cost) && \is_finite(e->cost) && 0 <= e->cost &&
+        search_linear_inputs(w,m->count) && \initialized(&w->end) &&
+        fk_cache_initialized(w,m->count);
+    ensures accept_finished: \result == 1 ==> out->status == NC_IK_NO_CONVERGENCE ||
+        out->status == NC_IK_NUMERIC || out->status == NC_IK_CONVERGED;
+    ensures accept_converged: out->status == NC_IK_CONVERGED ==>
+        solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out);
+    ensures accept_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static int fast_accept(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                       nc_ik_workspace *w, nc_ik_result *out, solve_errors *e) {
+    chan_normalize(m, w->q);
+    /*@ assert accept_normalized_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert accept_normalized_out: control_out_init(out) &&
+          control_q_limits(m,out->q+0,m->count); */
+    if (!nc_configuration_valid(m, w->q))
+        return 1;
+    /*@ assert accept_valid_q: \initialized(w->q+(0..m->count-1)) &&
+          control_q_limits(m,w->q+0,m->count); */
+    /*@ assert accept_valid_domain: control_q_domain(w->q+0,m->count); */
+    /*@ ghost Recheck: ; */
+    /* Recompute after normalization: no periodicity/roundoff assumption is
+     * allowed to bypass actual final pose and conservative error bounds.
+     * solve_evaluate is evaluate with a footprint the frames below get past. */
+    if (!solve_evaluate(m, target, w->q, o, w, e)) {
+        /*@ assert accept_failed_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert accept_failed_out: control_out_init(out) &&
+              control_q_limits(m,out->q+0,m->count); */
+        solve_fail(out) /*@ ghost (m, target, o) */;
+        return 1;
+    }
+    /*@ assert accept_evaluated_out: control_out_init(out) &&
+          control_q_limits(m,out->q+0,m->count); */
+    /*@ assert accept_evaluated_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert accept_evaluated_limits: control_q_limits(m,w->q+0,m->count); */
+    /*@ assert accept_evaluated_q: control_q_domain(w->q+0,m->count); */
+    /*@ assert accept_traced: fk_endpoint_trace(m,w->q+0,&w->end); */
+    /*@ assert accept_inputs: control_model_init(m) && model_quality(m) &&
+          \initialized(target) && pose_quality(target) && control_options_init(o,m->count) &&
+          control_options_quality(o,m->count); */
+    /*@ assert accept_model_init: fk_model_initialized(m,m->count); */
+    /*@ assert accept_tip_init: \initialized(m->tip.r+(0..8)) && \initialized(m->tip.p+(0..2)); */
+    /*@ ghost solve_pose_domain(target); */
+    /*@ ghost solve_model_domain(m); */
+    double position_bound, angle_bound;
+    /*@ assert accept_bound_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert accept_bound_traced: fk_endpoint_trace(m,w->q+0,&w->end); */
+    /*@ ghost AcceptBound: ; */
+    if (nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
+        position_bound <= o->position_tolerance &&
+        (o->position_only || angle_bound <= o->angle_tolerance)) {
+        /*@ assert accept_current: solve_converged_trace{AcceptBound}(m,&w->q[0],target,
+              position_bound,angle_bound); */
+        /*@ assert accept_current_kept: solve_kept{AcceptBound,Here}((nc_model *)m,
+              (nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert accept_current_inputs:
+              solve_trace_inputs{AcceptBound,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+        /*@ assert accept_current_target: fk_pose_numeric_equal{AcceptBound,Here}(target) &&
+              fk_pose_numeric_equal{Here,AcceptBound}(target); */
+        /*@ assert accept_current_here: solve_converged_trace(m,&w->q[0],target,
+              position_bound,angle_bound); */
+        fast_converge(m, target, o, w, out, position_bound, angle_bound);
+        /*@ assert accept_result_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert accept_result_pre: solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,
+              (nc_ik_options *)o,*out); */
+        return 1;
+    }
+    /*@ assert accept_rejected_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert accept_rejected_out: control_out_init(out) &&
+          control_q_limits(m,out->q+0,m->count); */
+    return 0;
+}
+
+/* chan_step with a footprint of whole blocks: the frames in fast_advance get
+ * past a call that assigns blocks but not past chan_step's two-dimensional
+ * ranges. */
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(o) && control_options_init(o,m->count) && control_options_quality(o,m->count);
+    requires \valid(w) && \initialized(&w->end) && fk_cache_initialized(w,m->count);
+    requires \initialized(w->error+(0..5));
+    requires jacobian_cache(w,m->count);
+    requires \forall integer k; 0 <= k < 6 ==> \is_finite(w->error[k]) && -2e30 <= w->error[k] <= 2e30;
+    requires \is_finite(cost) && 0 <= cost;
+    requires \separated(w,m) && \separated(w,o);
+    requires \separated(m+(..),&__fc_errno) && \separated(o+(..),&__fc_errno);
+    requires \separated(w+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns ((double *)w->jacobian)[0..95],((double *)w->h)[0..255],w->rhs[0..15],
+        w->step[0..15];
+    ensures advance_chan_status: \result == 0 || \result == 1;
+    ensures advance_chan_step: \result == 1 ==> \initialized(w->step+(0..m->count-1)) &&
+        (\forall integer j; 0 <= j < m->count ==> \is_finite(w->step[j]));
+*/
+static int advance_chan(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
+                        double cost) {
+    return chan_step(m, o, w, cost);
+}
+
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \valid(w) && \initialized(&w->end) && fk_cache_initialized(w,m->count);
+    requires search_linear_inputs(w,m->count);
+    requires \is_finite(cost) && 0 <= cost;
+    requires advance_domain: \initialized(w->q+(0..m->count-1)) &&
+        control_q_domain(w->q+0,m->count);
+    requires \separated(w,m) && \separated(w,o);
+    requires \valid_read(target) && \separated(w,target);
+    requires \valid_read(out) && \separated(out,w) && \separated(out,m);
+    requires advance_out: control_out_init(out) && control_q_limits((nc_model *)m,out->q+0,m->count);
+    requires \separated(m+(..),&__fc_errno) && \separated(o+(..),&__fc_errno);
+    requires \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns ((double *)w->jacobian)[0..95],((double *)w->h)[0..255],w->rhs[0..15],
+        w->step[0..15],w->q[0..m->count-1];
+    ensures advance_status: \result == 0 || \result == 1;
+    ensures advance_initialized: \initialized(w->q+(0..m->count-1));
+    ensures advance_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures advance_result_frame: control_out_init(out) &&
+        control_q_limits((nc_model *)m,out->q+0,m->count) &&
+        out->status == \old(out->status) && out->iterations == \old(out->iterations);
+*/
+static int fast_advance(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
+                        double cost) /*@ ghost (const nc_pose *target, const nc_ik_result *out) */ {
+    /*@ assert advance_cache: jacobian_cache(w,m->count) && \initialized(w->error+(0..5)) &&
+          \forall integer k; 0 <= k < 6 ==> \is_finite(w->error[k]) &&
+            -2e30 <= w->error[k] <= 2e30; */
+    if (!advance_chan(m, o, w, cost))
+        return 0;
+    /*@ assert advance_stepped_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert advance_stepped_out: control_out_init(out) &&
+          control_q_limits((nc_model *)m,out->q+0,m->count) &&
+          out->status == \at(out->status,Pre) && out->iterations == \at(out->iterations,Pre); */
+    /*@ assert advance_q_ready: \initialized(w->q+(0..m->count-1)); */
+    /* Restated pointwise: equality of doubles does not carry finiteness, and
+     * the folded predicate does not get past the call's frame. */
+    /*@ assert advance_q_values: \forall integer j; 0 <= j < m->count ==>
+          \is_finite(w->q[j]) && -1e6 <= w->q[j] <= 1e6; */
+    /*@ assert advance_q_domain: control_q_domain(w->q+0,m->count); */
+    /*@ assert advance_step_ready: \initialized(w->step+(0..m->count-1)); */
+    /*@ assert advance_step_finite: \forall integer j; 0 <= j < m->count ==> \is_finite(w->step[j]); */
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant \initialized(w->q+(0..m->count-1));
+        loop invariant advance_loop_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,
+            (nc_ik_options *)o);
+        loop invariant advance_out_kept: control_out_init(out) &&
+            control_q_limits((nc_model *)m,out->q+0,m->count) &&
+            out->status == \at(out->status,Pre) && out->iterations == \at(out->iterations,Pre);
+        loop invariant advance_rest: \forall integer j; i <= j < m->count ==>
+            \is_finite(w->q[j]) && -1e6 <= w->q[j] <= 1e6 && \is_finite(w->step[j]);
+        loop assigns i,w->q[0..m->count-1];
+        loop variant m->count-i; */
+    for (uint32_t i = 0; i < m->count; i++) {
+        /*@ assert advance_fits: \is_finite(\add_double(w->q[i],w->step[i])); */
+        w->q[i] += w->step[i];
+    }
+    return 1;
+}
+
+/*@ requires \valid(out) && \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    terminates \true; exits \false;
+    assigns (&out->status)[0..0];
+    ensures open_status: \initialized(&out->status) && out->status == NC_IK_NO_CONVERGENCE;
+    ensures open_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures open_out: \initialized{Pre}(&m->count) && control_out_init{Pre}(out) &&
+        control_q_limits{Pre}((nc_model *)m,out->q+0,m->count) ==>
+        control_out_init(out) && control_q_limits((nc_model *)m,out->q+0,m->count) &&
+        out->iterations == \old(out->iterations);
+*/
+static void fast_open(nc_ik_result *out)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
+    out->status = NC_IK_NO_CONVERGENCE;
+}
+
+/* The store is a call so that the frames of fast_step's postcondition get
+ * past it: they get past a call that assigns a block, not a single store
+ * through a pointer. The joint count bounds the reads of out's frame to the
+ * model's extent, which best is separated from. */
+/*@ requires \valid(best) && \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \valid_read(w) && \valid_read(out);
+    requires \separated(best,m) && \separated(best,target) && \separated(best,o) &&
+        \separated(best,w) && \separated(best,out);
+    requires keep_range: \is_finite(value) && 0 <= value;
+    terminates \true; exits \false;
+    assigns best[0..0];
+    ensures fast_keep_value: \initialized(best) && \is_finite(*best) && 0 <= *best;
+    ensures fast_keep_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures fast_keep_out: m->count <= 16 && control_out_init{Pre}(out) &&
+        control_q_limits{Pre}((nc_model *)m,out->q+0,m->count) ==>
+        control_out_init(out) && control_q_limits((nc_model *)m,out->q+0,m->count) &&
+        out->iterations == \old(out->iterations) && out->status == \old(out->status);
+    ensures fast_keep_q: \initialized{Pre}(&m->count) &&
+        \initialized{Pre}(w->q+(0..m->count-1)) ==> \initialized(w->q+(0..m->count-1));
+*/
+static void fast_keep(double *best, double value)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+           const nc_ik_workspace *w, const nc_ik_result *out) */
+{
+    *best = value;
+}
+
+/* One pass of nc_ik_solve_fast's loop. Returns 1 when the solve is finished,
+ * with out->status set, and 0 after a step, with *best the lowest cost so far. */
+/*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \valid(w) && \valid(out) && \valid(best);
+    requires inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+        pose_quality(target) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) && \separated(w,out);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \separated(best,m) && \separated(best,target) && \separated(best,o) &&
+        \separated(best,w) && \separated(best,out);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(o+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
+    requires \separated(out+(..),&__fc_errno) && \separated(best,&__fc_errno);
+    requires step_iteration: iteration <= o->max_iterations;
+    requires step_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE &&
+        control_q_limits(m,out->q+0,m->count);
+    requires step_q: \initialized(w->q+(0..m->count-1));
+    requires step_best: \initialized(best) && \is_finite(*best) && 0 <= *best;
+    terminates \true; exits \false;
+    assigns *w,*out,best[0..0];
+    ensures step_status: \result == 0 || \result == 1;
+    ensures step_best: \result == 0 ==> \initialized(best) && \is_finite(*best) && 0 <= *best;
+    ensures step_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures step_result: control_out_init(out) && control_q_limits(m,out->q+0,m->count) &&
+        out->iterations == iteration;
+    ensures step_continue: \result == 0 ==> out->status == NC_IK_NO_CONVERGENCE &&
+        iteration < o->max_iterations && \initialized(w->q+(0..m->count-1));
+    ensures step_finished: \result == 1 ==> out->status == NC_IK_NO_CONVERGENCE ||
+        out->status == NC_IK_NUMERIC || out->status == NC_IK_CONVERGED;
+    ensures step_converged: out->status == NC_IK_CONVERGED ==>
+        solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out);
+*/
+static int fast_step(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                     nc_ik_workspace *w, nc_ik_result *out, double *best, uint32_t iteration) {
+    solve_errors current, recheck;
+    double lowest = *best;
+    /*@ assert fast_count: 1 <= m->count <= 16; */
+    solve_mark(out, iteration) /*@ ghost (m, target, o) */;
+    /*@ assert fast_counted_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    if (!fast_domain(m, w)) {
+        solve_fail(out) /*@ ghost (m, target, o) */;
+        return 1;
+    }
+    /*@ ghost FastEvaluate: ; */
+    if (!fast_evaluate(m, target, w->q, o, w, &current)) {
+        /*@ assert fast_failed_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        solve_fail(out) /*@ ghost (m, target, o) */;
+        return 1;
+    }
+    /*@ assert fast_evaluated_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert fast_evaluated_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+      pose_quality(target) && control_options_init(o,m->count) &&
+      control_options_quality(o,m->count); */
+    /*@ assert fast_evaluated_q: control_q_domain(w->q+0,m->count); */
+    if (current.cost < lowest && nc_configuration_valid(m, w->q)) {
+        lowest = current.cost;
+        /*@ ghost evaluate_members_end(w); */
+        /*@ ghost fast_cache_members(w, m->count); */
+        /*@ assert fast_record_links: m->count <= 16 && (\forall integer j; 0 <= j < m->count ==>
+              \initialized(w->links[j].r+(0..8)) && \initialized(w->links[j].p+(0..2))); */
+        fast_record(m, w, out, current.position, current.angle) /*@ ghost (target, o) */;
+        /*@ assert fast_recorded_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert fast_recorded_end: \initialized(w->end.r+(0..8)) &&
+              \initialized(w->end.p+(0..2)); */
+        /*@ assert fast_recorded_links: \forall integer j; 0 <= j < m->count ==>
+              \initialized(w->links[j].r+(0..8)) && \initialized(w->links[j].p+(0..2)); */
+        /*@ assert fast_recorded_vectors: \forall integer j; 0 <= j < m->count ==>
+              \initialized(w->axes[j]+(0..2)) && \initialized(w->origins[j]+(0..2)); */
+        /*@ ghost evaluate_whole_end(w); */
+        /*@ ghost fast_cache_whole(w, m->count); */
+        /*@ assert fast_recorded_ready: search_linear_inputs(w,m->count) &&
+              \initialized(&w->end) && fk_cache_initialized(w,m->count); */
+    }
+    /*@ assert fast_record_state: control_out_init(out) &&
+          out->status == NC_IK_NO_CONVERGENCE && out->iterations <= o->max_iterations &&
+          control_q_limits(m,out->q+0,m->count); */
+    /*@ assert fast_record_q: \initialized(w->q+(0..m->count-1)) &&
+          control_q_domain(w->q+0,m->count); */
+    /*@ ghost FastAccept: ; */
+    /* The step starts from the rechecked cost when the recheck ran. */
+    double next = current.cost;
+    if (current.cost < o->position_tolerance * o->position_tolerance) {
+        if (fast_accept(m, target, o, w, out, &recheck)) {
+            /*@ assert fast_accepted_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+            /*@ assert fast_accepted_result: out->status == NC_IK_CONVERGED ==>
+                  solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,
+                    (nc_ik_options *)o,*out); */
+            return 1;
+        }
+        next = recheck.cost;
+    }
+    /*@ assert fast_open_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert fast_open_state: out->status == NC_IK_NO_CONVERGENCE &&
+          control_out_init(out) && control_q_limits(m,out->q+0,m->count) &&
+          \initialized(w->q+(0..m->count-1)) && control_q_domain(w->q+0,m->count) &&
+          \is_finite(next) && 0 <= next && search_linear_inputs(w,m->count) &&
+          \initialized(&w->end) && fk_cache_initialized(w,m->count); */
+    if (iteration == o->max_iterations)
+        return 1;
+    /*@ ghost FastAdvance: ; */
+    if (!fast_advance(m, o, w, next) /*@ ghost (target, out) */) {
+        /*@ assert fast_stuck_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        solve_fail(out) /*@ ghost (m, target, o) */;
+        return 1;
+    }
+    /*@ assert fast_advanced_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    fast_keep(best, lowest) /*@ ghost (m, target, o, w, out) */;
+    return 0;
+}
+
 /* CONDITIONAL caller contract: depends on the still-open numerical callee
  * obligations above. Reported bound acceptance is not an ideal-FK theorem. */
 /*@ requires m == \null || (\valid_read(m) && control_model_init(m));
@@ -5612,117 +6202,58 @@ static void chan_normalize(const nc_model *m, double q[NC_IK_MAX_DOF]) {
         \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
         \is_finite(out->angle_error) && 0 <= out->angle_error &&
         (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance);
+    ensures fast_converged_result: \result == NC_IK_CONVERGED ==>
+        solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out);
 */
 static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
                                      const double seed[NC_IK_MAX_DOF], const nc_ik_options *o,
                                      nc_ik_workspace *w, nc_ik_result *out) {
-    uint32_t i, iteration;
+    uint32_t iteration;
     if (!out)
         return NC_IK_INVALID;
-    /*@ loop invariant 0 <= i <= 16;
-      loop invariant fast_zero_initialized: \initialized(out->q+(0..i-1));
-      loop invariant \forall integer j; 0 <= j < i ==> out->q[j] == 0.0;
-      loop assigns i,out->q[0..15]; loop variant 16-i; */
-    for (i = 0; i < 16; i++)
-        out->q[i] = 0.0;
-    out->position_error = 0.0;
-    out->angle_error = 0.0;
-    out->iterations = 0;
-    out->status = NC_IK_INVALID;
-    if (!w || !seed || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
+    /* The inputs are checked before out is reset, as in nc_ik_solve: the
+     * checks' preconditions are then the entry's, and the reset is a call
+     * whose footprint the frames get past. */
+    const int valid =
+        w && seed && nc_model_valid(m) && nc_pose_valid(target) && options_valid(o, m->count);
+    /*@ assert fast_inputs: valid ==> control_model_init(m) && model_quality(m) &&
+          \initialized(target) && pose_quality(target) && control_options_init(o,m->count) &&
+          control_options_quality(o,m->count); */
+    solve_reset(out);
+    if (!valid)
         return out->status;
-    /*@ loop invariant 0 <= i <= m->count;
-      loop invariant (\initialized(out->q+(0..15)) && \initialized(&out->position_error) && \initialized(&out->angle_error) && \initialized(&out->iterations) && \initialized(&out->status));
-      loop invariant out->status == NC_IK_INVALID && out->iterations == 0;
-      loop invariant fast_seed_initialized: \initialized(w->q+(0..i-1));
-      loop invariant control_q_limits(m,w->q+0,i) && control_q_limits(m,out->q+0,i);
-      loop assigns i,w->q[0..m->count-1],out->q[0..m->count-1];
-      loop variant m->count-i; */
-    for (i = 0; i < m->count; i++) {
-        if (!isfinite(seed[i]))
-            return out->status;
-        out->q[i] = w->q[i] = (seed[i] < m->joints[i].lower
-                                   ? m->joints[i].lower
-                                   : (seed[i] > m->joints[i].upper ? m->joints[i].upper : seed[i]));
-    }
-    out->status = NC_IK_NO_CONVERGENCE;
+    /*@ assert fast_checked_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    if (!fast_seed(m, seed, w, out))
+        return out->status;
+    fast_open(out) /*@ ghost (m, target, o) */;
     double best = DBL_MAX;
-    /*@ loop invariant 0 <= iteration <= o->max_iterations;
-      loop invariant model_quality(m) && control_options_quality(o,m->count);
-      loop invariant (\initialized(out->q+(0..15)) && \initialized(&out->position_error) && \initialized(&out->angle_error) && \initialized(&out->iterations) && \initialized(&out->status)) && \initialized(w->q+(0..m->count-1));
-      loop invariant out->status == NC_IK_NO_CONVERGENCE;
-      loop invariant out->iterations <= o->max_iterations;
-      loop invariant control_q_limits(m,out->q+0,m->count);
-      loop invariant \is_finite(best) && 0 <= best;
-      loop assigns iteration,i,best,*out,*w;
-      loop variant o->max_iterations-iteration; */
+    /*@ assert fast_seeded_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ loop invariant fast_loop_count: 0 <= iteration <= o->max_iterations;
+        loop invariant fast_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+        loop invariant fast_loop_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+          pose_quality(target) && control_options_init(o,m->count) &&
+          control_options_quality(o,m->count);
+        loop invariant fast_loop_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE &&
+            control_q_limits(m,out->q+0,m->count);
+        loop invariant fast_loop_q: \initialized(w->q+(0..m->count-1));
+        loop invariant fast_loop_best: \initialized(&best) && \is_finite(best) && 0 <= best;
+        loop assigns iteration,best,*out,*w;
+        loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
-        double position, angle, cost;
-        out->iterations = iteration;
-        /*@ loop invariant 0 <= i <= m->count;
-        loop invariant control_q_domain(w->q+0,i);
-        loop assigns i; loop variant m->count-i; */
-        for (i = 0; i < m->count; i++)
-            if (!isfinite(w->q[i]) || fabs(w->q[i]) > 1e6) {
-                out->status = NC_IK_NUMERIC;
-                return out->status;
-            }
-        if (!evaluate(m, target, w->q, o, w, &position, &angle, &cost)) {
-            out->status = NC_IK_NUMERIC;
+        /*@ ghost FastStep: ; */
+        if (fast_step(m, target, o, w, out, &best, iteration)) {
+            /*@ assert fast_stepped_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+            /*@ assert fast_stepped_result: out->status == NC_IK_CONVERGED ==>
+                  solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,
+                    (nc_ik_options *)o,*out); */
+            /*@ assert fast_stepped_errors: out->status == NC_IK_CONVERGED ==>
+                  \is_finite(out->position_error) &&
+                  0 <= out->position_error <= \at(o->position_tolerance,Pre) &&
+                  \is_finite(out->angle_error) && 0 <= out->angle_error &&
+                  (\at(o->position_only,Pre) == 0 ==>
+                    out->angle_error <= \at(o->angle_tolerance,Pre)); */
             return out->status;
         }
-        if (cost < best && nc_configuration_valid(m, w->q)) {
-            best = cost;
-            out->position_error = position;
-            out->angle_error = angle;
-            /*@ loop invariant 0 <= i <= m->count;
-        loop invariant (\initialized(out->q+(0..15)) && \initialized(&out->position_error) && \initialized(&out->angle_error) && \initialized(&out->iterations) && \initialized(&out->status));
-        loop invariant control_q_limits(m,out->q+0,m->count);
-        loop invariant \forall integer j; 0 <= j < i ==> out->q[j] == w->q[j];
-        loop assigns i,out->q[0..m->count-1]; loop variant m->count-i; */
-            for (i = 0; i < m->count; i++)
-                out->q[i] = w->q[i];
-        }
-        if (cost < o->position_tolerance * o->position_tolerance) {
-            chan_normalize(m, w->q);
-            if (!nc_configuration_valid(m, w->q))
-                return out->status;
-            /* Recompute after normalization: no periodicity/roundoff assumption is
-       * allowed to bypass actual final pose and conservative error bounds. */
-            if (!evaluate(m, target, w->q, o, w, &position, &angle, &cost)) {
-                out->status = NC_IK_NUMERIC;
-                return out->status;
-            }
-            double position_bound, angle_bound;
-            if (nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
-                position_bound <= o->position_tolerance &&
-                (o->position_only || angle_bound <= o->angle_tolerance)) {
-                /*@ loop invariant 0 <= i <= m->count;
-        loop invariant (\initialized(out->q+(0..15)) && \initialized(&out->position_error) && \initialized(&out->angle_error) && \initialized(&out->iterations) && \initialized(&out->status));
-        loop invariant control_q_limits(m,out->q+0,m->count);
-        loop invariant \forall integer j; 0 <= j < i ==> out->q[j] == w->q[j];
-        loop assigns i,out->q[0..m->count-1]; loop variant m->count-i; */
-                for (i = 0; i < m->count; i++)
-                    out->q[i] = w->q[i];
-                out->position_error = position_bound;
-                out->angle_error = angle_bound;
-                out->status = NC_IK_CONVERGED;
-                return out->status;
-            }
-        }
-        if (iteration == o->max_iterations)
-            break;
-        if (!chan_step(m, o, w, cost)) {
-            out->status = NC_IK_NUMERIC;
-            return out->status;
-        }
-        /*@ loop invariant 0 <= i <= m->count;
-        loop invariant \initialized(w->q+(0..m->count-1));
-        loop invariant \forall integer j; i <= j < m->count ==>
-            \is_finite(w->q[j]) && -1e6 <= w->q[j] <= 1e6;
-        loop assigns i,w->q[0..m->count-1]; loop variant m->count-i; */
-        for (i = 0; i < m->count; i++)
-            w->q[i] += w->step[i];
     }
     return out->status;
 }
