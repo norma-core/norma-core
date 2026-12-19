@@ -603,6 +603,32 @@ def solver_stages():
                 ),
             ),
         ),
+        "batch-model-init": (
+            ("batch_model_init_kept",),
+            replace(
+                LEMMA,
+                active=(
+                    "solve_frame_axis_init",
+                    "solve_frame_count_init",
+                    "solve_frame_joint_init",
+                    "solve_frame_tip_init",
+                ),
+            ),
+        ),
+        "kept-result-forward": (
+            ("solve_kept_result_forward",),
+            fk.Recipe(
+                ("converged-value.c", "kept_back"),
+                timeout=15,
+                active=(
+                    "acceptance_pose_numeric_symmetric",
+                    "solve_converged_result_framed",
+                    "solve_frame_option_fields_equal",
+                    "solve_frame_pose_equal",
+                    "solve_model_frame_reverse",
+                ),
+            ),
+        ),
         "result-options": (("solve_converged_result_options",), LEMMA),
         "prefix-values": (("batch_prefix_values",), LEMMA),
         "prefix-bounded": (("batch_prefix_bounded",), LEMMA),
@@ -681,6 +707,22 @@ LEMMA_CONTROLS = {
             "        (position-chain_position)*(position-chain_position) &&"
         ),
         "      acceptance_position_square(actual,target) <= position*position &&",
+    ),
+    # Without the kept frame the later state may differ.
+    "forward_without_kept": (
+        "kept-result-forward",
+        "solve_kept_result_forward",
+        "nc_solver.c",
+        "      1 <= \\at(m->count,A) <= 16 && solve_kept{A,B}(m,t,o) &&\n      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n*/\n/* The same for options",
+        "      1 <= \\at(m->count,A) <= 16 &&\n      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n*/\n/* The same for options",
+    ),
+    # A changed count changes which joints must be initialized.
+    "model_init_count_changed": (
+        "batch-model-init",
+        "batch_model_init_kept",
+        "nc_solver.c",
+        "      \\at(m->count,A) == \\at(m->count,B) && solve_model_init_frame{A,B}(m) &&",
+        "      solve_model_init_frame{A,B}(m) &&",
     ),
     # Below lo the rest says nothing about a slot.
     "values_below_rest": (
@@ -1467,6 +1509,8 @@ BATCH_STAGES = {
     "rest-init",
     "rest-counts",
     "rest-converged",
+    "kept-result-forward",
+    "batch-model-init",
 }
 
 

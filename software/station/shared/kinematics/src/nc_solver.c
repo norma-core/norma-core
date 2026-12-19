@@ -1030,6 +1030,19 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
       1 <= \at(m->count,B) <= 16 && solve_kept{B,A}(m,t,o) &&
       solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);
 */
+/* A model's initialization across a frame that keeps its count, without the
+ * options solve_frame_model_init also asks for: the batch checks the model
+ * before it knows the options are present. */
+/*@ check lemma batch_model_init_kept{A,B}: \forall nc_model *m;
+      \at(m->count,A) == \at(m->count,B) && solve_model_init_frame{A,B}(m) &&
+      control_model_init{A}(m) ==> control_model_init{B}(m);
+*/
+/* The same forward to a later state, for a fact the caller held before a call. */
+/*@ check lemma solve_kept_result_forward{A,B}: \forall nc_model *m, nc_pose *t,
+        nc_ik_options *o, nc_ik_result r;
+      1 <= \at(m->count,A) <= 16 && solve_kept{A,B}(m,t,o) &&
+      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);
+*/
 /* The same for options with equal tolerances, as the batch's reduced-budget copies. */
 /*@ check lemma solve_converged_result_options{L}: \forall nc_model *m, nc_pose *t,
         nc_ik_options *a, nc_ik_options *b, nc_ik_result r;
@@ -7216,10 +7229,21 @@ static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
         return NC_IK_INVALID;
     /*@ loop invariant reset_count: 0 <= s <= count;
         loop invariant reset_slots: \forall integer k; 0 <= k < s ==> control_out_init(&results[k]);
+        loop invariant reset_counters: \initialized(recovered) && *recovered == 0 &&
+          (pending == \null || \initialized(pending));
         loop assigns s,results[0..count-1];
         loop variant count-s; */
     for (uint32_t s = 0; s < count; s++)
         solve_reset(&results[s]);
+    /*@ assert impl_reset_frames:
+          (m != \null ==> solve_model_init_frame{Pre,Here}((nc_model *)m) &&
+            m->count == \at(m->count,Pre)) &&
+          (target != \null ==> solve_pose_init_frame{Pre,Here}((nc_pose *)target)) &&
+          (o != \null ==> solve_options_init_frame{Pre,Here}((nc_ik_options *)o)); */
+    /*@ assert impl_reset_model: m == \null || control_model_init(m); */
+    /*@ assert impl_reset_target: target == \null || \initialized(target); */
+    /*@ assert impl_reset_options: m != \null && o != \null && 1 <= m->count <= 16 ==>
+          control_options_init(o,m->count); */
     if (!batch_valid(m, target, seeds, count, o, w))
         return NC_IK_INVALID;
     /*@ assert impl_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
@@ -7234,6 +7258,11 @@ static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
           results[k].status == NC_IK_CONVERGED ==>
             solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,
               results[k]); */
+    /*@ assert impl_counters: \initialized(recovered) && *recovered == 0 &&
+          (pending == \null || \initialized(pending)); */
+    /*@ assert impl_fast_here: \forall integer k; 0 <= k < count ==>
+          results[k].status == NC_IK_CONVERGED ==>
+            solve_converged_result((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]); */
     return batch_recover(m, target, seeds, count, o, w, results, recovered, pending, successes);
 }
 

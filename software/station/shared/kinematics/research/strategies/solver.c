@@ -467,7 +467,7 @@
       slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count,
       plain_count_same, plain_call_result, plain_call_pre, slot_budget,
       plain_budget_before, plain_budget_after, bf_count_same, bf_budget_before,
-      bf_budget_after, bf_call_pre; */
+      bf_budget_after, bf_call_pre, impl_reset_frames; */
 /* batch_plain: the earlier result slots across one call, one field at a time. */
 /*@ strategy batch_prefix:
       \tactic("Wp.unfold", \goal(g:P_batch_prefix_kept((..))), \select(g), \children(batch_prefix)),
@@ -528,7 +528,7 @@
 /*@ proof fast_done: fast_loop_done, bf_bounded, bf_others_init, fast_loop_found,
       fast_call_result, bf_others, plain_others, br_rest_init, br_rest_bounded, br_before_init,
       br_before_conv, br_rest_conv, recover_loop_done, recover_loop_found, recover_loop_open, br_call_pre, br_apart_fields,
-      slot_counters; */
+      slot_counters, impl_reset_model, impl_reset_target, impl_reset_options; */
 /* batch_recover's pending bit: the provers know no bound on a variable shift,
  * and the slot index takes only the eleven values below NC_IK_BATCH_MAX_SEEDS. */
 /*@ strategy recover_bit:
