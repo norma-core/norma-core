@@ -1605,3 +1605,14 @@
       \tactic("Wp.filter", \children(call_leaf));
 */
 /*@ proof call_peel: call_travel_1, call_travel_6, call_travel_10, call_travel_12; */
+/* The pair's initialization, kept by the loop frame (walk.pair.low and high are not in the
+ * loop assigns): each store to another field stepped over by Wp.array, each havoc peeled. */
+/*@ strategy call_frame_peel:
+      \tactic("Wp.split", \goal(a && b), \children(call_frame_peel)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e),
+        \children(call_frame_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e),
+        \children(call_frame_peel)),
+      \tactic("Wp.filter", \children(call_leaf));
+*/
+/*@ proof call_frame_peel: call_travel_2; */
