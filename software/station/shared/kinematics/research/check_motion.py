@@ -551,7 +551,7 @@ CONTROLS = {
         PAIR,
         "walk_place",
         "place_base",
-        "        pose_base(&w->links[walk->low.shape->link]);\n",
+        "    /*@ ghost\n      if (walk->low.shape->link >= 0)\n        pose_base(&w->links[walk->low.shape->link]);\n    */\n",
         "",
     ),
     "direction_flat_unbounded": (
@@ -631,7 +631,7 @@ CONTROLS = {
         PAIR,
         "walk_place",
         "place_link",
-        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n",
+        "    if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))\n        return 0;\n    /*@ ghost\n      if (walk->low.shape->link >= 0)\n        pose_base(&w->links[walk->low.shape->link]);\n    */\n",
         "",
     ),
     "walk_place_allowance_cleared": (
