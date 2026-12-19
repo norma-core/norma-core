@@ -604,6 +604,15 @@ def solver_stages():
             ),
         ),
         "result-options": (("solve_converged_result_options",), LEMMA),
+        "prefix-values": (("batch_prefix_values",), LEMMA),
+        "prefix-converged": (
+            ("batch_prefix_converged",),
+            fk.Recipe(
+                ("solver.c", "prefix_converged"),
+                timeout=20,
+                active=("solve_converged_result_same", "batch_prefix_values"),
+            ),
+        ),
         "cache-init-kept": (("fk_cache_init_kept",), LEMMA),
         "fast-step-fits": (
             ("fast_step_fits",),
@@ -674,6 +683,22 @@ LEMMA_CONTROLS = {
         "nc_solver.c",
         "      a->position_only == b->position_only &&\n      solve_converged_result(m,t,a,r)",
         "      solve_converged_result(m,t,a,r)",
+    ),
+    # Outside the prefix the two states say nothing about a slot.
+    "values_outside_prefix": (
+        "prefix-values",
+        "batch_prefix_values",
+        "nc_solver.c",
+        "      0 <= k < n && batch_prefix_kept{A,B}(r,n) ==>\n      \\at(r[k],A).status",
+        "      0 <= k && batch_prefix_kept{A,B}(r,n) ==>\n      \\at(r[k],A).status",
+    ),
+    # Without the prefix kept the slot may have changed.
+    "converged_without_prefix": (
+        "prefix-converged",
+        "batch_prefix_converged",
+        "nc_solver.c",
+        "      0 <= k < n && \\at(1 <= m->count <= 16,P) && batch_prefix_kept{A,B}(r,n) &&",
+        "      0 <= k < n && \\at(1 <= m->count <= 16,P) &&",
     ),
     # Without the stores' monotonicity the cache may be lost.
     "cache_kept_without_monotone": (
@@ -1361,7 +1386,7 @@ CONTROLS = {
 
 
 # Lemma stages stated only for the batch, whose functions are not proved.
-BATCH_STAGES = {"result-options"}
+BATCH_STAGES = {"result-options", "prefix-values", "prefix-converged"}
 
 
 def batch_reach(reached, functions):

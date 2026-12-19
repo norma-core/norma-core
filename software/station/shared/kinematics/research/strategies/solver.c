@@ -468,3 +468,38 @@
       slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count,
       plain_count_same, plain_seed, plain_call_result, plain_call_pre, slot_budget,
       plain_budget_before, plain_budget_after; */
+/* batch_plain: the earlier result slots across one call, one field at a time. */
+/*@ strategy batch_prefix:
+      \tactic("Wp.unfold", \goal(g:P_batch_prefix_kept((..))), \select(g), \children(batch_prefix)),
+      \prover("alt-ergo","cvc5","z3",20),
+      \tactic("Wp.split", \goal(g), \children(batch_prefix)),
+      \prover("alt-ergo","cvc5","z3",20);
+*/
+/*@ strategy batch_prefix_use:
+      \prover("alt-ergo","cvc5","z3",20),
+      \tactic("Wp.split", \goal(g), \children(batch_prefix_use)),
+      \tactic("Wp.unfold", \incontext(h:P_batch_prefix_kept((..))), \select(h), \children(batch_prefix_open)),
+      \prover("alt-ergo","cvc5","z3",20);
+*/
+/*@ strategy batch_prefix_open:
+      \prover("alt-ergo","cvc5","z3",20),
+      \tactic("Wp.split", \goal(g), \children(batch_prefix_open)),
+      \prover("alt-ergo","cvc5","z3",20);
+*/
+/*@ proof batch_prefix: plain_prefix; */
+/*@ proof batch_prefix_use: plain_others; */
+/* batch_prefix_converged: solve_converged_result_same at the two slot values. */
+/*@ strategy prefix_converged:
+      \tactic("Wp.lemma", \goal(P_solve_converged_result(f,i1,i2,m,t,o,b)),
+        \when(P_solve_converged_result(f,i1,i2,m,t,o,a)),
+        \param("lemma","solve_converged_result_same"), \param("P1",f), \param("P2",i1),
+        \param("P3",i2), \param("P4",m), \param("P5",t), \param("P6",o), \param("P7",a),
+        \param("P8",b), \children(prefix_converged_leaf)),
+      \prover("alt-ergo","cvc5","z3",20);
+*/
+/*@ strategy prefix_converged_leaf:
+      \prover("alt-ergo","cvc5","z3",20),
+      \tactic("Wp.split", \goal(g), \children(prefix_converged_leaf)),
+      \prover("alt-ergo","cvc5","z3",20);
+*/
+/*@ proof prefix_converged: batch_prefix_converged; */

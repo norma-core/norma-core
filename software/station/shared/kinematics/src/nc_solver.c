@@ -6350,6 +6350,46 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
  */
 #include "nc_batch.h"
 
+/* The first n result slots field by field, as solve_converged_result_same
+ * reads them: a whole-struct equality across a call's block footprint does
+ * not get past the provers. */
+/*@ predicate batch_prefix_kept{A,B}(nc_ik_result *r, integer n) =
+      \forall integer k; 0 <= k < n ==>
+        \at(r[k].status,A) == \at(r[k].status,B) &&
+        \at(r[k].iterations,A) == \at(r[k].iterations,B) &&
+        (\forall integer j; 0 <= j < 16 ==>
+          (\at(\is_finite(r[k].q[j]),A) <==> \at(\is_finite(r[k].q[j]),B)) &&
+          \at((real)r[k].q[j],A) == \at((real)r[k].q[j],B)) &&
+        (\at(\is_finite(r[k].position_error),A) <==> \at(\is_finite(r[k].position_error),B)) &&
+        \at((real)r[k].position_error,A) == \at((real)r[k].position_error,B) &&
+        (\at(\is_finite(r[k].angle_error),A) <==> \at(\is_finite(r[k].angle_error),B)) &&
+        \at((real)r[k].angle_error,A) == \at((real)r[k].angle_error,B) &&
+        (\forall integer j; 0 <= j < 16 ==>
+          (\initialized{A}(\at(&r[k].q[j],A)) ==> \initialized{B}(\at(&r[k].q[j],A)))) &&
+        (\initialized{A}(\at(&r[k].position_error,A)) ==> \initialized{B}(\at(&r[k].position_error,A))) &&
+        (\initialized{A}(\at(&r[k].angle_error,A)) ==> \initialized{B}(\at(&r[k].angle_error,A))) &&
+        (\initialized{A}(\at(&r[k].iterations,A)) ==> \initialized{B}(\at(&r[k].iterations,A))) &&
+        (\initialized{A}(\at(&r[k].status,A)) ==> \initialized{B}(\at(&r[k].status,A)));
+*/
+/* The prefix of two states as struct values. */
+/*@ check lemma batch_prefix_values{A,B}: \forall nc_ik_result *r, integer k, n;
+      0 <= k < n && batch_prefix_kept{A,B}(r,n) ==>
+      \at(r[k],A).status == \at(r[k],B).status &&
+      (\forall integer j; 0 <= j < 16 ==>
+        (\is_finite(\at(r[k],A).q[j]) <==> \is_finite(\at(r[k],B).q[j])) &&
+        (real)\at(r[k],A).q[j] == (real)\at(r[k],B).q[j]) &&
+      (\is_finite(\at(r[k],A).position_error) <==> \is_finite(\at(r[k],B).position_error)) &&
+      (real)\at(r[k],A).position_error == (real)\at(r[k],B).position_error &&
+      (\is_finite(\at(r[k],A).angle_error) <==> \is_finite(\at(r[k],B).angle_error)) &&
+      (real)\at(r[k],A).angle_error == (real)\at(r[k],B).angle_error;
+*/
+/* A converged slot stays converged across a state that keeps the prefix. */
+/*@ check lemma batch_prefix_converged{P,A,B}: \forall nc_model *m, nc_pose *t,
+        nc_ik_options *o, nc_ik_result *r, integer k, n;
+      0 <= k < n && \at(1 <= m->count <= 16,P) && batch_prefix_kept{A,B}(r,n) &&
+      solve_converged_result{P}(m,t,o,\at(r[k],A)) ==> solve_converged_result{P}(m,t,o,\at(r[k],B));
+*/
+
 /* batch_solve_impl's phases, each proved on its own: as one function the
  * provers do not finish its goals. The small helpers below are single stores
  * made calls, whose footprints the frames of the phases get past. */
@@ -6694,6 +6734,8 @@ static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
         /*@ assert plain_count_same: m->count == \at(m->count,Pre); */
         /*@ assert plain_budget_before: o->max_iterations == \at(o->max_iterations,Pre); */
         /*@ assert plain_seed: \initialized(&seeds[s][0..m->count-1]); */
+        /*@ assert plain_apart: \forall integer k, j; 0 <= k < s && 0 <= j < 16 ==>
+              \separated(&results[k].q[j], w) && \separated(&results[k].q[j], &results[s]); */
         /*@ ghost PlainCall: ; */
         successes += batch_solve_call(m, target, seeds[s], o, w, &results[s]) /*@ ghost (o) */ ==
                      NC_IK_CONVERGED;
@@ -6703,8 +6745,13 @@ static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
         /*@ assert plain_call_pre: results[s].status == NC_IK_CONVERGED ==>
               solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[s]); */
         /*@ assert plain_budget_after: o->max_iterations == \at(o->max_iterations,Pre); */
-        /*@ assert plain_others: \forall integer k; 0 <= k < s ==> results[k] == \at(results[k],PlainCall); */
-        /*@ assert plain_others_init: \forall integer k; 0 <= k < s ==> control_out_init(&results[k]); */
+        /*@ assert plain_prefix: batch_prefix_kept{PlainCall,Here}(results,s); */
+        /*@ assert plain_others: \forall integer k; 0 <= k < s ==>
+              control_out_init(&results[k]) &&
+              results[k].iterations == \at(results[k].iterations,PlainCall) &&
+              results[k].status == \at(results[k].status,PlainCall) &&
+              (results[k].status == NC_IK_CONVERGED ==>
+                solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k])); */
     }
     return batch_outcome(results, count, successes);
 }
