@@ -6692,6 +6692,7 @@ static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
               \initialized(target) && pose_quality(target) &&
               control_options_init(o,m->count) && control_options_quality(o,m->count); */
         /*@ assert plain_count_same: m->count == \at(m->count,Pre); */
+        /*@ assert plain_budget_before: o->max_iterations == \at(o->max_iterations,Pre); */
         /*@ assert plain_seed: \initialized(&seeds[s][0..m->count-1]); */
         /*@ ghost PlainCall: ; */
         successes += batch_solve_call(m, target, seeds[s], o, w, &results[s]) /*@ ghost (o) */ ==
@@ -6701,6 +6702,9 @@ static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
               solve_converged_result{PlainCall}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[s]); */
         /*@ assert plain_call_pre: results[s].status == NC_IK_CONVERGED ==>
               solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[s]); */
+        /*@ assert plain_budget_after: o->max_iterations == \at(o->max_iterations,Pre); */
+        /*@ assert plain_others: \forall integer k; 0 <= k < s ==> results[k] == \at(results[k],PlainCall); */
+        /*@ assert plain_others_init: \forall integer k; 0 <= k < s ==> control_out_init(&results[k]); */
     }
     return batch_outcome(results, count, successes);
 }
