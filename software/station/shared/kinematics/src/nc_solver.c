@@ -6863,9 +6863,10 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
         return 1;
     if (out->status == NC_IK_NO_CONVERGENCE && fast.status == NC_IK_NO_CONVERGENCE) {
         const double scale = o->position_only ? 0.0 : o->orientation_scale;
-        const double a = batch_residual(scale, fast.position_error, fast.angle_error);
-        const double b = batch_residual(scale, out->position_error, out->angle_error);
-        if (a < b)
+        /* Compared in place: WP 32 records no initialization for a local
+         * assigned from a call's double result, so a named copy cannot be read. */
+        if (batch_residual(scale, fast.position_error, fast.angle_error) <
+            batch_residual(scale, out->position_error, out->angle_error))
             batch_restore(out, &fast) /*@ ghost (m, target, o) */;
     }
     return 0;
