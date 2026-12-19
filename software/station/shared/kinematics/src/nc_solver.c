@@ -424,6 +424,7 @@ static inline int ldl_subtract(double a, double b, double *out) {
 /*@ requires o == \null || \valid(o);
     assigns *o;
     ensures o != \null ==> o->max_iterations == 256 && o->position_only == 0;
+    ensures default_initialized: o != \null ==> \initialized(o);
     ensures o != \null ==> o->position_tolerance == (double)0.003;
     ensures o != \null ==> o->angle_tolerance == (double)0.03490658503988659;
     ensures o != \null ==> o->orientation_scale == (double)0.08594366926962348;
@@ -443,6 +444,7 @@ void nc_ik_options_default(nc_ik_options *o) {
     o->damping = 1e-4;
     /*@ loop invariant 0 <= i <= 16;
         loop invariant \forall integer j; 0 <= j < i ==> o->max_step[j] == 0.25;
+        loop invariant default_loop_initialized: \initialized(o);
         loop assigns i, o->max_step[0..15];
         loop variant 16-i; */
     for (i = 0; i < NC_IK_MAX_DOF; i++)
@@ -2008,6 +2010,7 @@ static void evaluate_errors(nc_ik_workspace *w, double e0, double e1, double e2,
     ensures cost_values: \result == 1 ==> \initialized(position) && \initialized(angle) &&
         \initialized(cost) && \is_finite(*position) && 0 <= *position &&
         \is_finite(*angle) && 0 <= *angle && \is_finite(*cost) && 0 <= *cost;
+    ensures cost_bounded: \result == 1 ==> *position <= 2e50 && *angle <= 2e30;
 */
 static int evaluate_cost(const nc_ik_workspace *w, double r0, double r1, double r2, double weight,
                          double *position, double *angle, double *cost)
@@ -2060,6 +2063,7 @@ static int evaluate_cost(const nc_ik_workspace *w, double r0, double r1, double 
     ensures \result == 1 ==> \is_finite(*cost) && 0 <= *cost;
     ensures \result == 1 ==> \is_finite(*position) && 0 <= *position;
     ensures \result == 1 ==> \is_finite(*angle) && 0 <= *angle;
+    ensures evaluate_bounded: \result == 1 ==> *position <= 2e50 && *angle <= 2e30;
     ensures evaluate_linear_inputs: \result == 1 ==> search_linear_inputs(w,m->count);
     ensures evaluate_traced: \result == 1 ==> fk_endpoint_trace(m,q,&w->end);
     ensures evaluate_cache: \result == 1 ==> \initialized(&w->end) &&
@@ -2775,6 +2779,12 @@ static void solve_model_domain(const nc_model *m) {
 }
 */
 
+/* The reported errors of an open result: evaluate_cost's bounds, which keep
+ * the batch's squared residuals finite. */
+/*@ predicate solve_out_bounded{L}(nc_ik_result *out) =
+        \is_finite(out->position_error) && 0 <= out->position_error <= 2e50 &&
+        \is_finite(out->angle_error) && 0 <= out->angle_error <= 2e30;
+*/
 /*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
     requires \valid_read(target) && \initialized(target) && pose_quality(target);
     requires \valid_read(o) && control_options_init(o,m->count) &&
@@ -2794,6 +2804,8 @@ static void solve_model_domain(const nc_model *m) {
     ensures converged_status: \result == 0 || \result == 1;
     ensures converged_initialized: control_out_init(out);
     ensures converged_unchanged: \result == 0 ==> out->status == \old(out->status);
+    ensures converged_bounded: \result == 0 && \at(solve_out_bounded(out),Pre) ==>
+        solve_out_bounded(out);
     ensures converged_result: \result == 1 ==> out->status == NC_IK_CONVERGED &&
         control_q_limits(m,out->q+0,m->count) &&
         (\forall integer j; 0 <= j < m->count ==> out->q[j] == w->q[j]) &&
@@ -2980,6 +2992,8 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
     terminates \true; exits \false;
     assigns *out;
     ensures reset_out: control_out_init(out) && out->status == NC_IK_INVALID;
+    ensures reset_iterations: out->iterations == 0;
+    ensures reset_errors: out->position_error == 0 && out->angle_error == 0;
 */
 static void solve_reset(nc_ik_result *out) {
     *out = (nc_ik_result){0};
@@ -2995,7 +3009,8 @@ static void solve_reset(nc_ik_result *out) {
             double angle, double cost) =
         search_linear_inputs(w,n) &&
         \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2)) &&
-        \is_finite(position) && 0 <= position && \is_finite(angle) && 0 <= angle &&
+        \is_finite(position) && 0 <= position && position <= 2e50 &&
+        \is_finite(angle) && 0 <= angle && angle <= 2e30 &&
         \is_finite(cost) && 0 <= cost;
 */
 /* The FK trace of the current configuration, and of the trial, with the
@@ -3051,6 +3066,7 @@ typedef struct {
     ensures \result == 1 ==> \is_finite(e->cost) && 0 <= e->cost;
     ensures \result == 1 ==> \is_finite(e->position) && 0 <= e->position;
     ensures \result == 1 ==> \is_finite(e->angle) && 0 <= e->angle;
+    ensures evaluate_bounded: \result == 1 ==> e->position <= 2e50 && e->angle <= 2e30;
     ensures evaluate_linear_inputs: \result == 1 ==> search_linear_inputs(w,m->count);
     ensures evaluate_q_kept: \initialized(q+(0..m->count-1)) && control_q_limits(m,q,m->count);
     ensures evaluate_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
@@ -3061,6 +3077,9 @@ typedef struct {
         \separated(r,w) && \separated(r,e) && \separated(r,m) && control_out_init{Pre}(r) &&
         control_q_limits{Pre}(m,r->q+0,m->count) ==>
         control_out_init(r) && control_q_limits(m,r->q+0,m->count);
+    ensures evaluate_bounded_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+        \separated(r,w) && \separated(r,e) && solve_out_bounded{Pre}(r) ==>
+        solve_out_bounded(r);
 */
 static int solve_evaluate(const nc_model *m, const nc_pose *target, const double *q,
                           const nc_ik_options *o, nc_ik_workspace *w, solve_errors *e) {
@@ -3209,6 +3228,7 @@ typedef struct {
     ensures measure_status: \result == 0 || \result == 1;
     ensures measure_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures measure_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    ensures measure_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures measure_q: \result == 0 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
     ensures measure_init: \result == 0 ==> (\initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -3258,6 +3278,8 @@ static int solve_measure(const nc_model *m, const nc_pose *target, const nc_ik_o
     ensures converged_status: \result == 0 || \result == 1;
     ensures converged_initialized: control_out_init(out);
     ensures converged_unchanged: \result == 0 ==> out->status == \old(out->status);
+    ensures converged_bounded: \result == 0 && \at(solve_out_bounded(out),Pre) ==>
+        solve_out_bounded(out);
     ensures converged_result: \result == 1 ==> out->status == NC_IK_CONVERGED &&
         control_q_limits(m,out->q+0,m->count) &&
         (\forall integer j; 0 <= j < m->count ==> out->q[j] == w->q[j]) &&
@@ -3307,6 +3329,9 @@ static void solve_copy_kept(const nc_model *m, const double *q, nc_ik_result *ou
         out->position_error == s->current.position && out->angle_error == s->current.angle;
     ensures keep_initialized: \initialized(&s->best) && \initialized(&out->position_error) &&
         \initialized(&out->angle_error) && \is_finite(s->best);
+    ensures keep_bounded: \is_finite(\old(s->current.position)) &&
+        0 <= \old(s->current.position) <= 2e50 && \is_finite(\old(s->current.angle)) &&
+        0 <= \old(s->current.angle) <= 2e30 ==> solve_out_bounded(out);
     ensures keep_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
 */
 static void solve_keep(solve_state *s, nc_ik_result *out)
@@ -3322,6 +3347,7 @@ static void solve_keep(solve_state *s, nc_ik_result *out)
     terminates \true; exits \false;
     assigns (&out->iterations)[0..0];
     ensures mark_value: \initialized(&out->iterations) && out->iterations == iteration;
+    ensures mark_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures mark_out: control_out_init(out);
     ensures mark_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
 */
@@ -3367,6 +3393,7 @@ static void solve_mark(nc_ik_result *out, uint32_t iteration)
         out->q[0..15];
     ensures record_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures record_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    ensures record_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures record_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     ensures record_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -3418,6 +3445,7 @@ static void solve_record(const nc_model *m, const nc_pose *target, const nc_ik_o
     requires \separated(o+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
     requires \separated(out+(..),&__fc_errno) && \separated(s+(..),&__fc_errno);
     requires finish_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    requires finish_bounded: solve_out_bounded(out);
     requires finish_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     requires finish_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -3443,6 +3471,7 @@ static void solve_record(const nc_model *m, const nc_pose *target, const nc_ik_o
     ensures finish_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures finish_status: \result == 0 || \result == 1;
     ensures finish_out: \result == 0 ==> (control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE);
+    ensures finish_bounded: out->status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
     ensures finish_q: \result == 0 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
     ensures finish_init: \result == 0 ==> (\initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -3498,6 +3527,7 @@ static int solve_finish(const nc_model *m, const nc_pose *target, const nc_ik_op
     requires \separated(o+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
     requires \separated(out+(..),&__fc_errno) && \separated(s+(..),&__fc_errno);
     requires check_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    requires check_bounded: solve_out_bounded(out);
     requires check_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     requires check_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -3521,6 +3551,7 @@ static int solve_finish(const nc_model *m, const nc_pose *target, const nc_ik_op
     ensures check_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures check_status: \result == 0 || \result == 1;
     ensures check_out: \result == 0 ==> (control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE);
+    ensures check_bounded: out->status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
     ensures check_q: \result == 0 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
     ensures check_init: \result == 0 ==> (\initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -3598,6 +3629,7 @@ static int solve_check(const nc_model *m, const nc_pose *target, const nc_ik_opt
     assigns *w,*s;
     ensures model_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures model_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    ensures model_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures model_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     ensures model_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -3715,6 +3747,7 @@ static void solve_model(const nc_model *m, const nc_pose *target, const nc_ik_op
     ensures step_objective: \result == 0 ==> (s->use_objective == 1 ==> search_diagonal_bounded(s->diagonal+0,m->count));
     ensures step_taken: \result == 0 ==> search_step_boxed(w,m->count);
     ensures retry_out: \result == 1 ==> (control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE);
+    ensures step_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures retry_q: \result == 1 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
     ensures retry_init: \result == 1 ==> (\initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -3931,6 +3964,7 @@ static int solve_switches(const solve_state *s, int trial_valid) {
     ensures decide_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures attempt_status: \result == 0 || \result == 1;
     ensures attempt_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    ensures decide_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures attempt_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     ensures attempt_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -4042,6 +4076,7 @@ static int solve_decide(const nc_model *m, const nc_pose *target, const nc_ik_op
     ensures attempt_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures attempt_status: \result == 0 || \result == 1;
     ensures attempt_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    ensures attempt_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures attempt_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     ensures attempt_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
         \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
@@ -4077,6 +4112,7 @@ static int solve_attempt(const nc_model *m, const nc_pose *target, const nc_ik_o
     assigns (&out->status)[0..0];
     ensures fail_status: \initialized(&out->status) && out->status == NC_IK_NUMERIC;
     ensures fail_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures fail_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures fail_out: \initialized{Pre}(&m->count) && control_out_init{Pre}(out) &&
         control_q_limits{Pre}((nc_model *)m,out->q+0,m->count) ==>
         control_out_init(out) && control_q_limits((nc_model *)m,out->q+0,m->count) &&
@@ -4117,6 +4153,7 @@ static void solve_fail(nc_ik_result *out)
     requires iterate_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count);
     requires iterate_best: \is_finite(s->best);
+    requires iterate_bounded: solve_out_bounded(out);
     requires iterate_last: last == 0 || last == 1;
     requires iterate_traced: s->evaluate_current == 0 ==> search_traced(m,w);
     terminates \true; exits \false;
@@ -4141,6 +4178,7 @@ static void solve_fail(nc_ik_result *out)
     ensures iterate_diagonal: \result == 0 ==> (s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count));
     ensures iterate_best: \result == 0 ==> (\is_finite(s->best));
+    ensures iterate_bounded: out->status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
     ensures iterate_continue: \result == 0 ==> last == 0;
     ensures iterate_traced: \result == 0 ==> (s->evaluate_current == 0 ==> search_traced(m,w));
     ensures iterate_stop: \result == 1 ==> control_out_init(out) &&
@@ -4195,6 +4233,7 @@ static int solve_iterate(const nc_model *m, const nc_pose *target, const nc_ik_o
     assigns *out;
     ensures reset_out: control_out_init(out) && out->status == NC_IK_INVALID;
     ensures reset_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    ensures reset_bounded: solve_out_bounded(out);
 */
 static void solve_reset_q(nc_ik_result *out)
 /*@ ghost (const nc_model *m, const nc_ik_workspace *w) */ {
@@ -4301,6 +4340,12 @@ static void solve_begin(solve_state *s, nc_ik_result *out, double damping)
     ensures solve_converged_pose: \result == NC_IK_CONVERGED ==>
         solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error);    ensures solve_converged_result: \result == NC_IK_CONVERGED ==>
         solve_converged_result{Pre}(m,target,o,*out);
+    ensures solve_result_initialized: out != \null ==> control_out_init(out);
+    ensures solve_inputs_kept: m != \null && target != \null && o != \null ==>
+        solve_kept{Pre,Post}(m,target,o);
+    ensures solve_errors_bounded: \result == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
+    ensures solve_iterations: out != \null ==>
+        out->iterations == 0 || (o != \null && out->iterations <= \old(o->max_iterations));
 */
 nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double seed[NC_IK_MAX_DOF],
                          const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out) {
@@ -4333,6 +4378,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             control_options_quality(o,m->count),Pre) &&
             (\forall integer j; 0 <= j < \at(m->count,Pre) ==> \at(\is_finite(seed[j]),Pre));
         loop invariant solve_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+        loop invariant solve_out_bounded: solve_out_bounded(out);
         loop invariant solve_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
         loop invariant solve_init: \initialized(&s.damping) && \initialized(&s.current.position) &&
             \initialized(&s.current.angle) && \initialized(&s.current.cost) && \initialized(&s.best) &&
@@ -5665,6 +5711,7 @@ static void chan_normalize(const nc_model *m, double q[NC_IK_MAX_DOF]) {
         \initialized(&e->angle) && \initialized(&e->cost) &&
         \is_finite(e->position) && 0 <= e->position && \is_finite(e->angle) && 0 <= e->angle &&
         \is_finite(e->cost) && 0 <= e->cost;
+    ensures fast_evaluate_bounded: \result == 1 ==> e->position <= 2e50 && e->angle <= 2e30;
     ensures fast_evaluate_q: \initialized(q+(0..m->count-1)) && control_q_domain(q,m->count);
     ensures fast_evaluate_ready: \result == 1 ==> search_linear_inputs(w,m->count) &&
         \initialized(&w->end) && fk_cache_initialized(w,m->count);
@@ -5674,6 +5721,9 @@ static void chan_normalize(const nc_model *m, double q[NC_IK_MAX_DOF]) {
         control_q_limits{Pre}(m,r->q+0,m->count) ==>
         control_out_init(r) && control_q_limits(m,r->q+0,m->count) &&
         r->status == \at(r->status,Pre) && r->iterations == \at(r->iterations,Pre);
+    ensures fast_evaluate_bounded_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+        \separated(r,w) && \separated(r,e) && solve_out_bounded{Pre}(r) ==>
+        solve_out_bounded(r);
 */
 static int fast_evaluate(const nc_model *m, const nc_pose *target, const double *q,
                          const nc_ik_options *o, nc_ik_workspace *w, solve_errors *e) {
@@ -5697,6 +5747,7 @@ static int fast_evaluate(const nc_model *m, const nc_pose *target, const double 
     assigns w->q[0..m->count-1],out->q[0..m->count-1];
     ensures seed_status: \result == 0 || \result == 1;
     ensures seed_initialized: control_out_init(out);
+    ensures seed_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures seed_ready: \result == 1 ==> \initialized(w->q+(0..m->count-1)) &&
         control_q_limits(m,w->q+0,m->count) && control_q_limits(m,out->q+0,m->count);
 */
@@ -5748,6 +5799,8 @@ static int fast_domain(const nc_model *m, const nc_ik_workspace *w) {
     terminates \true; exits \false;
     assigns out->q[0..15],(&out->position_error)[0..0],(&out->angle_error)[0..0];
     ensures record_initialized: control_out_init(out);
+    ensures record_bounded: \is_finite(position) && 0 <= position <= 2e50 &&
+        \is_finite(angle) && 0 <= angle <= 2e30 ==> solve_out_bounded(out);
     ensures record_limits: control_q_limits(m,out->q+0,m->count);
     ensures record_counts: out->status == \old(out->status) &&
         out->iterations == \old(out->iterations);
@@ -5858,6 +5911,8 @@ static void fast_converge(const nc_model *m, const nc_pose *target, const nc_ik_
         fk_cache_initialized(w,m->count);
     ensures accept_finished: \result == 1 ==> out->status == NC_IK_NO_CONVERGENCE ||
         out->status == NC_IK_NUMERIC || out->status == NC_IK_CONVERGED;
+    ensures accept_bounded: \at(solve_out_bounded(out),Pre) &&
+        out->status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
     ensures accept_converged: out->status == NC_IK_CONVERGED ==>
         solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out);
     ensures accept_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
@@ -5868,6 +5923,7 @@ static int fast_accept(const nc_model *m, const nc_pose *target, const nc_ik_opt
     /*@ assert accept_normalized_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert accept_normalized_out: control_out_init(out) &&
           control_q_limits(m,out->q+0,m->count); */
+    /*@ assert accept_normalized_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out); */
     if (!nc_configuration_valid(m, w->q))
         return 1;
     /*@ assert accept_valid_q: \initialized(w->q+(0..m->count-1)) &&
@@ -5886,6 +5942,7 @@ static int fast_accept(const nc_model *m, const nc_pose *target, const nc_ik_opt
     }
     /*@ assert accept_evaluated_out: control_out_init(out) &&
           control_q_limits(m,out->q+0,m->count); */
+    /*@ assert accept_evaluated_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out); */
     /*@ assert accept_evaluated_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert accept_evaluated_limits: control_q_limits(m,w->q+0,m->count); */
     /*@ assert accept_evaluated_q: control_q_domain(w->q+0,m->count); */
@@ -5923,6 +5980,7 @@ static int fast_accept(const nc_model *m, const nc_pose *target, const nc_ik_opt
     /*@ assert accept_rejected_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert accept_rejected_out: control_out_init(out) &&
           control_q_limits(m,out->q+0,m->count); */
+    /*@ assert accept_rejected_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out); */
     return 0;
 }
 
@@ -5971,6 +6029,7 @@ static int advance_chan(const nc_model *m, const nc_ik_options *o, nc_ik_workspa
     ensures advance_status: \result == 0 || \result == 1;
     ensures advance_initialized: \initialized(w->q+(0..m->count-1));
     ensures advance_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures advance_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures advance_result_frame: control_out_init(out) &&
         control_q_limits((nc_model *)m,out->q+0,m->count) &&
         out->status == \old(out->status) && out->iterations == \old(out->iterations);
@@ -6018,6 +6077,7 @@ static int fast_advance(const nc_model *m, const nc_ik_options *o, nc_ik_workspa
     assigns (&out->status)[0..0];
     ensures open_status: \initialized(&out->status) && out->status == NC_IK_NO_CONVERGENCE;
     ensures open_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures open_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures open_out: \initialized{Pre}(&m->count) && control_out_init{Pre}(out) &&
         control_q_limits{Pre}((nc_model *)m,out->q+0,m->count) ==>
         control_out_init(out) && control_q_limits((nc_model *)m,out->q+0,m->count) &&
@@ -6041,6 +6101,7 @@ static void fast_open(nc_ik_result *out)
     assigns best[0..0];
     ensures fast_keep_value: \initialized(best) && \is_finite(*best) && 0 <= *best;
     ensures fast_keep_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures fast_keep_bounded: \at(solve_out_bounded(out),Pre) ==> solve_out_bounded(out);
     ensures fast_keep_out: m->count <= 16 && control_out_init{Pre}(out) &&
         control_q_limits{Pre}((nc_model *)m,out->q+0,m->count) ==>
         control_out_init(out) && control_q_limits((nc_model *)m,out->q+0,m->count) &&
@@ -6087,6 +6148,8 @@ static void fast_keep(double *best, double value)
         out->status == NC_IK_NUMERIC || out->status == NC_IK_CONVERGED;
     ensures step_converged: out->status == NC_IK_CONVERGED ==>
         solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out);
+    ensures fast_step_bounded: \at(solve_out_bounded(out),Pre) &&
+        out->status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
 */
 static int fast_step(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                      nc_ik_workspace *w, nc_ik_result *out, double *best, uint32_t iteration) {
@@ -6204,6 +6267,11 @@ static int fast_step(const nc_model *m, const nc_pose *target, const nc_ik_optio
         (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance);
     ensures fast_converged_result: \result == NC_IK_CONVERGED ==>
         solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out);
+    ensures fast_inputs_kept: m != \null && target != \null && o != \null ==>
+        solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures fast_errors_bounded: \result == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
+    ensures fast_iterations: out != \null ==>
+        out->iterations == 0 || (o != \null && out->iterations <= \old(o->max_iterations));
 */
 static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
                                      const double seed[NC_IK_MAX_DOF], const nc_ik_options *o,
@@ -6220,6 +6288,7 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
           \initialized(target) && pose_quality(target) && control_options_init(o,m->count) &&
           control_options_quality(o,m->count); */
     solve_reset(out);
+    /*@ assert fast_reset_bounded: solve_out_bounded(out); */
     if (!valid)
         return out->status;
     /*@ assert fast_checked_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
@@ -6236,6 +6305,7 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
         loop invariant fast_loop_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE &&
             control_q_limits(m,out->q+0,m->count);
         loop invariant fast_loop_q: \initialized(w->q+(0..m->count-1));
+        loop invariant fast_loop_bounded: solve_out_bounded(out);
         loop invariant fast_loop_best: \initialized(&best) && \is_finite(best) && 0 <= best;
         loop assigns iteration,best,*out,*w;
         loop variant o->max_iterations-iteration; */
@@ -6272,90 +6342,197 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
  */
 #include "nc_batch.h"
 
-static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
-                                     const double seeds[][NC_IK_MAX_DOF], uint32_t count,
-                                     const nc_ik_options *o, nc_ik_workspace *w,
-                                     nc_ik_result *results, uint32_t *recovered,
-                                     uint32_t *pending) {
+/* batch_solve_impl's phases, each proved on its own: as one function the
+ * provers do not finish its goals. The small helpers below are single stores
+ * made calls, whose footprints the frames of the phases get past. */
+static void batch_zero(uint32_t *p) {
+    if (p)
+        *p = 0;
+}
+
+static void batch_count(uint32_t *recovered) {
+    (*recovered)++;
+}
+
+static void batch_mark(uint32_t *pending, uint32_t bit) {
     if (pending)
-        *pending = 0;
-    if (!recovered)
-        return NC_IK_INVALID;
-    *recovered = 0;
-    if (!results || count == 0 || count > NC_IK_BATCH_MAX_SEEDS)
-        return NC_IK_INVALID;
-    for (uint32_t s = 0; s < count; s++) {
-        results[s] = (nc_ik_result){0};
-        results[s].status = NC_IK_INVALID;
-    }
+        *pending |= bit;
+}
+
+/* A field added to nc_ik_options needs its line in batch_options_copy; the
+ * array below has a negative size until the field list here is updated. */
+typedef char batch_options_fields[sizeof(nc_ik_options) == sizeof(struct {
+                                      uint32_t a;
+                                      double b, c, d, e, f[NC_IK_MAX_DOF];
+                                      int g;
+                                  })
+                                      ? 1
+                                      : -1];
+
+/* Only the model's joint count of step limits is copied: no reader of the
+ * options looks past it, and the caller's options need not be initialized
+ * past it either. */
+static void batch_options_copy(const nc_ik_options *o, nc_ik_options *copy, uint32_t max_iterations,
+                               uint32_t count) {
+    copy->max_iterations = max_iterations;
+    copy->position_tolerance = o->position_tolerance;
+    copy->angle_tolerance = o->angle_tolerance;
+    copy->orientation_scale = o->orientation_scale;
+    copy->damping = o->damping;
+    copy->position_only = o->position_only;
+    for (uint32_t j = 0; j < count; j++)
+        copy->max_step[j] = o->max_step[j];
+}
+
+static void batch_spend(nc_ik_result *out, uint32_t spent) {
+    out->iterations += spent;
+}
+
+/* The fast result back in place, with the recovered attempt's update count. */
+static void batch_restore(nc_ik_result *out, const nc_ik_result *fast) {
+    for (uint32_t j = 0; j < NC_IK_MAX_DOF; j++)
+        out->q[j] = fast->q[j];
+    out->position_error = fast->position_error;
+    out->angle_error = fast->angle_error;
+    out->status = fast->status;
+}
+
+/* The recovery's solve, as a call of its own: the caller's options are not
+ * the ones solved with, and their frame across the solve is stated where the
+ * context is this call alone. */
+static nc_ik_status batch_solve_call(const nc_model *m, const nc_pose *target,
+                                     const double seed[NC_IK_MAX_DOF], const nc_ik_options *options,
+                                     nc_ik_workspace *w, nc_ik_result *out) {
+    return nc_ik_solve(m, target, seed, options, w, out);
+}
+
+/* The same for the fast pass. */
+static nc_ik_status batch_fast_call(const nc_model *m, const nc_pose *target,
+                                    const double seed[NC_IK_MAX_DOF], const nc_ik_options *options,
+                                    nc_ik_workspace *w, nc_ik_result *out) {
+    return nc_ik_solve_fast(m, target, seed, options, w, out);
+}
+
+static int batch_valid(const nc_model *m, const nc_pose *target,
+                       const double seeds[][NC_IK_MAX_DOF], uint32_t count, const nc_ik_options *o,
+                       const nc_ik_workspace *w) {
     if (!w || !seeds || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
-        return NC_IK_INVALID;
+        return 0;
     for (uint32_t s = 0; s < count; s++)
         for (uint32_t j = 0; j < m->count; j++)
             if (!isfinite(seeds[s][j]))
-                return NC_IK_INVALID;
-    uint32_t successes = 0;
-    /* The geometric full-pose phase is an optional search policy. Keep the
-   * bounded policy for constrained/position-only chains and small budgets;
-   * these do not have a qualified recovery reserve for the fast phase. */
+                return 0;
+    return 1;
+}
+
+/* The geometric full-pose phase is an optional search policy. Keep the
+ * bounded policy for constrained/position-only chains and small budgets;
+ * these do not have a qualified recovery reserve for the fast phase. */
+static int batch_fast_eligible(const nc_model *m, const nc_ik_options *o) {
     int fast_eligible = !o->position_only && o->max_iterations >= 64;
     for (uint32_t j = 0; j < m->count; j++)
         fast_eligible = fast_eligible && m->joints[j].kind == NC_REVOLUTE &&
                         m->joints[j].lower < m->joints[j].upper;
-    if (!fast_eligible) {
-        for (uint32_t s = 0; s < count; s++)
-            successes += nc_ik_solve(m, target, seeds[s], o, w, &results[s]) == NC_IK_CONVERGED;
-        if (successes != 0)
-            return NC_IK_CONVERGED;
-        for (uint32_t s = 0; s < count; s++)
-            if (results[s].status == NC_IK_NUMERIC)
-                return NC_IK_NUMERIC;
-        return NC_IK_NO_CONVERGENCE;
-    }
-    nc_ik_options fast_options = *o;
-    fast_options.max_iterations = o->max_iterations / 4;
-    if (fast_options.max_iterations > 32)
-        fast_options.max_iterations = 32;
-    for (uint32_t s = 0; s < count; s++)
-        successes +=
-            nc_ik_solve_fast(m, target, seeds[s], &fast_options, w, &results[s]) == NC_IK_CONVERGED;
-    const int recover_all = successes == 0;
-    for (uint32_t s = 0; s < count; s++) {
-        const nc_ik_result fast = results[s];
-        if (!recover_all && fast.status != NC_IK_NUMERIC) {
-            if (pending)
-                *pending |= UINT32_C(1) << s;
-            continue;
-        }
-        if (fast.iterations >= o->max_iterations)
-            continue;
-        nc_ik_options remaining = *o;
-        remaining.max_iterations -= fast.iterations;
-        (*recovered)++;
-        nc_ik_solve(m, target, seeds[s], &remaining, w, &results[s]);
-        results[s].iterations += fast.iterations;
-        if (results[s].status == NC_IK_CONVERGED) {
-            successes++;
-        } else if (results[s].status == NC_IK_NO_CONVERGENCE &&
-                   fast.status == NC_IK_NO_CONVERGENCE) {
-            const double scale = o->position_only ? 0.0 : o->orientation_scale;
-            const double a = fast.position_error * fast.position_error +
-                             scale * scale * fast.angle_error * fast.angle_error;
-            const double b = results[s].position_error * results[s].position_error +
-                             scale * scale * results[s].angle_error * results[s].angle_error;
-            if (a < b) {
-                const uint32_t iterations = results[s].iterations;
-                results[s] = fast;
-                results[s].iterations = iterations;
-            }
-        }
-    }
+    return fast_eligible;
+}
+
+static nc_ik_status batch_outcome(const nc_ik_result *results, uint32_t count, uint32_t successes) {
     if (successes != 0)
         return NC_IK_CONVERGED;
     for (uint32_t s = 0; s < count; s++)
         if (results[s].status == NC_IK_NUMERIC)
             return NC_IK_NUMERIC;
     return NC_IK_NO_CONVERGENCE;
+}
+
+static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
+                                const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                                const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results) {
+    uint32_t successes = 0;
+    for (uint32_t s = 0; s < count; s++)
+        successes += batch_solve_call(m, target, seeds[s], o, w, &results[s]) == NC_IK_CONVERGED;
+    return batch_outcome(results, count, successes);
+}
+
+static uint32_t batch_fast(const nc_model *m, const nc_pose *target,
+                           const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                           const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results) {
+    uint32_t successes = 0;
+    uint32_t budget = o->max_iterations / 4;
+    if (budget > 32)
+        budget = 32;
+    nc_ik_options fast_options;
+    batch_options_copy(o, &fast_options, budget, m->count);
+    for (uint32_t s = 0; s < count; s++)
+        successes +=
+            batch_fast_call(m, target, seeds[s], &fast_options, w, &results[s]) == NC_IK_CONVERGED;
+    return successes;
+}
+
+static double batch_residual(double scale, double position, double angle) {
+    return position * position + scale * scale * angle * angle;
+}
+
+/* One slot after the fast pass. Returns 1 when its recovery converged. */
+static int batch_recover_slot(const nc_model *m, const nc_pose *target,
+                              const double seed[NC_IK_MAX_DOF], const nc_ik_options *o,
+                              nc_ik_workspace *w, nc_ik_result *out, int recover_all, uint32_t bit,
+                              uint32_t *recovered, uint32_t *pending) {
+    const nc_ik_result fast = *out;
+    if (!recover_all && fast.status != NC_IK_NUMERIC) {
+        batch_mark(pending, bit);
+        return 0;
+    }
+    if (fast.iterations >= o->max_iterations)
+        return 0;
+    batch_count(recovered);
+    nc_ik_options remaining;
+    batch_options_copy(o, &remaining, o->max_iterations - fast.iterations, m->count);
+    batch_solve_call(m, target, seed, &remaining, w, out);
+    batch_spend(out, fast.iterations);
+    if (out->status == NC_IK_CONVERGED)
+        return 1;
+    if (out->status == NC_IK_NO_CONVERGENCE && fast.status == NC_IK_NO_CONVERGENCE) {
+        const double scale = o->position_only ? 0.0 : o->orientation_scale;
+        const double a = batch_residual(scale, fast.position_error, fast.angle_error);
+        const double b = batch_residual(scale, out->position_error, out->angle_error);
+        if (a < b)
+            batch_restore(out, &fast);
+    }
+    return 0;
+}
+
+static nc_ik_status batch_recover(const nc_model *m, const nc_pose *target,
+                                  const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                                  const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results,
+                                  uint32_t *recovered, uint32_t *pending, uint32_t successes) {
+    const int recover_all = successes == 0;
+    for (uint32_t s = 0; s < count; s++)
+        successes +=
+            (uint32_t)batch_recover_slot(m, target, seeds[s], o, w, &results[s], recover_all,
+                                         UINT32_C(1) << s, recovered, pending);
+    return batch_outcome(results, count, successes);
+}
+
+static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
+                                     const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                                     const nc_ik_options *o, nc_ik_workspace *w,
+                                     nc_ik_result *results, uint32_t *recovered,
+                                     uint32_t *pending) {
+    batch_zero(pending);
+    if (!recovered)
+        return NC_IK_INVALID;
+    batch_zero(recovered);
+    if (!results || count == 0 || count > NC_IK_BATCH_MAX_SEEDS)
+        return NC_IK_INVALID;
+    for (uint32_t s = 0; s < count; s++)
+        solve_reset(&results[s]);
+    if (!batch_valid(m, target, seeds, count, o, w))
+        return NC_IK_INVALID;
+    if (!batch_fast_eligible(m, o))
+        return batch_plain(m, target, seeds, count, o, w, results);
+    const uint32_t successes = batch_fast(m, target, seeds, count, o, w, results);
+    return batch_recover(m, target, seeds, count, o, w, results, recovered, pending, successes);
 }
 
 nc_ik_status nc_ik_solve_batch(const nc_model *m, const nc_pose *target,
@@ -6413,9 +6590,9 @@ nc_ik_status nc_ik_batch_continue(const nc_model *m, const nc_pose *target,
         const uint32_t bit = UINT32_C(1) << s;
         if (!(state->pending_mask & bit))
             continue;
-        nc_ik_options remaining = *o;
         const uint32_t spent = state->spent[s];
-        remaining.max_iterations -= spent;
+        nc_ik_options remaining;
+        batch_options_copy(o, &remaining, o->max_iterations - spent, m->count);
         nc_ik_solve(m, target, seeds[s], &remaining, w, &results[s]);
         results[s].iterations += spent;
         state->spent[s] = results[s].iterations;
