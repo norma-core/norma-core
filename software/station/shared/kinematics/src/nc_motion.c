@@ -3989,7 +3989,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
           walk.high.shape == motion_high{Pre}((nc_shape*)a,(nc_shape*)b) &&
           walk.pair.low == walk.low.shape && walk.pair.high == walk.high.shape &&
           walk.low.shape->link < walk.high.shape->link;
-        loop invariant walk_shape_init: \initialized(&walk.low.shape) && \initialized(&walk.high.shape);
+        loop invariant walk_shape_init: \initialized(&walk.low.shape) && \initialized(&walk.high.shape) &&
+          \initialized(&walk.pair.low) && \initialized(&walk.pair.high);
         loop invariant walk_first: first == 0 || first == 1;
         loop invariant walk_start: first == 1 ==> walk.s == 0 && walk.contact == 0 &&
           out->contacts == \at(out->contacts,Pre);
@@ -4174,6 +4175,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             walk.pair.radius = radius;
             /*@ assert call_travel_1: \valid(&walk.pair) && \valid_read(walk.pair.low) &&
                   \valid_read(walk.pair.high); */
+            /*@ assert call_travel_2: \initialized(&walk.pair.low) &&
+                  \initialized(&walk.pair.high) && \initialized(&walk.pair.radius); */
             /*@ assert call_travel_6:
                   -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */
             /*@ assert call_travel_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15)); */
