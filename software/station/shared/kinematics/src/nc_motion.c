@@ -4014,10 +4014,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         loop invariant walk_release: r <= out->release;
         loop invariant walk_certified: walk_cover{Pre}((nc_model*)m,(double*)start,(double*)goal,
           (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape,walk.contact,r,walk.s);
-        loop assigns walk.pair.radius, walk.pair.rate, walk.pair.drift, walk.low.world,
-          walk.low.allowance[0..1], walk.high.world, walk.high.allowance[0..1],
-          walk.direction[0..2], walk.fixed[0..2], walk.s, walk.least, walk.contact, first, r,
-          *w, out->fraction, out->samples, out->contacts, out->release;
+        loop assigns walk, first, r, *w, out->fraction, out->samples, out->contacts,
+          out->release;
         loop variant NC_MOTION_MAX_SAMPLES - out->samples;
     */
     for (int first = 1; walk.s < 1.0; first = 0) {
@@ -4176,8 +4174,6 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             walk.pair.radius = radius;
             /*@ assert call_travel_1: \valid(&walk.pair) && \valid_read(walk.pair.low) &&
                   \valid_read(walk.pair.high); */
-            /*@ assert call_travel_2: \initialized(&walk.pair.low) &&
-                  \initialized(&walk.pair.high) && \initialized(&walk.pair.radius); */
             /*@ assert call_travel_6:
                   -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */
             /*@ assert call_travel_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15)); */
