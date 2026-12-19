@@ -1585,4 +1585,5 @@
       \prover("alt-ergo","cvc5",60),
       \prover("alt-ergo","cvc5",180);
 */
-/*@ proof call_d: iter_d_apart, call_direction_d; */
+/*@ proof call_d: iter_d_apart, call_direction_d, call_link_in, call_base_in,
+      call_direction_base; */

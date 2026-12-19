@@ -3841,6 +3841,28 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
   }
 */
 
+/* One link's rotation cells readable in a valid workspace, in a context of its own. A
+ * world-fixed shape's link -1 needs none, and taking it here keeps the call off a branch,
+ * which would double every path of check_pair after it. */
+/*@ ghost
+  /@ requires link_valid_in: \valid(w) && j < 16;
+     assigns \nothing;
+     ensures link_valid_out: j >= 0 ==> \valid_read(&w->links[j].r[0]+(0..8)); @/
+  void link_valid(nc_ik_workspace *w, int j) {
+  }
+*/
+
+/* walk_direction's base from the cells walk_place ensures and the validity check_pair
+ * holds for the workspace throughout, in a context of its own. */
+/*@ ghost
+  /@ requires base_in: b == \null || (walk_base_cells(b) && \valid_read(b+(0..8)) &&
+       \separated(b+(0..8),&__fc_errno));
+     assigns \nothing;
+     ensures base_out: walk_base(b); @/
+  void base_valid(double *b) {
+  }
+*/
+
 /* walk_direction's direction in the flat form that pair_gap requires, in a context of its
  * own: check_pair's context reads it back past the call's havoc of d. */
 /*@ ghost
@@ -4124,6 +4146,13 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               motion_output(&walk.high,&walk.direction[0]); */
         /*@ assert walk_d_apart: motion_apart(&walk.low,&d[0]) && motion_apart(&walk.high,&d[0]); */
         base = walk.low.shape->link < 0 ? NULL : w->links[walk.low.shape->link].r;
+        /*@ assert call_link_in: walk.low.shape->link < 16; */
+        /*@ ghost link_valid(w, walk.low.shape->link); */
+        /*@ assert call_base_in: base == \null || (walk_base_cells((double*)base) &&
+              \valid_read(base+(0..8)) && \separated(base+(0..8),&__fc_errno)); */
+        /*@ ghost base_valid((double*)base); */
+        /*@ assert call_direction_base: walk_base((double*)base) &&
+              \separated(base+(0..8),&walk); */
         /*@ assert call_gap_slots: motion_slot(&walk.low,&sum) && motion_slot(&walk.high,&sum) &&
               motion_slot(&walk.low,&radius) && motion_slot(&walk.high,&radius); */
         /*@ assert call_gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
