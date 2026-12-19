@@ -7303,6 +7303,19 @@ nc_ik_status nc_ik_batch_begin(const nc_model *m, const nc_pose *target,
     return status;
 }
 
+/* One pending slot of nc_ik_batch_continue, kept apart so that the provers see
+ * this solve and its stores without the caller's validation and loop context. */
+static void batch_continue_slot(const nc_model *m, const nc_pose *target,
+                                const double seed[NC_IK_MAX_DOF], const nc_ik_options *o,
+                                nc_ik_workspace *w, nc_ik_result *out, uint32_t *spent) {
+    nc_ik_options remaining;
+    batch_options_copy(o, &remaining, o->max_iterations - *spent,
+                       m->count) /*@ ghost (m, target) */;
+    batch_solve_call(m, target, seed, &remaining, w, out) /*@ ghost (o) */;
+    batch_spend(out, *spent) /*@ ghost (m, target, o) */;
+    *spent = out->iterations;
+}
+
 nc_ik_status nc_ik_batch_continue(const nc_model *m, const nc_pose *target,
                                   const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                                   const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results,
@@ -7330,13 +7343,7 @@ nc_ik_status nc_ik_batch_continue(const nc_model *m, const nc_pose *target,
         const uint32_t bit = UINT32_C(1) << s;
         if (!(state->pending_mask & bit))
             continue;
-        const uint32_t spent = state->spent[s];
-        nc_ik_options remaining;
-        batch_options_copy(o, &remaining, o->max_iterations - spent,
-                           m->count) /*@ ghost (m, target) */;
-        nc_ik_solve(m, target, seeds[s], &remaining, w, &results[s]);
-        results[s].iterations += spent;
-        state->spent[s] = results[s].iterations;
+        batch_continue_slot(m, target, seeds[s], o, w, &results[s], &state->spent[s]);
         state->pending_mask &= ~bit;
         (*recovered)++;
     }
