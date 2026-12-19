@@ -575,8 +575,8 @@ CONTROLS = {
         MOTION,
         "link_valid",
         "link_valid_out",
-        "  /@ requires link_valid_in: \\valid(w) && 0 <= j < 16;\n",
-        "  /@ requires link_valid_in: \\valid(w) && 0 <= j;\n",
+        "  /@ requires link_valid_in: \\valid(w) && j < 16;\n",
+        "  /@ requires link_valid_in: \\valid(w);\n",
     ),
     "direction_flat_unbounded": (
         MOTION_SOURCE,

@@ -3841,11 +3841,13 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
   }
 */
 
-/* One link's rotation cells readable in a valid workspace, in a context of its own. */
+/* One link's rotation cells readable in a valid workspace, in a context of its own. A
+ * world-fixed shape's link -1 needs none, and taking it here keeps the call off a branch,
+ * which would double every path of check_pair after it. */
 /*@ ghost
-  /@ requires link_valid_in: \valid(w) && 0 <= j < 16;
+  /@ requires link_valid_in: \valid(w) && j < 16;
      assigns \nothing;
-     ensures link_valid_out: \valid_read(&w->links[j].r[0]+(0..8)); @/
+     ensures link_valid_out: j >= 0 ==> \valid_read(&w->links[j].r[0]+(0..8)); @/
   void link_valid(nc_ik_workspace *w, int j) {
   }
 */
@@ -4144,11 +4146,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               motion_output(&walk.high,&walk.direction[0]); */
         /*@ assert walk_d_apart: motion_apart(&walk.low,&d[0]) && motion_apart(&walk.high,&d[0]); */
         base = walk.low.shape->link < 0 ? NULL : w->links[walk.low.shape->link].r;
-        /*@ assert call_link_in: walk.low.shape->link >= 0 ==> walk.low.shape->link < 16; */
-        /*@ ghost
-          if (walk.low.shape->link >= 0)
-            link_valid(w, walk.low.shape->link);
-        */
+        /*@ assert call_link_in: walk.low.shape->link < 16; */
+        /*@ ghost link_valid(w, walk.low.shape->link); */
         /*@ assert call_base_in: base == \null || (walk_base_cells((double*)base) &&
               \valid_read(base+(0..8)) && \separated(base+(0..8),&__fc_errno)); */
         /*@ ghost base_valid((double*)base); */
