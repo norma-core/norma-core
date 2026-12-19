@@ -5,11 +5,11 @@ nc_ik_solve_fast and at the helpers in HELPERS, ghost calls included, and must
 equal the plan below exactly. HELPERS are the Jacobian, normal-equation and
 normalization parts of the fast path and small public wrappers.
 
-The batch functions (the four nc_ik_*batch* entries, batch_solve_impl and every
-batch_* helper) carry contracts that are stated, NOT proved: they are not
-roots, no proved function calls them, and no proved function's recipe uses
-a batch lemma stage (BATCH_STAGES). The run fails if the call closure reaches
-any of them or a recipe activates one of those stages.
+The batch functions (the nc_ik_*batch* entries, batch_solve_impl and every
+batch_* helper) carry contracts that this replay does NOT prove (check_batch.py
+replays them): they are not roots, no proved function calls them, and no proved
+function's recipe uses a batch lemma stage (BATCH_STAGES). The run fails if the
+call closure reaches any of them or a recipe activates one of those stages.
 
 The forward kinematics part reuses the stages and recipes of
 check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
@@ -645,6 +645,9 @@ def solver_stages():
         "rest-bounded": (("batch_rest_bounded",), LEMMA),
         "rest-init": (("batch_rest_init",), LEMMA),
         "rest-counts": (("batch_rest_counts",), LEMMA),
+        "rest-trans": (("batch_rest_trans",), LEMMA),
+        "rest-sub": (("batch_rest_sub",), LEMMA),
+        "mask-clear": (("batch_mask_clear",), LEMMA),
         "rest-converged": (
             ("batch_rest_converged",),
             fk.Recipe(
@@ -747,6 +750,30 @@ LEMMA_CONTROLS = {
         "nc_solver.c",
         "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) && control_out_init{A}(r+k) ==>",
         "      lo <= k < n && control_out_init{A}(r+k) ==>",
+    ),
+    # Outside the range the rest says nothing.
+    "sub_outside": (
+        "rest-sub",
+        "batch_rest_sub",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==> batch_rest_kept{A,B}(r,k,k+1);",
+        "      lo <= k <= n && batch_rest_kept{A,B}(r,lo,n) ==> batch_rest_kept{A,B}(r,k,k+1);",
+    ),
+    # The cleared slot's own bit does change.
+    "mask_same_slot": (
+        "mask-clear",
+        "batch_mask_clear",
+        "nc_solver.c",
+        "      0 <= x <= 4294967295 && 0 <= s <= 10 && 0 <= k <= 10 && s != k ==>",
+        "      0 <= x <= 4294967295 && 0 <= s <= 10 && 0 <= k <= 10 ==>",
+    ),
+    # Without the second step the end state is unrelated to the middle one.
+    "trans_second_dropped": (
+        "rest-trans",
+        "batch_rest_trans",
+        "nc_solver.c",
+        "      batch_rest_kept{A,B}(r,lo,n) && batch_rest_kept{B,C}(r,lo,n) ==> batch_rest_kept{A,C}(r,lo,n);",
+        "      batch_rest_kept{A,B}(r,lo,n) ==> batch_rest_kept{A,C}(r,lo,n);",
     ),
     # Below lo the rest says nothing about a slot's counts.
     "counts_below_rest": (
@@ -1508,6 +1535,9 @@ BATCH_STAGES = {
     "rest-bounded",
     "rest-init",
     "rest-counts",
+    "rest-trans",
+    "mask-clear",
+    "rest-sub",
     "rest-converged",
     "kept-result-forward",
     "batch-model-init",

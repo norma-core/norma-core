@@ -452,6 +452,21 @@
 /* nc_ik_solve_fast's step: its frames across each call, with the wrappers'
  * strategy; the rest of the step needs only the provers, and the frame
  * strategies' unfolding of its large context does not finish. */
+/* nc_ik_batch_continue: its loop stores state fields one by one after the slot
+ * call, and the provers do not see past a read through those stores or through
+ * the call's assigns: each read is split (Wp.array, Wp.havoc on the call's
+ * 1- and 20-cell assigns) before the full prover attempt. */
+/*@ strategy cont_plain:
+      \prover("alt-ergo",5),
+      \tactic("Wp.array", \ingoal(e:m[k[v]][q]), \select(e), \children(cont_plain)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(memcpy(m,a,u,a,20),b,v,b,754)[q]), \select(e), \children(cont_plain)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,20)[q]), \select(e), \children(cont_plain)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(cont_plain)),
+      \tactic("Wp.split", \goal(g), \children(cont_plain)),
+      \prover("alt-ergo","cvc5","z3",90);
+*/
+/* batch_options_copy's later max_step entries across this entry's store. */
+/*@ proof cont_plain: copy_loop_rest; */
 /*@ strategy fast_plain:
       \prover("alt-ergo","z3","cvc5",20);
 */
@@ -467,7 +482,9 @@
       slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count,
       plain_count_same, plain_call_result, plain_call_pre, slot_budget,
       plain_budget_before, plain_budget_after, bf_count_same, bf_budget_before,
-      bf_budget_after, bf_call_pre, impl_reset_frames; */
+      bf_budget_after, bf_call_pre, impl_reset_frames, begin_slots, begin_fields,
+      begin_zero_kept, cont_kept, cs_before_kept, cs_call_kept, cs_count_same, cs_seed,
+      cs_budget, cs_result, cs_spend_kept, cs_kept, cont_call_kept; */
 /* batch_plain: the earlier result slots across one call, one field at a time. */
 /*@ strategy batch_prefix:
       \tactic("Wp.unfold", \goal(g:P_batch_prefix_kept((..))), \select(g), \children(batch_prefix)),
@@ -491,7 +508,7 @@
  * counters' single cells); the loop's own stores are never peeled, so each
  * read meets its counterpart before the deeper chain. The is_finite directions
  * whose call-side read sits in a hypothesis are not peeled and take up to 24 s
- * at load 7-8; 90 s keeps 3x at load 10. */
+ * at load 7-8 (31 s in nc_ik_batch_continue); 100 s keeps 3x. */
 /*@ strategy recover_rest:
       \tactic("Wp.unfold", \goal(g:P_batch_rest_kept((..))), \select(g), \children(recover_rest)),
       \tactic("Wp.unfold", \goal(g:P_batch_prefix_kept((..))), \select(g), \children(recover_rest)),
@@ -499,9 +516,37 @@
       \tactic("Wp.havoc", \ingoal(e:memcpy(memcpy(m,a,u,a,20),b,v,b,754)[q]), \select(e), \children(recover_rest)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,20)[q]), \select(e), \children(recover_rest)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(recover_rest)),
+      \prover("alt-ergo","cvc5","z3",100);
+*/
+/*@ proof recover_rest: br_rest_kept, br_before_kept, cont_call_others; */
+/* nc_ik_batch_continue: the other slots from the loop body to its end. The
+ * goal and the call step are unfolded, so each field chains through one
+ * instance at the goal's slot, and each read through a store is split into the
+ * stored address and the others (Wp.array); cont_apart_fields refutes the first. */
+/*@ strategy rest_chain:
+      \tactic("Wp.unfold", \goal(g:P_batch_rest_kept((..))), \select(g), \children(rest_chain)),
+      \tactic("Wp.unfold", \incontext(h:P_batch_rest_kept((..))), \select(h), \children(rest_chain)),
+      \tactic("Wp.split", \goal(g), \children(rest_chain)),
+      \tactic("Wp.array", \ingoal(e:m[k[v]][q]), \select(e), \children(rest_chain)),
       \prover("alt-ergo","cvc5","z3",90);
 */
-/*@ proof recover_rest: br_rest_kept, br_before_kept; */
+/*@ proof rest_chain: cont_others, continue_invalid, cont_rest_entry, cont_store_slot; */
+/* nc_ik_batch_continue's mask and counter stores: the frames of the model,
+ * pose and options are unfolded and each read through a store is split. */
+/*@ strategy kept_stores:
+      \tactic("Wp.unfold", \ingoal(P_solve_kept((..))), \children(kept_stores)),
+      \tactic("Wp.unfold", \ingoal(P_solve_model_frame((..))), \children(kept_stores)),
+      \tactic("Wp.unfold", \ingoal(P_solve_pose_frame((..))), \children(kept_stores)),
+      \tactic("Wp.unfold", \ingoal(P_solve_options_frame((..))), \children(kept_stores)),
+      \tactic("Wp.unfold", \ingoal(P_solve_model_init_frame((..))), \children(kept_stores)),
+      \tactic("Wp.unfold", \ingoal(P_solve_pose_init_frame((..))), \children(kept_stores)),
+      \tactic("Wp.unfold", \ingoal(P_solve_options_init_frame((..))), \children(kept_stores)),
+      \tactic("Wp.unfold", \ingoal(P_solve_int_frame((..))), \children(kept_stores)),
+      \tactic("Wp.split", \goal(g), \children(kept_stores)),
+      \tactic("Wp.array", \ingoal(e:m[k[v]][q]), \select(e), \children(kept_stores)),
+      \prover("alt-ergo","cvc5","z3",30);
+*/
+/*@ proof kept_stores: cont_store_kept; */
 /*@ proof batch_prefix_use: bf_others_counts; */
 /* batch_prefix_converged: solve_converged_result_same at the two slot values. */
 /*@ strategy prefix_converged:
@@ -528,18 +573,26 @@
 /*@ proof fast_done: fast_loop_done, bf_bounded, bf_others_init, fast_loop_found,
       fast_call_result, bf_others, plain_others, br_rest_init, br_rest_bounded, br_before_init,
       br_before_conv, br_rest_conv, recover_loop_done, recover_loop_found, recover_loop_open, br_call_pre, br_apart_fields,
-      slot_counters, impl_reset_model, impl_reset_target, impl_reset_options; */
+      slot_counters, impl_reset_model, impl_reset_target, impl_reset_options, begin_call_pre,
+      cont_inputs, cont_slots_init, cont_done, cont_rest, cont_apart_fields, continue_kept_slots,
+      cont_slot_open, cont_slot_done, cont_end_kept, cont_end_slot; */
+/* nc_ik_batch_continue's earlier and later slots at the end of a pass: two
+ * lemma steps per slot; these take up to 39 s at load 7-8. */
+/*@ strategy cont_long:
+      \prover("alt-ergo","z3","cvc5",120);
+*/
+/*@ proof cont_long: cont_end_before, cont_end_rest; */
 /* batch_recover's pending bit: the provers know no bound on a variable shift,
- * and the slot index takes only the eleven values below NC_IK_BATCH_MAX_SEEDS. */
+ * and the slot index and the count take only the values 0 to NC_IK_BATCH_MAX_SEEDS. */
 /*@ strategy recover_bit:
-      \tactic("Wp.range", \ingoal(lsl(1,x)), \select(x), \param("inf",0), \param("sup",10),
+      \tactic("Wp.range", \ingoal(lsl(1,x)), \select(x), \param("inf",0), \param("sup",11),
         \children(recover_bit_leaf)),
       \prover("alt-ergo","z3","cvc5",10);
 */
 /*@ strategy recover_bit_leaf:
       \prover("alt-ergo","z3","cvc5",10);
 */
-/*@ proof recover_bit: br_bit; */
+/*@ proof recover_bit: br_bit, cont_count_bit, check_bit, cont_bit; */
 /* The seed row read across the options copy and the earlier calls: peel the
  * stores first; one SMT call on the whole read runs past 90 s. */
 /*@ strategy batch_seed:
@@ -547,4 +600,4 @@
       \tactic("Wp.split", \goal(g), \children(batch_seed)),
       \prover("alt-ergo","z3","cvc5",60);
 */
-/*@ proof batch_seed: bf_seed, plain_seed, br_seed, slot_call_counters; */
+/*@ proof batch_seed: bf_seed, plain_seed, br_seed, slot_call_counters, cont_seed; */
