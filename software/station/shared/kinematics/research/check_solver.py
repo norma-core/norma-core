@@ -6,8 +6,10 @@ equal the plan below exactly. HELPERS are the Jacobian, normal-equation and
 normalization parts of the fast path and small public wrappers.
 
 The batch functions (the four nc_ik_*batch* entries, batch_solve_impl and every
-batch_* helper) are NOT proved here. The run fails if the call closure reaches
-any of them, so no proved function calls one or uses its contract.
+batch_* helper) carry contracts that are stated, NOT proved: they are not
+roots, no proved function calls them, and no proved function's recipe uses
+a batch lemma stage (BATCH_STAGES). The run fails if the call closure reaches
+any of them or a recipe activates one of those stages.
 
 The forward kinematics part reuses the stages and recipes of
 check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
@@ -601,6 +603,7 @@ def solver_stages():
                 ),
             ),
         ),
+        "result-options": (("solve_converged_result_options",), LEMMA),
         "cache-init-kept": (("fk_cache_init_kept",), LEMMA),
         "fast-step-fits": (
             ("fast_step_fits",),
@@ -663,6 +666,14 @@ LEMMA_CONTROLS = {
         "nc_solver.c",
         "      \\is_finite(q) && -1e6 <= q <= 1e6 && \\is_finite(s) ==>",
         "      \\is_finite(q) && \\is_finite(s) ==>",
+    ),
+    # Options that differ in position_only differ in the angle bound.
+    "options_without_flag": (
+        "result-options",
+        "solve_converged_result_options",
+        "nc_solver.c",
+        "      a->position_only == b->position_only &&\n      solve_converged_result(m,t,a,r)",
+        "      solve_converged_result(m,t,a,r)",
     ),
     # Without the stores' monotonicity the cache may be lost.
     "cache_kept_without_monotone": (
@@ -987,8 +998,10 @@ def solver_plan():
 # first assertion the mutation falsifies: WP assumes earlier assertions when it
 # proves later ones, so a later one would still prove.
 CONTROLS = {
-    # Without the whole-struct reset, position_only and the padding stay unset;
-    # the ensures follows from the loop invariant, so the invariant is aimed at.
+    # Without the whole-struct reset, position_only and the padding stay unset.
+    # default_initialized is not the target: Qed derives it from the loop
+    # invariant default_loop_initialized at loop exit without a prover, so
+    # only the invariant's establishment can fail.
     "default_unreset": (
         "nc_ik_options_default",
         "default_loop_initialized",
@@ -1347,9 +1360,18 @@ CONTROLS = {
 }
 
 
-def batch_reach(reached):
-    """Batch functions in the call closure; none may be there."""
-    return sorted(name for name in reached if "batch" in name)
+# Lemma stages stated only for the batch, whose functions are not proved.
+BATCH_STAGES = {"result-options"}
+
+
+def batch_reach(reached, functions):
+    """Batch functions in the closure, and batch stages a proved recipe uses."""
+    names = sorted(name for name in reached if "batch" in name)
+    stages = sorted(
+        {stage for recipe in functions.values() for stage in recipe.active}
+        & BATCH_STAGES
+    )
+    return names, stages
 
 
 def call_closure(args, build):
@@ -1568,9 +1590,11 @@ def main():
     stages = {**stages, **solver_stages()}
     functions = {**fk.function_plan(forward_lemmas), **solver_plan()}
     reached = call_closure(args, build)
-    batch = batch_reach(reached)
-    if batch:
-        raise ValueError(f"The proved functions reach batch functions: {batch}")
+    batch_names, batch_stages = batch_reach(reached, functions)
+    if batch_names or batch_stages:
+        raise ValueError(
+            f"Proved functions reach unproved batch contracts: {batch_names} {batch_stages}"
+        )
     functions = {name: recipe for name, recipe in functions.items() if name in reached}
     missing = reached - {*functions, *EXTERNAL}
     if missing:

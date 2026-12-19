@@ -459,4 +459,10 @@
       fast_recorded_kept, fast_accepted_kept, fast_open_kept, fast_stuck_kept,
       fast_advanced_kept, advance_kept, advance_stepped_kept, advance_loop_kept,
       fast_checked_kept, fast_seeded_kept, fast_kept, fast_stepped_kept,
-      solve_inputs_kept, fast_inputs_kept; */
+      plain_kept, plain_call_kept, fast_loop_kept, fast_call_kept, recover_loop_kept,
+      impl_kept, impl_fast_kept, batch_fast_kept, solve_inputs_kept, fast_inputs_kept,
+      slot_before_kept, slot_call_kept, slot_count_kept, batch_count_kept, batch_mark_kept, batch_copy_kept,
+      spend_kept, restore_kept, copy_fields_kept, restore_loop_kept, call_kept, call_caller_kept,
+      fast_wrap_kept, fast_wrap_caller_kept, plain_done, plain_found, fast_loop_options,
+      fast_loop_done, fast_loop_found, recover_loop_done, recover_loop_rest, recover_loop_found,
+      slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count; */

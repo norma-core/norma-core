@@ -1030,6 +1030,14 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
       1 <= \at(m->count,B) <= 16 && solve_kept{B,A}(m,t,o) &&
       solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);
 */
+/* The same for options with equal tolerances, as the batch's reduced-budget copies. */
+/*@ check lemma solve_converged_result_options{L}: \forall nc_model *m, nc_pose *t,
+        nc_ik_options *a, nc_ik_options *b, nc_ik_result r;
+      (real)a->position_tolerance == (real)b->position_tolerance &&
+      (real)a->angle_tolerance == (real)b->angle_tolerance &&
+      a->position_only == b->position_only &&
+      solve_converged_result(m,t,a,r) ==> solve_converged_result(m,t,b,r);
+*/
 /*@ ghost
 /@ requires fk_trace_identity(before);
    requires fk_trace_step(before,origin,kind,(real)a,(real)b,(real)c,(real)q,after);
@@ -6345,16 +6353,50 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
 /* batch_solve_impl's phases, each proved on its own: as one function the
  * provers do not finish its goals. The small helpers below are single stores
  * made calls, whose footprints the frames of the phases get past. */
+/*@ ghost
+/@ requires \valid_read(r) && control_out_init(r);
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures out_whole: \initialized(r);
+@/
+static void batch_out_whole(nc_ik_result *r) {}
+*/
+
+/*@ requires p == \null || \valid(p);
+    terminates \true; exits \false;
+    assigns p[0..0];
+    ensures zero_value: p != \null ==> \initialized(p) && *p == 0;
+*/
 static void batch_zero(uint32_t *p) {
     if (p)
         *p = 0;
 }
 
-static void batch_count(uint32_t *recovered) {
+/*@ requires \valid(recovered) && \initialized(recovered) &&
+        *recovered < NC_IK_BATCH_MAX_SEEDS;
+    requires \separated(recovered,m) && \separated(recovered,target) && \separated(recovered,o);
+    requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    terminates \true; exits \false;
+    assigns recovered[0..0];
+    ensures count_value: \initialized(recovered) && *recovered == \old(*recovered) + 1;
+    ensures batch_count_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static void batch_count(uint32_t *recovered)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
     (*recovered)++;
 }
 
-static void batch_mark(uint32_t *pending, uint32_t bit) {
+/*@ requires pending == \null || (\valid(pending) && \initialized(pending));
+    requires pending != \null ==>
+        \separated(pending,m) && \separated(pending,target) && \separated(pending,o);
+    requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    terminates \true; exits \false;
+    assigns pending[0..0];
+    ensures mark_initialized: pending != \null ==> \initialized(pending);
+    ensures batch_mark_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static void batch_mark(uint32_t *pending, uint32_t bit)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
     if (pending)
         *pending |= bit;
 }
@@ -6371,25 +6413,85 @@ typedef char batch_options_fields[sizeof(nc_ik_options) == sizeof(struct {
 
 /* Only the model's joint count of step limits is copied: no reader of the
  * options looks past it, and the caller's options need not be initialized
- * past it either. */
+ * past it either. For a step limit that is not finite batch_copy_rest promises
+ * nothing, since IEEE equality fails on NaN; every caller's options satisfy
+ * control_options_quality, which makes each limit it reads finite. */
+/*@ requires \valid_read(o) && \valid(copy) && \separated(o,copy);
+    requires count <= 16 && control_options_init(o,count);
+    requires \separated(copy,m) && \separated(copy,target);
+    requires \valid_read(m) && \valid_read(target);
+    terminates \true; exits \false;
+    assigns copy[0..0];
+    ensures batch_copy_members: control_options_init(copy,count);
+    ensures batch_copy_values: copy->max_iterations == max_iterations &&
+        copy->position_tolerance == o->position_tolerance &&
+        copy->angle_tolerance == o->angle_tolerance && copy->position_only == o->position_only;
+    ensures batch_copy_rest: copy->orientation_scale == o->orientation_scale &&
+        copy->damping == o->damping &&
+        \forall integer k; 0 <= k < count ==>
+            \is_finite(o->max_step[k]) ==> copy->max_step[k] == o->max_step[k];
+    ensures batch_copy_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
 static void batch_options_copy(const nc_ik_options *o, nc_ik_options *copy, uint32_t max_iterations,
-                               uint32_t count) {
+                               uint32_t count)
+/*@ ghost (const nc_model *m, const nc_pose *target) */ {
     copy->max_iterations = max_iterations;
     copy->position_tolerance = o->position_tolerance;
     copy->angle_tolerance = o->angle_tolerance;
     copy->orientation_scale = o->orientation_scale;
     copy->damping = o->damping;
     copy->position_only = o->position_only;
+    /*@ assert copy_fields_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ loop invariant copy_loop_count: 0 <= j <= count;
+        loop invariant copy_loop_members: control_options_init(copy,j);
+        loop invariant copy_loop_values: copy->max_iterations == max_iterations &&
+          copy->position_tolerance == o->position_tolerance &&
+          copy->angle_tolerance == o->angle_tolerance && copy->position_only == o->position_only;
+        loop invariant copy_loop_rest: copy->orientation_scale == o->orientation_scale &&
+          copy->damping == o->damping &&
+          \forall integer k; 0 <= k < j ==>
+            \is_finite(o->max_step[k]) ==> copy->max_step[k] == o->max_step[k];
+        loop assigns j,copy->max_step[0..15];
+        loop variant count-j; */
     for (uint32_t j = 0; j < count; j++)
         copy->max_step[j] = o->max_step[j];
 }
 
-static void batch_spend(nc_ik_result *out, uint32_t spent) {
+/*@ requires \valid(out) && \initialized(&out->iterations) &&
+        out->iterations + spent <= NC_IK_MAX_ITERATIONS;
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    terminates \true; exits \false;
+    assigns (&out->iterations)[0..0];
+    ensures spend_value: \initialized(&out->iterations) &&
+        out->iterations == \old(out->iterations) + spent;
+    ensures spend_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static void batch_spend(nc_ik_result *out, uint32_t spent)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
     out->iterations += spent;
 }
 
 /* The fast result back in place, with the recovered attempt's update count. */
-static void batch_restore(nc_ik_result *out, const nc_ik_result *fast) {
+/*@ requires \valid(out) && \valid_read(fast) && \separated(out,fast);
+    requires \initialized(fast) && \initialized(&out->iterations);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    terminates \true; exits \false;
+    assigns out[0..0];
+    ensures restore_value: control_out_init(out) && out->status == fast->status &&
+        out->iterations == \old(out->iterations);
+    ensures restore_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static void batch_restore(nc_ik_result *out, const nc_ik_result *fast)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
+    /*@ loop invariant restore_loop_count: 0 <= j <= 16;
+        loop invariant restore_loop_q: \initialized(out->q+(0..j-1));
+        loop invariant restore_loop_iterations: \initialized(&out->iterations) &&
+          out->iterations == \at(out->iterations,Pre);
+        loop invariant restore_loop_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+        loop assigns j,out->q[0..15];
+        loop variant 16-j; */
     for (uint32_t j = 0; j < NC_IK_MAX_DOF; j++)
         out->q[j] = fast->q[j];
     out->position_error = fast->position_error;
@@ -6400,25 +6502,98 @@ static void batch_restore(nc_ik_result *out, const nc_ik_result *fast) {
 /* The recovery's solve, as a call of its own: the caller's options are not
  * the ones solved with, and their frame across the solve is stated where the
  * context is this call alone. */
+/*@ requires \valid_read(m) && control_model_init(m) && 1 <= m->count <= 16;
+    requires \valid_read(target) && \initialized(target);
+    requires \valid_read(options) && control_options_init(options,m->count);
+    requires \valid_read(seed+(0..15)) && \initialized(seed+(0..m->count-1));
+    requires \valid(w) && \valid(out) && \valid_read(o);
+    requires \separated(w,out) && \separated(w,m) && \separated(w,target) &&
+        \separated(w,options) && \separated(w,seed+(0..15)) && \separated(w,o);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,options) &&
+        \separated(out,seed+(0..15)) && \separated(out,o);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno) &&
+        \separated(options+(..),&__fc_errno) && \separated(seed+(..),&__fc_errno) &&
+        \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns out[0..0],w[0..0];
+    ensures call_status: \initialized(&out->status) && out->status == \result;
+    ensures call_result: \result == NC_IK_CONVERGED ==>
+        solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)options,*out);
+    ensures call_initialized: control_out_init(out);
+    ensures call_bounded: \result == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
+    ensures call_iterations: out->iterations <= \old(options->max_iterations);
+    ensures call_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)options);
+    ensures call_caller_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
 static nc_ik_status batch_solve_call(const nc_model *m, const nc_pose *target,
                                      const double seed[NC_IK_MAX_DOF], const nc_ik_options *options,
-                                     nc_ik_workspace *w, nc_ik_result *out) {
+                                     nc_ik_workspace *w, nc_ik_result *out)
+/*@ ghost (const nc_ik_options *o) */ {
     return nc_ik_solve(m, target, seed, options, w, out);
 }
 
 /* The same for the fast pass. */
+/*@ requires \valid_read(m) && control_model_init(m) && 1 <= m->count <= 16;
+    requires \valid_read(target) && \initialized(target);
+    requires \valid_read(options) && control_options_init(options,m->count);
+    requires \valid_read(seed+(0..15)) && \initialized(seed+(0..m->count-1));
+    requires \valid(w) && \valid(out) && \valid_read(o);
+    requires \separated(w,out) && \separated(w,m) && \separated(w,target) &&
+        \separated(w,options) && \separated(w,seed+(0..15)) && \separated(w,o);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,options) &&
+        \separated(out,seed+(0..15)) && \separated(out,o);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno) &&
+        \separated(options+(..),&__fc_errno) && \separated(seed+(..),&__fc_errno) &&
+        \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns out[0..0],w[0..0];
+    ensures fast_wrap_status: \initialized(&out->status) && out->status == \result;
+    ensures fast_wrap_result: \result == NC_IK_CONVERGED ==>
+        solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)options,*out);
+    ensures fast_wrap_initialized: control_out_init(out);
+    ensures fast_wrap_bounded: \result == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out);
+    ensures fast_wrap_iterations: out->iterations <= \old(options->max_iterations);
+    ensures fast_wrap_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)options);
+    ensures fast_wrap_caller_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
 static nc_ik_status batch_fast_call(const nc_model *m, const nc_pose *target,
                                     const double seed[NC_IK_MAX_DOF], const nc_ik_options *options,
-                                    nc_ik_workspace *w, nc_ik_result *out) {
+                                    nc_ik_workspace *w, nc_ik_result *out)
+/*@ ghost (const nc_ik_options *o) */ {
     return nc_ik_solve_fast(m, target, seed, options, w, out);
 }
 
+/*@ requires m == \null || (\valid_read(m) && control_model_init(m));
+    requires target == \null || (\valid_read(target) && \initialized(target));
+    requires o == \null || \valid_read(o);
+    requires m != \null && o != \null && 1 <= m->count <= 16 ==> control_options_init(o,m->count);
+    requires 1 <= count <= NC_IK_BATCH_MAX_SEEDS;
+    requires seeds != \null ==> \valid_read(seeds+(0..count-1)) &&
+        (m != \null && 1 <= m->count <= 16 ==> \forall integer s; 0 <= s < count ==>
+            \initialized(&seeds[s][0..m->count-1]));
+    requires (m == \null || \separated(m+(..),&__fc_errno)) &&
+        (target == \null || \separated(target+(..),&__fc_errno)) &&
+        (o == \null || \separated(o+(..),&__fc_errno)) &&
+        (seeds == \null || \separated(seeds+(..),&__fc_errno));
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures valid_status: \result == 0 || \result == 1;
+    ensures valid_inputs: \result == 1 ==> w != \null && seeds != \null && m != \null &&
+        target != \null && o != \null && model_quality(m) && pose_quality(target) &&
+        control_options_quality(o,m->count);
+*/
 static int batch_valid(const nc_model *m, const nc_pose *target,
                        const double seeds[][NC_IK_MAX_DOF], uint32_t count, const nc_ik_options *o,
                        const nc_ik_workspace *w) {
     if (!w || !seeds || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
         return 0;
+    /*@ loop invariant valid_rows: 0 <= s <= count;
+        loop assigns s;
+        loop variant count-s; */
     for (uint32_t s = 0; s < count; s++)
+        /*@ loop invariant valid_row: 0 <= j <= m->count;
+            loop assigns j;
+            loop variant m->count-j; */
         for (uint32_t j = 0; j < m->count; j++)
             if (!isfinite(seeds[s][j]))
                 return 0;
@@ -6428,32 +6603,129 @@ static int batch_valid(const nc_model *m, const nc_pose *target,
 /* The geometric full-pose phase is an optional search policy. Keep the
  * bounded policy for constrained/position-only chains and small budgets;
  * these do not have a qualified recovery reserve for the fast phase. */
+/*@ requires \valid_read(m) && control_model_init(m) && 1 <= m->count <= 16;
+    requires \valid_read(o) && control_options_init(o,m->count);
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures eligible_status: \result == 0 || \result == 1;
+*/
 static int batch_fast_eligible(const nc_model *m, const nc_ik_options *o) {
     int fast_eligible = !o->position_only && o->max_iterations >= 64;
+    /*@ loop invariant eligible_count: 0 <= j <= m->count;
+        loop invariant eligible_flag: fast_eligible == 0 || fast_eligible == 1;
+        loop assigns j,fast_eligible;
+        loop variant m->count-j; */
     for (uint32_t j = 0; j < m->count; j++)
         fast_eligible = fast_eligible && m->joints[j].kind == NC_REVOLUTE &&
                         m->joints[j].lower < m->joints[j].upper;
     return fast_eligible;
 }
 
+/*@ requires 1 <= count <= NC_IK_BATCH_MAX_SEEDS && \valid_read(results+(0..count-1));
+    requires \forall integer s; 0 <= s < count ==> \initialized(&results[s].status);
+    requires outcome_found: successes != 0 ==>
+        \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures outcome_status: \result == NC_IK_CONVERGED || \result == NC_IK_NO_CONVERGENCE ||
+        \result == NC_IK_NUMERIC;
+    ensures outcome_converged: \result == NC_IK_CONVERGED ==>
+        \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED;
+*/
 static nc_ik_status batch_outcome(const nc_ik_result *results, uint32_t count, uint32_t successes) {
     if (successes != 0)
         return NC_IK_CONVERGED;
+    /*@ loop invariant outcome_scan: 0 <= s <= count;
+        loop assigns s;
+        loop variant count-s; */
     for (uint32_t s = 0; s < count; s++)
         if (results[s].status == NC_IK_NUMERIC)
             return NC_IK_NUMERIC;
     return NC_IK_NO_CONVERGENCE;
 }
 
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno) &&
+        \separated(o+(..),&__fc_errno);
+    requires 1 <= count <= NC_IK_BATCH_MAX_SEEDS;
+    requires \valid_read(seeds+(0..count-1)) && \separated(seeds+(..),&__fc_errno);
+    requires \forall integer s; 0 <= s < count ==> \initialized(&seeds[s][0..m->count-1]);
+    requires \valid(w) && \valid(results+(0..count-1));
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) &&
+        \separated(w,seeds+(0..count-1)) && \separated(w+(..),&__fc_errno);
+    requires \separated(results+(0..count-1),w) && \separated(results+(0..count-1),m) &&
+        \separated(results+(0..count-1),target) && \separated(results+(0..count-1),o) &&
+        \separated(results+(0..count-1),seeds+(0..count-1)) &&
+        \separated(results+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns w[0..0],results[0..count-1];
+    ensures plain_status: \result == NC_IK_CONVERGED || \result == NC_IK_NO_CONVERGENCE ||
+        \result == NC_IK_NUMERIC;
+    ensures plain_slots: \forall integer k; 0 <= k < count ==>
+            control_out_init(&results[k]) && results[k].iterations <= o->max_iterations &&
+            (results[k].status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]));
+    ensures plain_converged: \result == NC_IK_CONVERGED ==>
+        \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED;
+    ensures plain_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
 static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
                                 const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                                 const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results) {
     uint32_t successes = 0;
-    for (uint32_t s = 0; s < count; s++)
-        successes += batch_solve_call(m, target, seeds[s], o, w, &results[s]) == NC_IK_CONVERGED;
+    /*@ loop invariant plain_count: 0 <= s <= count && successes <= s;
+        loop invariant plain_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+        loop invariant plain_done: \forall integer k; 0 <= k < s ==>
+            control_out_init(&results[k]) && results[k].iterations <= o->max_iterations &&
+            (results[k].status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]));
+        loop invariant plain_found: successes != 0 ==>
+            \exists integer k; 0 <= k < s && results[k].status == NC_IK_CONVERGED;
+        loop assigns s,successes,w[0..0],results[0..count-1];
+        loop variant count-s; */
+    for (uint32_t s = 0; s < count; s++) {
+        /*@ assert plain_inputs: control_model_init(m) && model_quality(m) &&
+              \initialized(target) && pose_quality(target) &&
+              control_options_init(o,m->count) && control_options_quality(o,m->count); */
+        /*@ ghost PlainCall: ; */
+        successes += batch_solve_call(m, target, seeds[s], o, w, &results[s]) /*@ ghost (o) */ ==
+                     NC_IK_CONVERGED;
+        /*@ assert plain_call_kept: solve_kept{PlainCall,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    }
     return batch_outcome(results, count, successes);
 }
 
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno) &&
+        \separated(o+(..),&__fc_errno);
+    requires 1 <= count <= NC_IK_BATCH_MAX_SEEDS;
+    requires \valid_read(seeds+(0..count-1)) && \separated(seeds+(..),&__fc_errno);
+    requires \forall integer s; 0 <= s < count ==> \initialized(&seeds[s][0..m->count-1]);
+    requires \valid(w) && \valid(results+(0..count-1));
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) &&
+        \separated(w,seeds+(0..count-1)) && \separated(w+(..),&__fc_errno);
+    requires \separated(results+(0..count-1),w) && \separated(results+(0..count-1),m) &&
+        \separated(results+(0..count-1),target) && \separated(results+(0..count-1),o) &&
+        \separated(results+(0..count-1),seeds+(0..count-1)) &&
+        \separated(results+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns w[0..0],results[0..count-1];
+    ensures fast_count: \result <= count;
+    ensures fast_slots: \forall integer k; 0 <= k < count ==>
+            control_out_init(&results[k]) && results[k].iterations < o->max_iterations &&
+            (results[k].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[k])) &&
+            (results[k].status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]));
+    ensures fast_found: \result != 0 ==>
+        \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED;
+    ensures batch_fast_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
 static uint32_t batch_fast(const nc_model *m, const nc_pose *target,
                            const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                            const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results) {
@@ -6462,34 +6734,131 @@ static uint32_t batch_fast(const nc_model *m, const nc_pose *target,
     if (budget > 32)
         budget = 32;
     nc_ik_options fast_options;
-    batch_options_copy(o, &fast_options, budget, m->count);
-    for (uint32_t s = 0; s < count; s++)
+    batch_options_copy(o, &fast_options, budget, m->count) /*@ ghost (m, target) */;
+    /*@ assert fast_options_copy: control_options_init(&fast_options,m->count) &&
+          fast_options.max_iterations < o->max_iterations &&
+          fast_options.position_tolerance == o->position_tolerance &&
+          fast_options.angle_tolerance == o->angle_tolerance &&
+          fast_options.position_only == o->position_only; */
+    /*@ loop invariant fast_loop_count: 0 <= s <= count && successes <= s;
+        loop invariant fast_loop_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+        loop invariant fast_loop_options: control_options_init(&fast_options,m->count) &&
+          fast_options.max_iterations < o->max_iterations &&
+          fast_options.position_tolerance == o->position_tolerance &&
+          fast_options.angle_tolerance == o->angle_tolerance &&
+          fast_options.position_only == o->position_only;
+        loop invariant fast_loop_done: \forall integer k; 0 <= k < s ==>
+            control_out_init(&results[k]) && results[k].iterations < o->max_iterations &&
+            (results[k].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[k])) &&
+            (results[k].status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]));
+        loop invariant fast_loop_found: successes != 0 ==>
+            \exists integer k; 0 <= k < s && results[k].status == NC_IK_CONVERGED;
+        loop assigns s,successes,w[0..0],results[0..count-1];
+        loop variant count-s; */
+    for (uint32_t s = 0; s < count; s++) {
+        /*@ assert fast_call_inputs: control_model_init(m) && model_quality(m) &&
+              \initialized(target) && pose_quality(target); */
+        /*@ ghost FastCall: ; */
         successes +=
-            batch_fast_call(m, target, seeds[s], &fast_options, w, &results[s]) == NC_IK_CONVERGED;
+            batch_fast_call(m, target, seeds[s], &fast_options, w, &results[s]) /*@ ghost (o) */ ==
+            NC_IK_CONVERGED;
+        /*@ assert fast_call_kept: solve_kept{FastCall,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert fast_call_result: results[s].status == NC_IK_CONVERGED ==>
+              solve_converged_result{FastCall}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,
+                results[s]); */
+    }
     return successes;
 }
 
+/*@ requires \is_finite(scale) && 0 <= scale <= 1e6;
+    requires \is_finite(position) && 0 <= position <= 2e50;
+    requires \is_finite(angle) && 0 <= angle <= 2e30;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures residual_finite: \is_finite(\result);
+*/
 static double batch_residual(double scale, double position, double angle) {
     return position * position + scale * scale * angle * angle;
 }
 
 /* One slot after the fast pass. Returns 1 when its recovery converged. */
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno) &&
+        \separated(o+(..),&__fc_errno);
+    requires \valid_read(seed+(0..15)) && \initialized(seed+(0..m->count-1)) &&
+        \separated(seed+(..),&__fc_errno);
+    requires \valid(w) && \valid(out) && \valid(recovered) && \initialized(recovered);
+    requires pending == \null || (\valid(pending) && \initialized(pending));
+    requires slot_fast: control_out_init(out) && out->iterations < o->max_iterations &&
+        (out->status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(out));
+    requires slot_count: *recovered < NC_IK_BATCH_MAX_SEEDS;
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) &&
+        \separated(w,seed+(0..15)) && \separated(w,out) && \separated(w,recovered) &&
+        \separated(w+(..),&__fc_errno);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o) &&
+        \separated(out,seed+(0..15)) && \separated(out,recovered) &&
+        \separated(out+(..),&__fc_errno);
+    requires \separated(recovered,m) && \separated(recovered,target) &&
+        \separated(recovered,o) && \separated(recovered,seed+(0..15)) &&
+        \separated(recovered,&__fc_errno);
+    requires pending != \null ==> \separated(pending,m) && \separated(pending,target) &&
+        \separated(pending,o) && \separated(pending,seed+(0..15)) && \separated(pending,w) &&
+        \separated(pending,out) && \separated(pending,recovered) &&
+        \separated(pending,&__fc_errno);
+    terminates \true; exits \false;
+    assigns w[0..0],out[0..0],recovered[0..0],pending[0..0];
+    ensures slot_status: \result == 0 || \result == 1;
+    ensures slot_converged: \result == 1 ==> out->status == NC_IK_CONVERGED;
+    ensures slot_result: control_out_init(out) && out->iterations <= \old(o->max_iterations);
+    ensures slot_fact: out->status == NC_IK_CONVERGED ==>
+        *out == \old(*out) || solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out);
+    ensures slot_open: !recover_all && \old(out->status) != NC_IK_NUMERIC ==>
+        \result == 0 && *out == \old(*out);
+    ensures slot_recovered: \old(*recovered) <= *recovered <= \old(*recovered) + 1;
+    ensures slot_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
 static int batch_recover_slot(const nc_model *m, const nc_pose *target,
                               const double seed[NC_IK_MAX_DOF], const nc_ik_options *o,
                               nc_ik_workspace *w, nc_ik_result *out, int recover_all, uint32_t bit,
                               uint32_t *recovered, uint32_t *pending) {
+    /*@ ghost batch_out_whole(out); */
     const nc_ik_result fast = *out;
+    /*@ assert slot_fast_whole: \initialized(&fast); */
+    /*@ assert slot_fast_members: \initialized(&fast.position_error) &&
+          \initialized(&fast.angle_error) && \initialized(&fast.status) &&
+          \initialized(&fast.iterations); */
     if (!recover_all && fast.status != NC_IK_NUMERIC) {
-        batch_mark(pending, bit);
+        batch_mark(pending, bit) /*@ ghost (m, target, o) */;
         return 0;
     }
     if (fast.iterations >= o->max_iterations)
         return 0;
-    batch_count(recovered);
+    batch_count(recovered) /*@ ghost (m, target, o) */;
+    /*@ assert slot_count_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     nc_ik_options remaining;
-    batch_options_copy(o, &remaining, o->max_iterations - fast.iterations, m->count);
-    batch_solve_call(m, target, seed, &remaining, w, out);
-    batch_spend(out, fast.iterations);
+    batch_options_copy(o, &remaining, o->max_iterations - fast.iterations, m->count)
+        /*@ ghost (m, target) */;
+    /*@ assert slot_before_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert slot_remaining: control_options_init(&remaining,m->count) &&
+          remaining.max_iterations + fast.iterations == o->max_iterations; */
+    /*@ assert slot_tolerances: remaining.position_tolerance == o->position_tolerance &&
+          remaining.angle_tolerance == o->angle_tolerance &&
+          remaining.position_only == o->position_only; */
+    /*@ assert slot_count_same: m->count == \at(m->count,Pre); */
+    /*@ assert slot_seed: \initialized(seed+(0..m->count-1)); */
+    /*@ ghost SlotCall: ; */
+    batch_solve_call(m, target, seed, &remaining, w, out) /*@ ghost (o) */;
+    /*@ assert slot_call_own: out->status == NC_IK_CONVERGED ==> solve_converged_result{SlotCall}((nc_model *)m,(nc_pose *)target,&remaining,*out); */
+    /*@ assert slot_call_result: out->status == NC_IK_CONVERGED ==> solve_converged_result{SlotCall}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
+    /*@ assert slot_call_kept: solve_kept{SlotCall,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert slot_call_pre: out->status == NC_IK_CONVERGED ==> solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
+    /*@ assert slot_call_iterations: out->iterations <= remaining.max_iterations; */
+    batch_spend(out, fast.iterations) /*@ ghost (m, target, o) */;
+    /*@ assert slot_spent: out->status == NC_IK_CONVERGED ==> solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
     if (out->status == NC_IK_CONVERGED)
         return 1;
     if (out->status == NC_IK_NO_CONVERGENCE && fast.status == NC_IK_NO_CONVERGENCE) {
@@ -6497,16 +6866,76 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
         const double a = batch_residual(scale, fast.position_error, fast.angle_error);
         const double b = batch_residual(scale, out->position_error, out->angle_error);
         if (a < b)
-            batch_restore(out, &fast);
+            batch_restore(out, &fast) /*@ ghost (m, target, o) */;
     }
     return 0;
 }
 
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno) &&
+        \separated(o+(..),&__fc_errno);
+    requires 1 <= count <= NC_IK_BATCH_MAX_SEEDS;
+    requires \valid_read(seeds+(0..count-1)) && \separated(seeds+(..),&__fc_errno);
+    requires \forall integer s; 0 <= s < count ==> \initialized(&seeds[s][0..m->count-1]);
+    requires \valid(w) && \valid(results+(0..count-1));
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) &&
+        \separated(w,seeds+(0..count-1)) && \separated(w+(..),&__fc_errno);
+    requires \separated(results+(0..count-1),w) && \separated(results+(0..count-1),m) &&
+        \separated(results+(0..count-1),target) && \separated(results+(0..count-1),o) &&
+        \separated(results+(0..count-1),seeds+(0..count-1)) &&
+        \separated(results+(..),&__fc_errno);
+    requires \valid(recovered) && \initialized(recovered) && *recovered == 0;
+    requires pending == \null || (\valid(pending) && \initialized(pending));
+    requires \separated(recovered,m) && \separated(recovered,target) &&
+        \separated(recovered,o) && \separated(recovered,seeds+(0..count-1)) &&
+        \separated(recovered,w) && \separated(recovered,results+(0..count-1)) &&
+        \separated(recovered,&__fc_errno);
+    requires pending != \null ==> \separated(pending,m) && \separated(pending,target) &&
+        \separated(pending,o) && \separated(pending,seeds+(0..count-1)) &&
+        \separated(pending,w) && \separated(pending,results+(0..count-1)) &&
+        \separated(pending,recovered) && \separated(pending,&__fc_errno);
+    requires recover_slots: \forall integer k; 0 <= k < count ==>
+        control_out_init(&results[k]) && results[k].iterations < o->max_iterations &&
+        (results[k].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[k]));
+    requires recover_found: successes <= count && (successes != 0 ==>
+        \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED);
+    terminates \true; exits \false;
+    assigns w[0..0],results[0..count-1],recovered[0..0],pending[0..0];
+    ensures recover_status: \result == NC_IK_CONVERGED || \result == NC_IK_NO_CONVERGENCE ||
+        \result == NC_IK_NUMERIC;
+    ensures recover_result_slots: \forall integer k; 0 <= k < count ==>
+        control_out_init(&results[k]) && results[k].iterations <= o->max_iterations &&
+        (results[k].status == NC_IK_CONVERGED ==> results[k] == \old(results[k]) ||
+          solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]));
+    ensures recover_converged: \result == NC_IK_CONVERGED ==>
+        \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED;
+    ensures recover_count: *recovered <= count;
+    ensures recover_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
 static nc_ik_status batch_recover(const nc_model *m, const nc_pose *target,
                                   const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                                   const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *results,
                                   uint32_t *recovered, uint32_t *pending, uint32_t successes) {
     const int recover_all = successes == 0;
+    /*@ loop invariant recover_loop_count: 0 <= s <= count && successes <= count+s &&
+          \initialized(recovered) && *recovered <= s &&
+          (pending == \null || \initialized(pending));
+        loop invariant recover_loop_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+        loop invariant recover_loop_done: \forall integer k; 0 <= k < s ==>
+            control_out_init(&results[k]) && results[k].iterations <= o->max_iterations &&
+            (results[k].status == NC_IK_CONVERGED ==> results[k] == \at(results[k],Pre) ||
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]));
+        loop invariant recover_loop_rest: \forall integer k; s <= k < count ==>
+            results[k] == \at(results[k],Pre);
+        loop invariant recover_loop_found: successes != 0 ==>
+            \exists integer k; 0 <= k < count && results[k].status == NC_IK_CONVERGED &&
+              (k < s || !recover_all);
+        loop invariant recover_loop_all: recover_all ==> successes <= s;
+        loop assigns s,successes,w[0..0],results[0..count-1],recovered[0..0],pending[0..0];
+        loop variant count-s; */
     for (uint32_t s = 0; s < count; s++)
         successes +=
             (uint32_t)batch_recover_slot(m, target, seeds[s], o, w, &results[s], recover_all,
@@ -6514,6 +6943,74 @@ static nc_ik_status batch_recover(const nc_model *m, const nc_pose *target,
     return batch_outcome(results, count, successes);
 }
 
+/* Pairs of the batch's objects are apart when both are present: nc_ik.h and
+ * nc_batch.h require disjoint extents for every mutable object, and a caller
+ * may pass NULL for recovered. */
+/*@ requires m == \null || (\valid_read(m) && control_model_init(m));
+    requires target == \null || (\valid_read(target) && \initialized(target));
+    requires o == \null || \valid_read(o);
+    requires m != \null && o != \null && 1 <= m->count <= 16 ==> control_options_init(o,m->count);
+    requires batch_rows: seeds != \null && 1 <= count <= NC_IK_BATCH_MAX_SEEDS ==>
+        \valid_read(seeds+(0..count-1)) &&
+        (m != \null && 1 <= m->count <= 16 ==> \forall integer s; 0 <= s < count ==>
+            \initialized(&seeds[s][0..m->count-1]));
+    requires batch_slots: results != \null && 1 <= count <= NC_IK_BATCH_MAX_SEEDS ==>
+        \valid(results+(0..count-1));
+    requires w == \null || \valid(w);
+    requires recovered == \null || \valid(recovered);
+    requires pending == \null || \valid(pending);
+    requires batch_slots_apart: results != \null && 1 <= count <= NC_IK_BATCH_MAX_SEEDS ==>
+        (w == \null || \separated(results+(0..count-1),w)) &&
+        (m == \null || \separated(results+(0..count-1),m)) &&
+        (target == \null || \separated(results+(0..count-1),target)) &&
+        (o == \null || \separated(results+(0..count-1),o)) &&
+        (seeds == \null || \separated(results+(0..count-1),seeds+(0..count-1))) &&
+        (recovered == \null || \separated(results+(0..count-1),recovered)) &&
+        (pending == \null || \separated(results+(0..count-1),pending)) &&
+        \separated(results+(..),&__fc_errno);
+    requires batch_rows_apart: seeds != \null && 1 <= count <= NC_IK_BATCH_MAX_SEEDS ==>
+        (w == \null || \separated(seeds+(0..count-1),w)) &&
+        (recovered == \null || \separated(seeds+(0..count-1),recovered)) &&
+        (pending == \null || \separated(seeds+(0..count-1),pending)) &&
+        \separated(seeds+(..),&__fc_errno);
+    requires batch_work_apart: w != \null ==>
+        (m == \null || \separated(w,m)) && (target == \null || \separated(w,target)) &&
+        (o == \null || \separated(w,o)) &&
+        (recovered == \null || \separated(w,recovered)) &&
+        (pending == \null || \separated(w,pending)) && \separated(w+(..),&__fc_errno);
+    requires batch_count_apart: recovered != \null ==>
+        (m == \null || \separated(recovered,m)) &&
+        (target == \null || \separated(recovered,target)) &&
+        (o == \null || \separated(recovered,o)) &&
+        (pending == \null || \separated(recovered,pending)) &&
+        \separated(recovered,&__fc_errno);
+    requires batch_mask_apart: pending != \null ==>
+        (m == \null || \separated(pending,m)) &&
+        (target == \null || \separated(pending,target)) &&
+        (o == \null || \separated(pending,o)) && \separated(pending,&__fc_errno);
+    requires (m == \null || \separated(m+(..),&__fc_errno)) &&
+        (target == \null || \separated(target+(..),&__fc_errno)) &&
+        (o == \null || \separated(o+(..),&__fc_errno));
+    terminates \true;
+    exits \false;
+    assigns w[0..0],results[0..count-1],recovered[0..0],pending[0..0];
+    ensures batch_status: \result == NC_IK_CONVERGED || \result == NC_IK_NO_CONVERGENCE ||
+        \result == NC_IK_INVALID || \result == NC_IK_NUMERIC;
+    ensures batch_valid_inputs: \result != NC_IK_INVALID ==>
+        m != \null && target != \null && o != \null && w != \null && seeds != \null &&
+        results != \null && recovered != \null && 1 <= count <= NC_IK_BATCH_MAX_SEEDS;
+    ensures batch_slots_initialized: \result != NC_IK_INVALID ==>
+        \forall integer s; 0 <= s < count ==> control_out_init(&results[s]);
+    ensures batch_slot_iterations: \result != NC_IK_INVALID ==>
+        \forall integer s; 0 <= s < count ==> results[s].iterations <= \old(o->max_iterations);
+    ensures batch_converged_slots: \result != NC_IK_INVALID ==>
+        \forall integer s; 0 <= s < count ==> results[s].status == NC_IK_CONVERGED ==>
+            solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,
+                results[s]);
+    ensures batch_converged: \result == NC_IK_CONVERGED ==>
+        \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED;
+    ensures batch_recovered: \result != NC_IK_INVALID ==> *recovered <= count;
+*/
 static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
                                      const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                                      const nc_ik_options *o, nc_ik_workspace *w,
@@ -6525,13 +7022,26 @@ static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
     batch_zero(recovered);
     if (!results || count == 0 || count > NC_IK_BATCH_MAX_SEEDS)
         return NC_IK_INVALID;
+    /*@ loop invariant reset_count: 0 <= s <= count;
+        loop invariant reset_slots: \forall integer k; 0 <= k < s ==> control_out_init(&results[k]);
+        loop assigns s,results[0..count-1];
+        loop variant count-s; */
     for (uint32_t s = 0; s < count; s++)
         solve_reset(&results[s]);
     if (!batch_valid(m, target, seeds, count, o, w))
         return NC_IK_INVALID;
+    /*@ assert impl_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert impl_inputs: control_model_init(m) && \initialized(target) &&
+          control_options_init(o,m->count); */
     if (!batch_fast_eligible(m, o))
         return batch_plain(m, target, seeds, count, o, w, results);
+    /*@ ghost FastPhase: ; */
     const uint32_t successes = batch_fast(m, target, seeds, count, o, w, results);
+    /*@ assert impl_fast_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert impl_fast_slots: \forall integer k; 0 <= k < count ==>
+          results[k].status == NC_IK_CONVERGED ==>
+            solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,
+              results[k]); */
     return batch_recover(m, target, seeds, count, o, w, results, recovered, pending, successes);
 }
 
@@ -6592,7 +7102,8 @@ nc_ik_status nc_ik_batch_continue(const nc_model *m, const nc_pose *target,
             continue;
         const uint32_t spent = state->spent[s];
         nc_ik_options remaining;
-        batch_options_copy(o, &remaining, o->max_iterations - spent, m->count);
+        batch_options_copy(o, &remaining, o->max_iterations - spent,
+                           m->count) /*@ ghost (m, target) */;
         nc_ik_solve(m, target, seeds[s], &remaining, w, &results[s]);
         results[s].iterations += spent;
         state->spent[s] = results[s].iterations;
