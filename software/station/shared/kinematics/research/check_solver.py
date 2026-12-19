@@ -1421,6 +1421,8 @@ SHARED_BINDINGS = {
         "acceptance_subtraction_step",
         "nc_pose_error_bound",
     ),
+    "side_high": ("check_pair", "walk_side"),
+    "side_low": ("check_pair", "walk_side"),
     "step_model": ("check_solution", "walk_place"),
 }
 
