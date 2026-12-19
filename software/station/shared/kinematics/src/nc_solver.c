@@ -7290,7 +7290,9 @@ nc_ik_status nc_ik_batch_begin(const nc_model *m, const nc_pose *target,
         return NC_IK_INVALID;
     }
     *state = (nc_ik_batch_state){0};
-    nc_ik_status status =
+    /* Initialized before the call assigns it, as in batch_solve_impl. */
+    nc_ik_status status = NC_IK_INVALID;
+    status =
         batch_solve_impl(m, target, seeds, count, o, w, results, recovered, &state->pending_mask);
     if (status == NC_IK_INVALID)
         return status;
