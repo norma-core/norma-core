@@ -464,16 +464,16 @@
       slot_before_kept, slot_call_kept, slot_count_kept, batch_count_kept, batch_mark_kept, batch_copy_kept,
       spend_kept, restore_kept, copy_fields_kept, restore_loop_kept, call_kept, call_caller_kept,
       fast_wrap_kept, fast_wrap_caller_kept, plain_done, plain_found, fast_loop_options,
-      fast_loop_done, fast_loop_found, recover_loop_done, recover_loop_rest, recover_loop_found,
+      recover_loop_done, recover_loop_rest, recover_loop_found,
       slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count,
-      plain_count_same, plain_seed, plain_call_result, plain_call_pre, slot_budget,
-      plain_budget_before, plain_budget_after; */
+      plain_count_same, plain_call_result, plain_call_pre, slot_budget,
+      plain_budget_before, plain_budget_after, bf_count_same, bf_budget_before,
+      bf_budget_after, bf_call_pre; */
 /* batch_plain: the earlier result slots across one call, one field at a time. */
 /*@ strategy batch_prefix:
       \tactic("Wp.unfold", \goal(g:P_batch_prefix_kept((..))), \select(g), \children(batch_prefix)),
-      \prover("alt-ergo","cvc5","z3",20),
       \tactic("Wp.split", \goal(g), \children(batch_prefix)),
-      \prover("alt-ergo","cvc5","z3",20);
+      \prover("alt-ergo","cvc5","z3",60);
 */
 /*@ strategy batch_prefix_use:
       \prover("alt-ergo","cvc5","z3",20),
@@ -486,8 +486,8 @@
       \tactic("Wp.split", \goal(g), \children(batch_prefix_open)),
       \prover("alt-ergo","cvc5","z3",20);
 */
-/*@ proof batch_prefix: plain_prefix; */
-/*@ proof batch_prefix_use: plain_others; */
+/*@ proof batch_prefix: plain_prefix, bf_prefix; */
+/*@ proof batch_prefix_use: bf_others_counts; */
 /* batch_prefix_converged: solve_converged_result_same at the two slot values. */
 /*@ strategy prefix_converged:
       \tactic("Wp.lemma", \goal(P_solve_converged_result(f,i1,i2,m,t,o,b)),
@@ -503,3 +503,20 @@
       \prover("alt-ergo","cvc5","z3",20);
 */
 /*@ proof prefix_converged: batch_prefix_converged; */
+/* batch_fast: the done slots are the earlier ones (bf_others) and this one
+ * (bf_slot); the deep solve_wrap search only loses time on that split.
+ * The other bound goals are single SMT calls that take 12-26 s at load 8,
+ * too close to the 15-20 s of the strategies they came from. */
+/*@ strategy fast_done:
+      \prover("alt-ergo","z3","cvc5",90);
+*/
+/*@ proof fast_done: fast_loop_done, bf_bounded, bf_others_init, fast_loop_found,
+      fast_call_result, bf_others, plain_others; */
+/* The seed row read across the options copy and the earlier calls: peel the
+ * stores first; one SMT call on the whole read runs past 90 s. */
+/*@ strategy batch_seed:
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(batch_seed)),
+      \tactic("Wp.split", \goal(g), \children(batch_seed)),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof batch_seed: bf_seed, plain_seed; */

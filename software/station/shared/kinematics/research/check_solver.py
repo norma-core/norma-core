@@ -605,6 +605,8 @@ def solver_stages():
         ),
         "result-options": (("solve_converged_result_options",), LEMMA),
         "prefix-values": (("batch_prefix_values",), LEMMA),
+        "prefix-bounded": (("batch_prefix_bounded",), LEMMA),
+        "prefix-init": (("batch_prefix_init",), LEMMA),
         "prefix-converged": (
             ("batch_prefix_converged",),
             fk.Recipe(
@@ -691,6 +693,22 @@ LEMMA_CONTROLS = {
         "nc_solver.c",
         "      0 <= k < n && batch_prefix_kept{A,B}(r,n) ==>\n      \\at(r[k],A).status",
         "      0 <= k && batch_prefix_kept{A,B}(r,n) ==>\n      \\at(r[k],A).status",
+    ),
+    # Without the prefix kept the slot's errors may have changed.
+    "bounded_without_prefix": (
+        "prefix-bounded",
+        "batch_prefix_bounded",
+        "nc_solver.c",
+        "      0 <= k < n && batch_prefix_kept{A,B}(r,n) && solve_out_bounded{A}(r+k) ==>",
+        "      0 <= k < n && solve_out_bounded{A}(r+k) ==>",
+    ),
+    # Without the prefix kept the slot's cells may have been reset.
+    "init_without_prefix": (
+        "prefix-init",
+        "batch_prefix_init",
+        "nc_solver.c",
+        "      0 <= k < n && batch_prefix_kept{A,B}(r,n) && control_out_init{A}(r+k) ==>",
+        "      0 <= k < n && control_out_init{A}(r+k) ==>",
     ),
     # Without the prefix kept the slot may have changed.
     "converged_without_prefix": (
@@ -1386,7 +1404,13 @@ CONTROLS = {
 
 
 # Lemma stages stated only for the batch, whose functions are not proved.
-BATCH_STAGES = {"result-options", "prefix-values", "prefix-converged"}
+BATCH_STAGES = {
+    "result-options",
+    "prefix-values",
+    "prefix-converged",
+    "prefix-bounded",
+    "prefix-init",
+}
 
 
 def batch_reach(reached, functions):

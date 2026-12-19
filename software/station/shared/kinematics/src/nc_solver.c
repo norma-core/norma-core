@@ -6383,6 +6383,16 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
       (\is_finite(\at(r[k],A).angle_error) <==> \is_finite(\at(r[k],B).angle_error)) &&
       (real)\at(r[k],A).angle_error == (real)\at(r[k],B).angle_error;
 */
+/* A slot's initialization survives a state that keeps the prefix. */
+/*@ check lemma batch_prefix_init{A,B}: \forall nc_ik_result *r, integer k, n;
+      0 <= k < n && batch_prefix_kept{A,B}(r,n) && control_out_init{A}(r+k) ==>
+      control_out_init{B}(r+k);
+*/
+/* A slot's error bounds survive a state that keeps the prefix. */
+/*@ check lemma batch_prefix_bounded{A,B}: \forall nc_ik_result *r, integer k, n;
+      0 <= k < n && batch_prefix_kept{A,B}(r,n) && solve_out_bounded{A}(r+k) ==>
+      solve_out_bounded{B}(r+k);
+*/
 /* A converged slot stays converged across a state that keeps the prefix. */
 /*@ check lemma batch_prefix_converged{P,A,B}: \forall nc_model *m, nc_pose *t,
         nc_ik_options *o, nc_ik_result *r, integer k, n;
@@ -6817,6 +6827,11 @@ static uint32_t batch_fast(const nc_model *m, const nc_pose *target,
     for (uint32_t s = 0; s < count; s++) {
         /*@ assert fast_call_inputs: control_model_init(m) && model_quality(m) &&
               \initialized(target) && pose_quality(target); */
+        /*@ assert bf_count_same: m->count == \at(m->count,Pre); */
+        /*@ assert bf_seed: \initialized(&seeds[s][0..m->count-1]); */
+        /*@ assert bf_budget_before: o->max_iterations == \at(o->max_iterations,Pre); */
+        /*@ assert bf_apart: \forall integer k, j; 0 <= k < s && 0 <= j < 16 ==>
+              \separated(&results[k].q[j], w) && \separated(&results[k].q[j], &results[s]); */
         /*@ ghost FastCall: ; */
         successes +=
             batch_fast_call(m, target, seeds[s], &fast_options, w, &results[s]) /*@ ghost (o) */ ==
@@ -6825,6 +6840,27 @@ static uint32_t batch_fast(const nc_model *m, const nc_pose *target,
         /*@ assert fast_call_result: results[s].status == NC_IK_CONVERGED ==>
               solve_converged_result{FastCall}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,
                 results[s]); */
+        /*@ assert bf_call_pre: results[s].status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[s]); */
+        /*@ assert bf_budget_after: o->max_iterations == \at(o->max_iterations,Pre); */
+        /*@ assert bf_prefix: batch_prefix_kept{FastCall,Here}(results,s); */
+        /*@ assert bf_others_init: \forall integer k; 0 <= k < s ==>
+              control_out_init(&results[k]); */
+        /*@ assert bf_others_counts: \forall integer k; 0 <= k < s ==>
+              results[k].iterations == \at(results[k].iterations,FastCall) &&
+              results[k].status == \at(results[k].status,FastCall); */
+        /*@ assert bf_others: \forall integer k; 0 <= k < s ==>
+              results[k].status == NC_IK_CONVERGED ==>
+                solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]); */
+        /*@ assert bf_bound: \forall integer k; 0 <= k < s ==>
+              results[k].iterations < o->max_iterations; */
+        /*@ assert bf_bounded: \forall integer k; 0 <= k < s ==>
+              results[k].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[k]); */
+        /*@ assert bf_slot: control_out_init(&results[s]) &&
+              results[s].iterations < o->max_iterations &&
+              (results[s].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[s])) &&
+              (results[s].status == NC_IK_CONVERGED ==>
+                solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[s])); */
     }
     return successes;
 }
