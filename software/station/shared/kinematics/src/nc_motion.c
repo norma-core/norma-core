@@ -3424,6 +3424,34 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
         (r == s || motion_cover(m,start,goal,low,high,0,r,s)));
 */
 
+/* walk_base without its validity, which a returning function cannot carry past the
+ * release of its locals. */
+/*@ predicate walk_base_cells{L}(double *base) =
+      \initialized(base+(0..8)) &&
+      \forall integer k; 0 <= k < 9 ==> \is_finite(base[k]) && \abs((real)base[k]) <= 1.01;
+*/
+
+/* One link pose apart from both allowances as a whole, from the links apart from the walk,
+ * in a context of its own. */
+/*@ ghost
+  /@ requires link_apart_in: \separated(w->links+(0..15),k) && 0 <= j < 16;
+     assigns \nothing;
+     ensures link_apart_out: \separated(k->low.allowance+(0..1),&w->links[j]) &&
+       \separated(k->high.allowance+(0..1),&w->links[j]); @/
+  void link_apart(nc_ik_workspace *w, pair_walk *k, int j) {
+  }
+*/
+
+/* A checked link pose as walk_direction's base: its quality bounds each rotation cell. In a
+ * context of its own, away from walk_place's frame. */
+/*@ ghost
+  /@ requires base_pose: \initialized(p) && pose_quality(p);
+     assigns \nothing;
+     ensures base_ready: walk_base_cells(&p->r[0]); @/
+  void pose_base(nc_pose *p) {
+  }
+*/
+
 /* One sample of check_pair's walk: the configuration at walk->s, its link poses and both
  * shapes placed there, with the pose checks that nc_pair_projection needs. Returns 0 when a
  * step fails, which check_pair reports as NC_MOTION_BLOCKED. A helper so that the shapes,
@@ -3492,6 +3520,8 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
     ensures place_world_cells: \result == 1 ==> world_cells(&walk->low) && world_cells(&walk->high);
     ensures place_link: \result == 1 && walk->low.shape->link >= 0 ==>
       pose_quality(&w->links[walk->low.shape->link]);
+    ensures place_base: \result == 1 && walk->low.shape->link >= 0 ==>
+      walk_base_cells(&w->links[walk->low.shape->link].r[0]);
     ensures place_sample: \result == 1 ==> \exists motion_sample v;
       sample_trace{Pre}((nc_model*)m,v) && sample_model{Pre}((nc_model*)m,v) &&
       motion_anchors{Pre}((double*)start,(double*)goal,v,walk->s,m->count) &&
@@ -3634,6 +3664,8 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
     /*@ assert seg_q_walk: walk_fields_kept{Sample,Here}(walk); */
     if (!nc_fk(m, q, w))
         return 0;
+    /*@ assert place_links_init: \forall integer k; 0 <= k < m->count ==>
+          \initialized(&w->links[k]); */
     /*@ assert seg_fk_scalars: motion_model_scalars_kept{Here,Sampled}((nc_model*)m); */
     /*@ assert seg_fk_origins: motion_model_origins_kept{Here,Sampled}((nc_model*)m); */
     /*@ assert seg_fk_axes: motion_model_axes_kept{Here,Sampled}((nc_model*)m); */
@@ -3683,8 +3715,20 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
     /*@ assert placed_local: fk_pose_numeric_equal{Here,Here}((nc_pose*)&walk->low.shape->local); */
     /*@ assert placed_copy: 0 <= walk->low.shape->link < m->count ==>
           fk_trace_equal(w->links[walk->low.shape->link],v.links[walk->low.shape->link]); */
+    /*@ assert place_link_pre: walk->low.shape->link >= 0 ==>
+          walk->low.shape->link < m->count &&
+          \initialized(&w->links[walk->low.shape->link]); */
+    /*@ ghost
+      if (walk->low.shape->link >= 0)
+        link_apart(w, walk, walk->low.shape->link);
+    */
+    /*@ assert place_low_apart: walk->low.shape->link >= 0 ==>
+          \separated(walk->low.allowance+(0..1),&w->links[walk->low.shape->link]); */
     if (!nc_place_shape(m, walk->low.shape, q, w, &walk->low.world, walk->low.allowance))
         return 0;
+    /*@ assert place_link_low: walk->low.shape->link >= 0 ==>
+          walk->low.shape->link < m->count &&
+          \initialized(&w->links[walk->low.shape->link]); */
     /*@ assert low_world_cells: \initialized(&walk->low.world.r[0]) &&
           \initialized(&walk->low.world.r[1]) && \initialized(&walk->low.world.r[2]) &&
           \initialized(&walk->low.world.r[3]) && \initialized(&walk->low.world.r[4]) &&
@@ -3729,6 +3773,10 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
     /*@ assert placed_index: walk->high.shape->link < 0 || hl == walk->high.shape->link; */
     /*@ assert placed_copy: 0 <= walk->high.shape->link < m->count ==>
           fk_trace_equal(w->links[walk->high.shape->link],v.links[walk->high.shape->link]); */
+    /*@ assert place_high_apart: walk->low.shape->link >= 0 ==>
+          walk->low.shape->link < m->count &&
+          \initialized(&w->links[walk->low.shape->link]) &&
+          \separated(walk->high.allowance+(0..1),&w->links[walk->low.shape->link]); */
     if (!nc_place_shape(m, walk->high.shape, q, w, &walk->high.world, walk->high.allowance))
         return 0;
     /*@ assert high_world_cells: \initialized(&walk->high.world.r[0]) &&
@@ -3769,8 +3817,15 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
      * nc_scene_check does. A world-fixed shape has no link pose to check. */
     if (!nc_pose_valid(&walk->low.world) || !nc_pose_valid(&walk->high.world))
         return 0;
+    /*@ assert place_link_init: walk->low.shape->link >= 0 ==>
+          walk->low.shape->link < m->count &&
+          \initialized(&w->links[walk->low.shape->link]); */
     if (walk->low.shape->link >= 0 && !nc_pose_valid(&w->links[walk->low.shape->link]))
         return 0;
+    /*@ ghost
+      if (walk->low.shape->link >= 0)
+        pose_base(&w->links[walk->low.shape->link]);
+    */
     return 1;
 }
 
