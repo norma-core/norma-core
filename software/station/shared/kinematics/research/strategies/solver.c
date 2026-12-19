@@ -465,4 +465,5 @@
       spend_kept, restore_kept, copy_fields_kept, restore_loop_kept, call_kept, call_caller_kept,
       fast_wrap_kept, fast_wrap_caller_kept, plain_done, plain_found, fast_loop_options,
       fast_loop_done, fast_loop_found, recover_loop_done, recover_loop_rest, recover_loop_found,
-      slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count; */
+      slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count,
+      plain_count_same, plain_seed, plain_call_result, plain_call_pre, slot_budget; */

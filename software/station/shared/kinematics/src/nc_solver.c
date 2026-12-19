@@ -6465,6 +6465,7 @@ static void batch_options_copy(const nc_ik_options *o, nc_ik_options *copy, uint
     assigns (&out->iterations)[0..0];
     ensures spend_value: \initialized(&out->iterations) &&
         out->iterations == \old(out->iterations) + spent;
+    ensures spend_init: \at(control_out_init(out),Pre) ==> control_out_init(out);
     ensures spend_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
 */
 static void batch_spend(nc_ik_result *out, uint32_t spent)
@@ -6690,10 +6691,16 @@ static nc_ik_status batch_plain(const nc_model *m, const nc_pose *target,
         /*@ assert plain_inputs: control_model_init(m) && model_quality(m) &&
               \initialized(target) && pose_quality(target) &&
               control_options_init(o,m->count) && control_options_quality(o,m->count); */
+        /*@ assert plain_count_same: m->count == \at(m->count,Pre); */
+        /*@ assert plain_seed: \initialized(&seeds[s][0..m->count-1]); */
         /*@ ghost PlainCall: ; */
         successes += batch_solve_call(m, target, seeds[s], o, w, &results[s]) /*@ ghost (o) */ ==
                      NC_IK_CONVERGED;
         /*@ assert plain_call_kept: solve_kept{PlainCall,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert plain_call_result: results[s].status == NC_IK_CONVERGED ==>
+              solve_converged_result{PlainCall}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[s]); */
+        /*@ assert plain_call_pre: results[s].status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[s]); */
     }
     return batch_outcome(results, count, successes);
 }
@@ -6848,6 +6855,7 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
     /*@ assert slot_tolerances: remaining.position_tolerance == o->position_tolerance &&
           remaining.angle_tolerance == o->angle_tolerance &&
           remaining.position_only == o->position_only; */
+    /*@ assert slot_budget: remaining.max_iterations + fast.iterations == \at(o->max_iterations,Pre); */
     /*@ assert slot_count_same: m->count == \at(m->count,Pre); */
     /*@ assert slot_seed: \initialized(seed+(0..m->count-1)); */
     /*@ ghost SlotCall: ; */
@@ -6858,6 +6866,7 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
     /*@ assert slot_call_pre: out->status == NC_IK_CONVERGED ==> solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
     /*@ assert slot_call_iterations: out->iterations <= remaining.max_iterations; */
     batch_spend(out, fast.iterations) /*@ ghost (m, target, o) */;
+    /*@ assert slot_total: control_out_init(out) && out->iterations <= \at(o->max_iterations,Pre); */
     /*@ assert slot_spent: out->status == NC_IK_CONVERGED ==> solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
     if (out->status == NC_IK_CONVERGED)
         return 1;
