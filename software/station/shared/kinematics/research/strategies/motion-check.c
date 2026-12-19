@@ -1587,3 +1587,21 @@
 */
 /*@ proof call_d: iter_d_apart, call_direction_d, call_link_in, call_base_in,
       call_direction_base; */
+/* bound_travel's requires, each restated before the call, over the pair that iter_pick
+ * ties to a and b. */
+
+/* bound_travel's requires that hold by addresses and values (the pair's validity and
+ * separation, the link order, the path's validity), each restated before the call: split,
+ * each read peeled off the havoc of the calls before, then the context filtered to what the
+ * goal reads. */
+/*@ strategy call_leaf:
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ strategy call_peel:
+      \tactic("Wp.split", \goal(a && b), \children(call_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(call_peel)),
+      \tactic("Wp.filter", \children(call_leaf));
+*/
+/*@ proof call_peel: call_travel_1, call_travel_6, call_travel_10, call_travel_12; */

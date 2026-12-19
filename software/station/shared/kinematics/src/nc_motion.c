@@ -4172,6 +4172,14 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert step_s_gap: walk_s_state(&walk); */
         if (first) {
             walk.pair.radius = radius;
+            /*@ assert call_travel_1: \valid(&walk.pair) && \valid_read(walk.pair.low) &&
+                  \valid_read(walk.pair.high); */
+            /*@ assert call_travel_6:
+                  -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */
+            /*@ assert call_travel_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15)); */
+            /*@ assert call_travel_12: \separated(&walk.pair,m) &&
+                  \separated(&walk.pair,walk.pair.low) && \separated(&walk.pair,walk.pair.high) &&
+                  \separated(&walk.pair,start+(0..15)) && \separated(&walk.pair,goal+(0..15)); */
             bound_travel(m, start, goal, &walk.pair);
             if (!(sum < -NC_MOTION_CLEARANCE)) {
                 least_overlap(&walk.low, &walk.high, d, &sum);

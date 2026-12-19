@@ -368,6 +368,19 @@ CHECK_PAIR_SAMPLING = {
             "place_base",
         ),
     ),
+    "check_pair_travel": (
+        "check_pair",
+        (
+            "call_travel_1",
+            "call_travel_6",
+            "call_travel_10",
+            "call_travel_12",
+            "travel_in_1",
+            "travel_in_6",
+            "travel_in_10",
+            "travel_in_12",
+        ),
+    ),
     "walk_place_walk": (
         "walk_place",
         (
@@ -392,13 +405,22 @@ CHECK_PAIR_SAMPLING = {
 # preconditions from them, so the following are proved only assuming the open ones:
 # place_model rests on call_model_quality, place_shapes on call_shape_a, call_shape_b and
 # call_shapes. The result fields are carried as walk_out_state from step to step of an
-# iteration (check_pair_result).
+# iteration (check_pair_result). Of bound_travel's call preconditions, check_pair_travel
+# proves those that hold by addresses and values; the ones on initialization and bounds of
+# the pair, the model and the path are open.
 OPEN = {
     "check_pair": (
         "call_model_quality",
         "call_shape_a",
         "call_shape_b",
         "call_shapes",
+        "travel_in_2",
+        "travel_in_3",
+        "travel_in_4",
+        "travel_in_5",
+        "travel_in_8",
+        "travel_in_9",
+        "travel_in_11",
     ),
 }
 # The proved properties of the groups that rest on an open one, by the open property.
@@ -577,6 +599,14 @@ CONTROLS = {
         "link_valid_out",
         "  /@ requires link_valid_in: \\valid(w) && j < 16;\n",
         "  /@ requires link_valid_in: \\valid(w);\n",
+    ),
+    "call_travel_reversed": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_travel_6",
+        "                  -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */\n",
+        "                  -1 <= walk.pair.high->link < walk.pair.low->link < m->count; */\n",
     ),
     "direction_flat_unbounded": (
         MOTION_SOURCE,
