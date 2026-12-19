@@ -562,13 +562,13 @@ CONTROLS = {
         "    /*@ ghost\n      if (walk->low.shape->link >= 0)\n        pose_base(&w->links[walk->low.shape->link]);\n    */\n",
         "",
     ),
-    "base_valid_unseparated": (
+    "base_valid_uncelled": (
         MOTION_SOURCE,
         MOTION,
         "base_valid",
         "base_out",
-        "       \\separated(b+(0..8),&__fc_errno));\n     assigns \\nothing;\n     ensures base_out:",
-        "       \\valid_read(b+(0..8)));\n     assigns \\nothing;\n     ensures base_out:",
+        "  /@ requires base_in: b == \\null || (walk_base_cells(b) && \\valid_read(b+(0..8)) &&\n",
+        "  /@ requires base_in: b == \\null || (\\valid_read(b+(0..8)) &&\n",
     ),
     "link_valid_unbounded": (
         MOTION_SOURCE,
