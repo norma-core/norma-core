@@ -463,26 +463,49 @@
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,20)[q]), \select(e), \children(cont_plain)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(cont_plain)),
       \tactic("Wp.split", \goal(g), \children(cont_plain)),
-      \prover("alt-ergo","cvc5","z3",90);
+      \prover("alt-ergo","cvc5","z3",120);
 */
 /* batch_options_copy's later max_step entries across this entry's store. */
 /*@ proof cont_plain: copy_loop_rest; */
 /*@ strategy fast_plain:
       \prover("alt-ergo","z3","cvc5",20);
 */
+/* The batch functions' goals with no strategy of their own: single SMT calls
+ * that take up to 25 s at load 10. */
+/*@ strategy batch_entry:
+      \prover("alt-ergo","z3","cvc5",80);
+*/
+/* The batch kept clauses whose frame members take over a third of
+ * solve_wrap_goal's 15 s (up to 12 s at load 10): the same unfolding, with
+ * room for that member. */
+/*@ strategy batch_wrap:
+      \tactic("Wp.unfold", \ingoal(P_solve_kept((..))), \children(batch_wrap)),
+      \tactic("Wp.unfold", \ingoal(P_control_out_init((..))), \children(batch_wrap)),
+      \tactic("Wp.unfold", \ingoal(P_solve_model_frame((..))), \children(batch_wrap)),
+      \tactic("Wp.unfold", \ingoal(P_solve_pose_frame((..))), \children(batch_wrap)),
+      \tactic("Wp.unfold", \ingoal(P_solve_options_frame((..))), \children(batch_wrap)),
+      \tactic("Wp.unfold", \ingoal(P_solve_model_init_frame((..))), \children(batch_wrap)),
+      \tactic("Wp.unfold", \ingoal(P_solve_pose_init_frame((..))), \children(batch_wrap)),
+      \tactic("Wp.unfold", \ingoal(P_solve_options_init_frame((..))), \children(batch_wrap)),
+      \tactic("Wp.unfold", \ingoal(P_solve_int_frame((..))), \children(batch_wrap)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(batch_wrap)),
+      \tactic("Wp.split", \goal(g), \children(batch_wrap)),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof batch_wrap: batch_copy_kept, begin_slots; */
 /*@ proof solve_wrap: fast_counted_kept, fast_failed_kept, fast_evaluated_kept,
       fast_recorded_kept, fast_accepted_kept, fast_open_kept, fast_stuck_kept,
       fast_advanced_kept, advance_kept, advance_stepped_kept, advance_loop_kept,
       fast_checked_kept, fast_seeded_kept, fast_kept, fast_stepped_kept,
       plain_kept, plain_call_kept, fast_loop_kept, fast_call_kept, recover_loop_kept,
       impl_kept, impl_fast_kept, batch_fast_kept, solve_inputs_kept, fast_inputs_kept,
-      slot_before_kept, slot_call_kept, slot_count_kept, batch_count_kept, batch_mark_kept, batch_copy_kept,
+      slot_before_kept, slot_call_kept, slot_count_kept, batch_count_kept, batch_mark_kept,
       spend_kept, restore_kept, copy_fields_kept, restore_loop_kept, call_kept, call_caller_kept,
       fast_wrap_kept, fast_wrap_caller_kept, plain_done, plain_found, fast_loop_options,
       slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count,
       plain_count_same, plain_call_result, plain_call_pre, slot_budget,
       plain_budget_before, plain_budget_after, bf_count_same, bf_budget_before,
-      bf_budget_after, bf_call_pre, impl_reset_frames, begin_slots, begin_fields,
+      bf_budget_after, bf_call_pre, impl_reset_frames, begin_fields,
       begin_zero_kept, cont_kept, cs_before_kept, cs_call_kept, cs_count_same, cs_seed,
       cs_budget, cs_result, cs_spend_kept, cs_kept, cont_call_kept; */
 /* batch_plain: the earlier result slots across one call, one field at a time. */
@@ -508,7 +531,7 @@
  * counters' single cells); the loop's own stores are never peeled, so each
  * read meets its counterpart before the deeper chain. The is_finite directions
  * whose call-side read sits in a hypothesis are not peeled and take up to 24 s
- * at load 7-8 (31 s in nc_ik_batch_continue); 100 s keeps 3x. */
+ * at load 7-8 and up to 35 s at load 10; 120 s keeps 3x. */
 /*@ strategy recover_rest:
       \tactic("Wp.unfold", \goal(g:P_batch_rest_kept((..))), \select(g), \children(recover_rest)),
       \tactic("Wp.unfold", \goal(g:P_batch_prefix_kept((..))), \select(g), \children(recover_rest)),
@@ -516,7 +539,7 @@
       \tactic("Wp.havoc", \ingoal(e:memcpy(memcpy(m,a,u,a,20),b,v,b,754)[q]), \select(e), \children(recover_rest)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,20)[q]), \select(e), \children(recover_rest)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(recover_rest)),
-      \prover("alt-ergo","cvc5","z3",100);
+      \prover("alt-ergo","cvc5","z3",120);
 */
 /*@ proof recover_rest: br_rest_kept, br_before_kept, cont_call_others; */
 /* nc_ik_batch_continue: the other slots from the loop body to its end. The
@@ -532,7 +555,8 @@
 */
 /*@ proof rest_chain: cont_others, continue_invalid, cont_rest_entry, cont_store_slot; */
 /* nc_ik_batch_continue's mask and counter stores: the frames of the model,
- * pose and options are unfolded and each read through a store is split. */
+ * pose and options are unfolded and each read through a store is split; one
+ * member takes up to 25 s at load 10. */
 /*@ strategy kept_stores:
       \tactic("Wp.unfold", \ingoal(P_solve_kept((..))), \children(kept_stores)),
       \tactic("Wp.unfold", \ingoal(P_solve_model_frame((..))), \children(kept_stores)),
@@ -544,7 +568,7 @@
       \tactic("Wp.unfold", \ingoal(P_solve_int_frame((..))), \children(kept_stores)),
       \tactic("Wp.split", \goal(g), \children(kept_stores)),
       \tactic("Wp.array", \ingoal(e:m[k[v]][q]), \select(e), \children(kept_stores)),
-      \prover("alt-ergo","cvc5","z3",30);
+      \prover("alt-ergo","cvc5","z3",90);
 */
 /*@ proof kept_stores: cont_store_kept; */
 /*@ proof batch_prefix_use: bf_others_counts; */
@@ -565,10 +589,10 @@
 /*@ proof prefix_converged: batch_prefix_converged, batch_rest_converged; */
 /* batch_fast: the done slots are the earlier ones (bf_others) and this one
  * (bf_slot); the deep solve_wrap search only loses time on that split.
- * The other bound goals are single SMT calls that take 12-26 s at load 8,
- * too close to the 15-20 s of the strategies they came from. */
+ * The other bound goals are single SMT calls that take 12-26 s at load 8
+ * and up to 38 s at load 10. */
 /*@ strategy fast_done:
-      \prover("alt-ergo","z3","cvc5",90);
+      \prover("alt-ergo","z3","cvc5",120);
 */
 /*@ proof fast_done: fast_loop_done, bf_bounded, bf_others_init, fast_loop_found,
       fast_call_result, bf_others, plain_others, br_rest_init, br_rest_bounded, br_before_init,
@@ -577,9 +601,9 @@
       cont_inputs, cont_slots_init, cont_done, cont_rest, cont_apart_fields, continue_kept_slots,
       cont_slot_open, cont_slot_done, cont_end_kept, cont_end_slot; */
 /* nc_ik_batch_continue's earlier and later slots at the end of a pass: two
- * lemma steps per slot; these take up to 39 s at load 7-8. */
+ * lemma steps per slot; these take up to 39 s at load 7-10. */
 /*@ strategy cont_long:
-      \prover("alt-ergo","z3","cvc5",120);
+      \prover("alt-ergo","z3","cvc5",150);
 */
 /*@ proof cont_long: cont_end_before, cont_end_rest; */
 /* batch_recover's pending bit: the provers know no bound on a variable shift,

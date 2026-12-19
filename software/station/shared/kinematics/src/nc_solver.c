@@ -6446,6 +6446,10 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
       0 <= x <= 4294967295 && 0 <= s <= 10 && 0 <= k <= 10 && s != k ==>
       (((x & (unsigned int)~(1 << s)) & (1 << k)) != 0 <==> (x & (1 << k)) != 0);
 */
+/* And clears that slot's own bit. */
+/*@ check lemma batch_mask_cleared: \forall integer x, s;
+      0 <= x <= 4294967295 && 0 <= s <= 10 ==> ((x & (unsigned int)~(1 << s)) & (1 << s)) == 0;
+*/
 /*@ check lemma batch_rest_sub{A,B}: \forall nc_ik_result *r, integer k, lo, n;
       lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==> batch_rest_kept{A,B}(r,k,k+1);
 */
@@ -7599,6 +7603,8 @@ static void batch_continue_slot(const nc_model *m, const nc_pose *target,
     ensures continue_state: \result != NC_IK_INVALID ==>
         state->count == count && state->budget == \old(state->budget) &&
         (\forall integer s; 0 <= s < count ==> state->spent[s] == results[s].iterations);
+    ensures continue_consumed: \result != NC_IK_INVALID ==>
+        \forall integer s; 0 <= s < count ==> (state->pending_mask & (1 << s)) == 0;
     ensures continue_converged: \result == NC_IK_CONVERGED ==>
         \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED;
 */
@@ -7644,6 +7650,7 @@ nc_ik_status nc_ik_batch_continue(const nc_model *m, const nc_pose *target,
           state->budget == \at(state->budget,Pre) && state->budget == o->max_iterations &&
           \initialized(&state->pending_mask) &&
           (\forall integer k; 0 <= k < count ==> \initialized(&state->spent[k]));
+        loop invariant cont_cleared: \forall integer k; 0 <= k < s ==> (state->pending_mask & (1 << k)) == 0;
         loop invariant cont_mask: \forall integer k; s <= k < count ==>
           ((state->pending_mask & (1 << k)) != 0 <==> (\at(state->pending_mask,Pre) & (1 << k)) != 0);
         loop invariant cont_spent: \forall integer k; 0 <= k < count ==>

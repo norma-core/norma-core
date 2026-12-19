@@ -58,11 +58,12 @@ ACTIVE = (
     "batch_model_init_kept",
     "batch_rest_trans",
     "batch_mask_clear",
+    "batch_mask_cleared",
     "batch_rest_sub",
     "solve_frame_pose_init",
 )
-# The entry and depth of the development runs whose times set the limits.
-BATCH = fk.Recipe(("solver.c", "fast_plain"), "qed,tip", 20, 20, ACTIVE)
+# Goals without a strategy of their own take up to 25 s at load 10.
+BATCH = fk.Recipe(("solver.c", "batch_entry"), "qed,tip", 80, 20, ACTIVE)
 # nc_ik_batch_continue stores state fields one by one after its slot call.
 CONTINUE = replace(BATCH, strategy=("solver.c", "cont_plain"))
 
@@ -331,7 +332,7 @@ BATCH_CONTROLS = {
     # A spent count at the budget would leave the copy no iteration.
     "slot_open_dropped": (
         "batch_continue_slot",
-        "cs_spend_pre",
+        "cs_budget",
         "nc_solver.c",
         "    requires cs_open: *spent < o->max_iterations <= NC_IK_MAX_ITERATIONS;\n",
         "    requires cs_open: o->max_iterations <= NC_IK_MAX_ITERATIONS;\n",
@@ -339,7 +340,7 @@ BATCH_CONTROLS = {
     # The slot helper may write the next slot's spent count too.
     "slot_spent_widened": (
         "nc_ik_batch_continue",
-        "cont_spent",
+        "cont_call_spent",
         "nc_solver.c",
         "    assigns w[0..0],out[0..0],spent[0..0];",
         "    assigns w[0..0],out[0..0],spent[0..1];",
@@ -352,10 +353,18 @@ BATCH_CONTROLS = {
         "    assigns w[0..0],out[0..0],spent[0..0];",
         "    assigns w[0..0],out[0..1],spent[0..0];",
     ),
+    # Every pending bit is claimed still set after a pass.
+    "consumed_inverted": (
+        "nc_ik_batch_continue",
+        "continue_consumed",
+        "nc_solver.c",
+        "0 <= s < count ==> (state->pending_mask & (1 << s)) == 0;",
+        "0 <= s < count ==> (state->pending_mask & (1 << s)) != 0;",
+    ),
     # The pending bit of a recovered slot is left set.
     "mask_kept_set": (
         "nc_ik_batch_continue",
-        "cont_mask",
+        "cont_cleared",
         "nc_solver.c",
         "        state->pending_mask &= ~bit;\n",
         "",
@@ -368,13 +377,13 @@ BATCH_CONTROLS = {
         "        (*recovered)++;\n        /*@ assert cont_store_slot:",
         "        (*recovered)++;\n        results[0].iterations = 0;\n        /*@ assert cont_store_slot:",
     ),
-    # The state may overlap the options the stores must keep.
-    "state_options_aliased": (
+    # The recovered counter may be one of the options' integer fields.
+    "recovered_options_aliased": (
         "nc_ik_batch_continue",
         "cont_store_kept",
         *scoped(
-            "(o == \\null || \\separated(state,o)) && \\separated(state+(..),&__fc_errno);",
-            "\\separated(state+(..),&__fc_errno);",
+            "(o == \\null || \\separated(recovered,o)) &&\n",
+            "",
             CONTINUE_DEF,
         ),
     ),

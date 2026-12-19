@@ -648,6 +648,7 @@ def solver_stages():
         "rest-trans": (("batch_rest_trans",), LEMMA),
         "rest-sub": (("batch_rest_sub",), LEMMA),
         "mask-clear": (("batch_mask_clear",), LEMMA),
+        "mask-cleared": (("batch_mask_cleared",), LEMMA),
         "rest-converged": (
             ("batch_rest_converged",),
             fk.Recipe(
@@ -760,6 +761,13 @@ LEMMA_CONTROLS = {
         "      lo <= k <= n && batch_rest_kept{A,B}(r,lo,n) ==> batch_rest_kept{A,B}(r,k,k+1);",
     ),
     # The cleared slot's own bit does change.
+    "mask_cleared_kept": (
+        "mask-cleared",
+        "batch_mask_cleared",
+        "nc_solver.c",
+        "0 <= s <= 10 ==> ((x & (unsigned int)~(1 << s)) & (1 << s)) == 0;",
+        "0 <= s <= 10 ==> (x & (1 << s)) == 0;",
+    ),
     "mask_same_slot": (
         "mask-clear",
         "batch_mask_clear",
@@ -1537,6 +1545,7 @@ BATCH_STAGES = {
     "rest-counts",
     "rest-trans",
     "mask-clear",
+    "mask-cleared",
     "rest-sub",
     "rest-converged",
     "kept-result-forward",
