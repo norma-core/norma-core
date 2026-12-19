@@ -464,7 +464,6 @@
       slot_before_kept, slot_call_kept, slot_count_kept, batch_count_kept, batch_mark_kept, batch_copy_kept,
       spend_kept, restore_kept, copy_fields_kept, restore_loop_kept, call_kept, call_caller_kept,
       fast_wrap_kept, fast_wrap_caller_kept, plain_done, plain_found, fast_loop_options,
-      recover_loop_done, recover_loop_rest, recover_loop_found,
       slot_result, slot_recovered, slot_count_same, slot_seed, recover_loop_count,
       plain_count_same, plain_call_result, plain_call_pre, slot_budget,
       plain_budget_before, plain_budget_after, bf_count_same, bf_budget_before,
@@ -487,6 +486,22 @@
       \prover("alt-ergo","cvc5","z3",20);
 */
 /*@ proof batch_prefix: plain_prefix, bf_prefix; */
+/* batch_recover: the later slots across one recovery call. The patterns name
+ * the call's stores (the slot's 20 cells, the workspace's 754 above them, the
+ * counters' single cells); the loop's own stores are never peeled, so each
+ * read meets its counterpart before the deeper chain. The is_finite directions
+ * whose call-side read sits in a hypothesis are not peeled and take up to 24 s
+ * at load 7-8; 90 s keeps 3x at load 10. */
+/*@ strategy recover_rest:
+      \tactic("Wp.unfold", \goal(g:P_batch_rest_kept((..))), \select(g), \children(recover_rest)),
+      \tactic("Wp.unfold", \goal(g:P_batch_prefix_kept((..))), \select(g), \children(recover_rest)),
+      \tactic("Wp.split", \goal(g), \children(recover_rest)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(memcpy(m,a,u,a,20),b,v,b,754)[q]), \select(e), \children(recover_rest)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,20)[q]), \select(e), \children(recover_rest)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(recover_rest)),
+      \prover("alt-ergo","cvc5","z3",90);
+*/
+/*@ proof recover_rest: br_rest_kept, br_before_kept; */
 /*@ proof batch_prefix_use: bf_others_counts; */
 /* batch_prefix_converged: solve_converged_result_same at the two slot values. */
 /*@ strategy prefix_converged:
@@ -502,7 +517,7 @@
       \tactic("Wp.split", \goal(g), \children(prefix_converged_leaf)),
       \prover("alt-ergo","cvc5","z3",20);
 */
-/*@ proof prefix_converged: batch_prefix_converged; */
+/*@ proof prefix_converged: batch_prefix_converged, batch_rest_converged; */
 /* batch_fast: the done slots are the earlier ones (bf_others) and this one
  * (bf_slot); the deep solve_wrap search only loses time on that split.
  * The other bound goals are single SMT calls that take 12-26 s at load 8,
@@ -511,7 +526,20 @@
       \prover("alt-ergo","z3","cvc5",90);
 */
 /*@ proof fast_done: fast_loop_done, bf_bounded, bf_others_init, fast_loop_found,
-      fast_call_result, bf_others, plain_others; */
+      fast_call_result, bf_others, plain_others, br_rest_init, br_rest_bounded, br_before_init,
+      br_before_conv, br_rest_conv, recover_loop_done, recover_loop_found, recover_loop_open, br_call_pre, br_apart_fields,
+      slot_counters; */
+/* batch_recover's pending bit: the provers know no bound on a variable shift,
+ * and the slot index takes only the eleven values below NC_IK_BATCH_MAX_SEEDS. */
+/*@ strategy recover_bit:
+      \tactic("Wp.range", \ingoal(lsl(1,x)), \select(x), \param("inf",0), \param("sup",10),
+        \children(recover_bit_leaf)),
+      \prover("alt-ergo","z3","cvc5",10);
+*/
+/*@ strategy recover_bit_leaf:
+      \prover("alt-ergo","z3","cvc5",10);
+*/
+/*@ proof recover_bit: br_bit; */
 /* The seed row read across the options copy and the earlier calls: peel the
  * stores first; one SMT call on the whole read runs past 90 s. */
 /*@ strategy batch_seed:
@@ -519,4 +547,4 @@
       \tactic("Wp.split", \goal(g), \children(batch_seed)),
       \prover("alt-ergo","z3","cvc5",60);
 */
-/*@ proof batch_seed: bf_seed, plain_seed; */
+/*@ proof batch_seed: bf_seed, plain_seed, br_seed, slot_call_counters; */

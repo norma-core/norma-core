@@ -6393,6 +6393,56 @@ static nc_ik_status nc_ik_solve_fast(const nc_model *m, const nc_pose *target,
       0 <= k < n && batch_prefix_kept{A,B}(r,n) && solve_out_bounded{A}(r+k) ==>
       solve_out_bounded{B}(r+k);
 */
+/* batch_prefix_kept from lo on: batch_recover keeps the slots after the one
+ * it is recovering, and an offset prefix would ask the provers to match
+ * r+(s+1)+k against r+k'. */
+/*@ predicate batch_rest_kept{A,B}(nc_ik_result *r, integer lo, integer n) =
+      \forall integer k; lo <= k < n ==>
+        \at(r[k].status,A) == \at(r[k].status,B) &&
+        \at(r[k].iterations,A) == \at(r[k].iterations,B) &&
+        (\forall integer j; 0 <= j < 16 ==>
+          (\at(\is_finite(r[k].q[j]),A) <==> \at(\is_finite(r[k].q[j]),B)) &&
+          \at((real)r[k].q[j],A) == \at((real)r[k].q[j],B)) &&
+        (\at(\is_finite(r[k].position_error),A) <==> \at(\is_finite(r[k].position_error),B)) &&
+        \at((real)r[k].position_error,A) == \at((real)r[k].position_error,B) &&
+        (\at(\is_finite(r[k].angle_error),A) <==> \at(\is_finite(r[k].angle_error),B)) &&
+        \at((real)r[k].angle_error,A) == \at((real)r[k].angle_error,B) &&
+        (\forall integer j; 0 <= j < 16 ==>
+          (\initialized{A}(\at(&r[k].q[j],A)) ==> \initialized{B}(\at(&r[k].q[j],A)))) &&
+        (\initialized{A}(\at(&r[k].position_error,A)) ==> \initialized{B}(\at(&r[k].position_error,A))) &&
+        (\initialized{A}(\at(&r[k].angle_error,A)) ==> \initialized{B}(\at(&r[k].angle_error,A))) &&
+        (\initialized{A}(\at(&r[k].iterations,A)) ==> \initialized{B}(\at(&r[k].iterations,A))) &&
+        (\initialized{A}(\at(&r[k].status,A)) ==> \initialized{B}(\at(&r[k].status,A)));
+*/
+/*@ check lemma batch_rest_init{A,B}: \forall nc_ik_result *r, integer k, lo, n;
+      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) && control_out_init{A}(r+k) ==>
+      control_out_init{B}(r+k);
+*/
+/*@ check lemma batch_rest_bounded{A,B}: \forall nc_ik_result *r, integer k, lo, n;
+      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) && solve_out_bounded{A}(r+k) ==>
+      solve_out_bounded{B}(r+k);
+*/
+/*@ check lemma batch_rest_counts{A,B}: \forall nc_ik_result *r, integer k, lo, n;
+      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==>
+      \at(r[k].iterations,A) == \at(r[k].iterations,B) &&
+      \at(r[k].status,A) == \at(r[k].status,B);
+*/
+/*@ check lemma batch_rest_values{A,B}: \forall nc_ik_result *r, integer k, lo, n;
+      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==>
+      \at(r[k],A).status == \at(r[k],B).status &&
+      (\forall integer j; 0 <= j < 16 ==>
+        (\is_finite(\at(r[k],A).q[j]) <==> \is_finite(\at(r[k],B).q[j])) &&
+        (real)\at(r[k],A).q[j] == (real)\at(r[k],B).q[j]) &&
+      (\is_finite(\at(r[k],A).position_error) <==> \is_finite(\at(r[k],B).position_error)) &&
+      (real)\at(r[k],A).position_error == (real)\at(r[k],B).position_error &&
+      (\is_finite(\at(r[k],A).angle_error) <==> \is_finite(\at(r[k],B).angle_error)) &&
+      (real)\at(r[k],A).angle_error == (real)\at(r[k],B).angle_error;
+*/
+/*@ check lemma batch_rest_converged{P,A,B}: \forall nc_model *m, nc_pose *t,
+        nc_ik_options *o, nc_ik_result *r, integer k, lo, n;
+      lo <= k < n && \at(1 <= m->count <= 16,P) && batch_rest_kept{A,B}(r,lo,n) &&
+      solve_converged_result{P}(m,t,o,\at(r[k],A)) ==> solve_converged_result{P}(m,t,o,\at(r[k],B));
+*/
 /* A converged slot stays converged across a state that keeps the prefix. */
 /*@ check lemma batch_prefix_converged{P,A,B}: \forall nc_model *m, nc_pose *t,
         nc_ik_options *o, nc_ik_result *r, integer k, n;
@@ -6913,6 +6963,7 @@ static double batch_residual(double scale, double position, double angle) {
     ensures slot_open: !recover_all && \old(out->status) != NC_IK_NUMERIC ==>
         \result == 0 && *out == \old(*out);
     ensures slot_recovered: \old(*recovered) <= *recovered <= \old(*recovered) + 1;
+    ensures slot_counters: \initialized(recovered) && (pending == \null || \initialized(pending));
     ensures slot_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
 */
 static int batch_recover_slot(const nc_model *m, const nc_pose *target,
@@ -6932,6 +6983,7 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
     if (fast.iterations >= o->max_iterations)
         return 0;
     batch_count(recovered) /*@ ghost (m, target, o) */;
+    /*@ assert slot_counted: \initialized(recovered) && (pending == \null || \initialized(pending)); */
     /*@ assert slot_count_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     nc_ik_options remaining;
     batch_options_copy(o, &remaining, o->max_iterations - fast.iterations, m->count)
@@ -6947,12 +6999,14 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
     /*@ assert slot_seed: \initialized(seed+(0..m->count-1)); */
     /*@ ghost SlotCall: ; */
     batch_solve_call(m, target, seed, &remaining, w, out) /*@ ghost (o) */;
+    /*@ assert slot_call_counters: \initialized(recovered) && (pending == \null || \initialized(pending)); */
     /*@ assert slot_call_own: out->status == NC_IK_CONVERGED ==> solve_converged_result{SlotCall}((nc_model *)m,(nc_pose *)target,&remaining,*out); */
     /*@ assert slot_call_result: out->status == NC_IK_CONVERGED ==> solve_converged_result{SlotCall}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
     /*@ assert slot_call_kept: solve_kept{SlotCall,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert slot_call_pre: out->status == NC_IK_CONVERGED ==> solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
     /*@ assert slot_call_iterations: out->iterations <= remaining.max_iterations; */
     batch_spend(out, fast.iterations) /*@ ghost (m, target, o) */;
+    /*@ assert slot_spent_counters: \initialized(recovered) && (pending == \null || \initialized(pending)); */
     /*@ assert slot_total: control_out_init(out) && out->iterations <= \at(o->max_iterations,Pre); */
     /*@ assert slot_spent: out->status == NC_IK_CONVERGED ==> solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
     if (out->status == NC_IK_CONVERGED)
@@ -6997,6 +7051,9 @@ static int batch_recover_slot(const nc_model *m, const nc_pose *target,
     requires recover_slots: \forall integer k; 0 <= k < count ==>
         control_out_init(&results[k]) && results[k].iterations < o->max_iterations &&
         (results[k].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[k]));
+    requires recover_converged: \forall integer k; 0 <= k < count ==>
+        results[k].status == NC_IK_CONVERGED ==>
+          solve_converged_result((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]);
     requires recover_found: successes <= count && (successes != 0 ==>
         \exists integer s; 0 <= s < count && results[s].status == NC_IK_CONVERGED);
     terminates \true; exits \false;
@@ -7023,20 +7080,58 @@ static nc_ik_status batch_recover(const nc_model *m, const nc_pose *target,
         loop invariant recover_loop_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
         loop invariant recover_loop_done: \forall integer k; 0 <= k < s ==>
             control_out_init(&results[k]) && results[k].iterations <= o->max_iterations &&
-            (results[k].status == NC_IK_CONVERGED ==> results[k] == \at(results[k],Pre) ||
+            (results[k].status == NC_IK_CONVERGED ==>
               solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]));
-        loop invariant recover_loop_rest: \forall integer k; s <= k < count ==>
-            results[k] == \at(results[k],Pre);
+        loop invariant recover_loop_open: \forall integer k; s <= k < count ==>
+            control_out_init(&results[k]) && results[k].iterations < o->max_iterations &&
+            (results[k].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[k])) &&
+            (results[k].status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]));
         loop invariant recover_loop_found: successes != 0 ==>
             \exists integer k; 0 <= k < count && results[k].status == NC_IK_CONVERGED &&
               (k < s || !recover_all);
         loop invariant recover_loop_all: recover_all ==> successes <= s;
         loop assigns s,successes,w[0..0],results[0..count-1],recovered[0..0],pending[0..0];
         loop variant count-s; */
-    for (uint32_t s = 0; s < count; s++)
+    for (uint32_t s = 0; s < count; s++) {
+        /*@ assert br_seed: \valid_read(seeds[s]+(0..15)) &&
+              \initialized(&seeds[s][0..m->count-1]) && \separated(seeds[s]+(..),&__fc_errno); */
+        /*@ assert br_slot: control_out_init(&results[s]) &&
+              results[s].iterations < o->max_iterations &&
+              (results[s].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[s])); */
+        /*@ assert br_bit: (1 << s) <= 4294967295; */
+        /*@ assert br_apart: \forall integer k, j; 0 <= k < count && k != s && 0 <= j < 16 ==>
+              \separated(&results[k].q[j], w) && \separated(&results[k].q[j], &results[s]); */
+        /*@ assert br_apart_fields: \forall integer k; 0 <= k < count && k != s ==>
+              \separated(&results[k].position_error, w) && \separated(&results[k].position_error, &results[s]) &&
+              \separated(&results[k].angle_error, w) && \separated(&results[k].angle_error, &results[s]) &&
+              \separated(&results[k].iterations, recovered) && \separated(&results[k].status, recovered) &&
+              (pending == \null || (\separated(&results[k].iterations, pending) &&
+                \separated(&results[k].status, pending))); */
+        /*@ ghost RecoverCall: ; */
         successes +=
             (uint32_t)batch_recover_slot(m, target, seeds[s], o, w, &results[s], recover_all,
                                          UINT32_C(1) << s, recovered, pending);
+        /*@ assert br_call_pre: results[s].status == NC_IK_CONVERGED ==>
+              solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[s]); */
+        /*@ assert br_before_kept: batch_prefix_kept{RecoverCall,Here}(results,s); */
+        /*@ assert br_before_init: \forall integer k; 0 <= k < s ==>
+              control_out_init(&results[k]); */
+        /*@ assert br_before_conv: \forall integer k; 0 <= k < s ==>
+              results[k].status == NC_IK_CONVERGED ==>
+                solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]); */
+        /*@ assert br_rest_kept: batch_rest_kept{RecoverCall,Here}(results,s+1,count); */
+        /*@ assert br_rest_init: \forall integer k; s < k < count ==>
+              control_out_init(&results[k]); */
+        /*@ assert br_rest_counts: \forall integer k; s < k < count ==>
+              results[k].iterations == \at(results[k].iterations,RecoverCall) &&
+              results[k].status == \at(results[k].status,RecoverCall); */
+        /*@ assert br_rest_conv: \forall integer k; s < k < count ==>
+              results[k].status == NC_IK_CONVERGED ==>
+                solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]); */
+        /*@ assert br_rest_bounded: \forall integer k; s < k < count ==>
+              results[k].status == NC_IK_NO_CONVERGENCE ==> solve_out_bounded(&results[k]); */
+    }
     return batch_outcome(results, count, successes);
 }
 

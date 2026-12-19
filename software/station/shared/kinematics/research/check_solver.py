@@ -615,6 +615,18 @@ def solver_stages():
                 active=("solve_converged_result_same", "batch_prefix_values"),
             ),
         ),
+        "rest-values": (("batch_rest_values",), LEMMA),
+        "rest-bounded": (("batch_rest_bounded",), LEMMA),
+        "rest-init": (("batch_rest_init",), LEMMA),
+        "rest-counts": (("batch_rest_counts",), LEMMA),
+        "rest-converged": (
+            ("batch_rest_converged",),
+            fk.Recipe(
+                ("solver.c", "prefix_converged"),
+                timeout=20,
+                active=("solve_converged_result_same", "batch_rest_values"),
+            ),
+        ),
         "cache-init-kept": (("fk_cache_init_kept",), LEMMA),
         "fast-step-fits": (
             ("fast_step_fits",),
@@ -669,6 +681,46 @@ LEMMA_CONTROLS = {
             "        (position-chain_position)*(position-chain_position) &&"
         ),
         "      acceptance_position_square(actual,target) <= position*position &&",
+    ),
+    # Below lo the rest says nothing about a slot.
+    "values_below_rest": (
+        "rest-values",
+        "batch_rest_values",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==>\n      \\at(r[k],A).status",
+        "      k < n && batch_rest_kept{A,B}(r,lo,n) ==>\n      \\at(r[k],A).status",
+    ),
+    # Without the rest kept the slot's errors may have changed.
+    "bounded_without_rest": (
+        "rest-bounded",
+        "batch_rest_bounded",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) && solve_out_bounded{A}(r+k) ==>",
+        "      lo <= k < n && solve_out_bounded{A}(r+k) ==>",
+    ),
+    # Without the rest kept the slot's cells may have been reset.
+    "init_without_rest": (
+        "rest-init",
+        "batch_rest_init",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) && control_out_init{A}(r+k) ==>",
+        "      lo <= k < n && control_out_init{A}(r+k) ==>",
+    ),
+    # Below lo the rest says nothing about a slot's counts.
+    "counts_below_rest": (
+        "rest-counts",
+        "batch_rest_counts",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==>\n      \\at(r[k].iterations,A)",
+        "      k < n && batch_rest_kept{A,B}(r,lo,n) ==>\n      \\at(r[k].iterations,A)",
+    ),
+    # Without the rest kept the slot may have changed.
+    "converged_without_rest": (
+        "rest-converged",
+        "batch_rest_converged",
+        "nc_solver.c",
+        "      lo <= k < n && \\at(1 <= m->count <= 16,P) && batch_rest_kept{A,B}(r,lo,n) &&",
+        "      lo <= k < n && \\at(1 <= m->count <= 16,P) &&",
     ),
     # Near DBL_MAX a finite step can overflow the sum.
     "step_fits_unbounded": (
@@ -1410,6 +1462,11 @@ BATCH_STAGES = {
     "prefix-converged",
     "prefix-bounded",
     "prefix-init",
+    "rest-values",
+    "rest-bounded",
+    "rest-init",
+    "rest-counts",
+    "rest-converged",
 }
 
 
