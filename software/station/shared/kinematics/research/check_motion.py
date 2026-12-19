@@ -612,7 +612,7 @@ CONTROLS = {
         "check_pair",
         "@assigns",
         "            walk.pair.radius = radius;\n",
-        "            walk.pair.radius = radius;\n            walk.pair.high = walk.pair.low;\n",
+        "            walk.pair.radius = radius;\n            walk.pair.high = walk.pair.high;\n",
     ),
     "call_travel_reversed": (
         MOTION_SOURCE,
