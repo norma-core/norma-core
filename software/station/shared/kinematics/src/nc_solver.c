@@ -7249,10 +7249,16 @@ static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
     /*@ assert impl_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert impl_inputs: control_model_init(m) && \initialized(target) &&
           control_options_init(o,m->count); */
-    if (!batch_fast_eligible(m, o))
-        return batch_plain(m, target, seeds, count, o, w, results);
+    /* Initialized before the calls assign them: WP 32 records the value a
+     * call returns but not that its destination is then initialized. */
+    nc_ik_status status = NC_IK_INVALID;
+    if (!batch_fast_eligible(m, o)) {
+        status = batch_plain(m, target, seeds, count, o, w, results);
+        return status;
+    }
     /*@ ghost FastPhase: ; */
-    const uint32_t successes = batch_fast(m, target, seeds, count, o, w, results);
+    uint32_t successes = 0;
+    successes = batch_fast(m, target, seeds, count, o, w, results);
     /*@ assert impl_fast_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert impl_fast_slots: \forall integer k; 0 <= k < count ==>
           results[k].status == NC_IK_CONVERGED ==>
@@ -7263,7 +7269,8 @@ static nc_ik_status batch_solve_impl(const nc_model *m, const nc_pose *target,
     /*@ assert impl_fast_here: \forall integer k; 0 <= k < count ==>
           results[k].status == NC_IK_CONVERGED ==>
             solve_converged_result((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,results[k]); */
-    return batch_recover(m, target, seeds, count, o, w, results, recovered, pending, successes);
+    status = batch_recover(m, target, seeds, count, o, w, results, recovered, pending, successes);
+    return status;
 }
 
 nc_ik_status nc_ik_solve_batch(const nc_model *m, const nc_pose *target,
