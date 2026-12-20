@@ -492,7 +492,7 @@
       \tactic("Wp.split", \goal(g), \children(batch_wrap)),
       \prover("alt-ergo","z3","cvc5",60);
 */
-/*@ proof batch_wrap: batch_copy_kept, begin_slots; */
+/*@ proof batch_wrap: batch_copy_kept, begin_slots, cs_kept; */
 /*@ proof solve_wrap: fast_counted_kept, fast_failed_kept, fast_evaluated_kept,
       fast_recorded_kept, fast_accepted_kept, fast_open_kept, fast_stuck_kept,
       fast_advanced_kept, advance_kept, advance_stepped_kept, advance_loop_kept,
@@ -507,7 +507,7 @@
       plain_budget_before, plain_budget_after, bf_count_same, bf_budget_before,
       bf_budget_after, bf_call_pre, impl_reset_frames, begin_fields,
       begin_zero_kept, cont_kept, cs_before_kept, cs_call_kept, cs_count_same, cs_seed,
-      cs_budget, cs_result, cs_spend_kept, cs_kept, cont_call_kept; */
+      cs_budget, cs_result, cs_spend_kept, cont_call_kept; */
 /* batch_plain: the earlier result slots across one call, one field at a time. */
 /*@ strategy batch_prefix:
       \tactic("Wp.unfold", \goal(g:P_batch_prefix_kept((..))), \select(g), \children(batch_prefix)),

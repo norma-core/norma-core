@@ -321,6 +321,22 @@ BATCH_CONTROLS = {
         "        copy->max_step[j] = o->max_step[j];\n}",
         "        copy->max_step[j] = o->max_step[0];\n}",
     ),
+    # A store through the options at the end of the slot helper (batch_wrap).
+    "slot_writes_options": (
+        "batch_continue_slot",
+        "cs_kept",
+        "nc_solver.c",
+        "    *spent = out->iterations;\n}",
+        "    *spent = out->iterations;\n    ((nc_ik_options *)o)->max_iterations = 0;\n}",
+    ),
+    # A store through the options at the end of the copy (batch_wrap).
+    "copy_writes_options": (
+        "batch_options_copy",
+        "batch_copy_kept",
+        "nc_solver.c",
+        "        copy->max_step[j] = o->max_step[j];\n}",
+        "        copy->max_step[j] = o->max_step[j];\n    ((nc_ik_options *)o)->max_iterations = 0;\n}",
+    ),
     # The slot's spent count is not stored back.
     "slot_spent_unstored": (
         "batch_continue_slot",
