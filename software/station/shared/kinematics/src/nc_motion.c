@@ -3139,6 +3139,7 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
     ensures direction_result: motion_direction(d,64);
     ensures direction_free: walk->contact == 0 ==> \forall integer i; 0 <= i < 3 ==>
       d[i] == -walk->direction[i];
+    ensures direction_near: walk->contact == 0 ==> motion_direction(d,2);
     ensures direction_first: motion_placed(&walk->low);
     ensures direction_second: motion_placed(&walk->high);
     ensures direction_ready_low: motion_ready(&walk->low);

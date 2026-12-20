@@ -625,6 +625,14 @@ CONTROLS = {
         "                  -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */\n",
         "                  -1 <= walk.pair.high->link < walk.pair.low->link < m->count; */\n",
     ),
+    "direction_near_halved": (
+        MOTION_SOURCE,
+        WALK,
+        "walk_direction",
+        "direction_near",
+        "    ensures direction_near: walk->contact == 0 ==> motion_direction(d,2);\n",
+        "    ensures direction_near: walk->contact == 0 ==> motion_direction(d,1);\n",
+    ),
     "direction_flat_unbounded": (
         MOTION_SOURCE,
         MOTION,

@@ -1616,3 +1616,14 @@
       \tactic("Wp.filter", \children(call_leaf));
 */
 /*@ proof call_frame_peel: call_travel_2; */
+/* walk_direction's d without contact: the negated direction that find_direction bounds,
+ * through direction_copied; motion_direction opened in the goal and in the context. */
+/*@ strategy direction_near_open:
+      \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g),
+        \children(direction_near_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_direction((..))), \select(h),
+        \children(direction_near_open)),
+      \tactic("Wp.split", \goal(a && b), \children(direction_near_open)),
+      call_leaf;
+*/
+/*@ proof direction_near_open: direction_near; */
