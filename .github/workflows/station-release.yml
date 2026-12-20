@@ -351,7 +351,7 @@ jobs:
           fi
 
           gh release create "$TAG" \
-            release-assets/*.tar.gz release-assets/*.zip release-assets/*.exe \
+            release-assets/*.tar.gz release-assets/*.zip release-assets/*.exe release-assets/*.AppImage \
             --repo "${{ github.repository }}" \
             --title "$TAG" \
             --target "${{ github.sha }}" \
