@@ -329,10 +329,11 @@ BATCH_CONTROLS = {
         "    *spent = out->iterations;\n}",
         "}",
     ),
-    # A spent count at the budget would leave the copy no iteration.
+    # A spent count past the budget wraps the remaining budget; the RTE guard on
+    # that subtraction is the first goal it breaks, later asserts assume it.
     "slot_open_dropped": (
         "batch_continue_slot",
-        "cs_budget",
+        "unsigned_overflow",
         "nc_solver.c",
         "    requires cs_open: *spent < o->max_iterations <= NC_IK_MAX_ITERATIONS;\n",
         "    requires cs_open: o->max_iterations <= NC_IK_MAX_ITERATIONS;\n",
@@ -377,15 +378,13 @@ BATCH_CONTROLS = {
         "        (*recovered)++;\n        /*@ assert cont_store_slot:",
         "        (*recovered)++;\n        results[0].iterations = 0;\n        /*@ assert cont_store_slot:",
     ),
-    # The recovered counter may be one of the options' integer fields.
-    "recovered_options_aliased": (
+    # A store through the options between the slot and the end of the pass.
+    "store_writes_options": (
         "nc_ik_batch_continue",
         "cont_store_kept",
-        *scoped(
-            "(o == \\null || \\separated(recovered,o)) &&\n",
-            "",
-            CONTINUE_DEF,
-        ),
+        "nc_solver.c",
+        "        (*recovered)++;\n        /*@ assert cont_store_slot:",
+        "        (*recovered)++;\n        ((nc_ik_options *)o)->max_iterations = 0;\n        /*@ assert cont_store_slot:",
     ),
     # Slots that were not pending carry no converged fact.
     "end_before_unguarded": (
