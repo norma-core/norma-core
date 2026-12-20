@@ -326,7 +326,7 @@ asyncio.run(main())
 |  | [Arduino Nicla Sense Env](../../../drivers/arduino-nicla-sense-env) | ✅ Linux supported |
 |  | [Arduino Nicla Sense ME](../../../drivers/arduino-nicla-sense-me) | ✅ Supported |
 |  | [INA226 power/current monitor](../../../drivers/ina226) | ✅ Linux supported |
-|  | [HIKMICRO thermal sensors](../../../drivers/hikmicro-thermal) | ✅ Linux supported |
+|  | [HIKMICRO thermal sensors](../../../drivers/hikmicro-thermal) | ✅ Linux and Windows supported |
 |  | [Kernel log (dmesg)](../../../drivers/dmesg) | ✅ Linux supported |
 | **Cameras & Devices** | [UVC USB cameras](../../../drivers/usbvideo) | ✅ Supported |
 |  | [Raspberry Pi OV5647 camera](../../../drivers/ov5647) | ✅ Supported |

@@ -20,8 +20,16 @@ pub mod hikmicro_proto {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod common;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as platform;
 pub mod y16;
 
 pub const DEFAULT_QUEUE_PREFIX: &str = "hikmicro-thermal";
@@ -105,8 +113,12 @@ async fn run_manager<T: StationEngine + Send + Sync + 'static>(
             break;
         }
 
-        #[cfg(target_os = "linux")]
-        match linux::discover_cameras() {
+        // Blocking USB and Media Foundation calls stay off the async workers.
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        match tokio::task::spawn_blocking(platform::discover_cameras)
+            .await
+            .unwrap_or_else(|e| Err(format!("discovery task failed: {}", e)))
+        {
             Ok(cameras) => {
                 for camera in cameras {
                     {
@@ -182,9 +194,9 @@ async fn run_manager<T: StationEngine + Send + Sync + 'static>(
             Err(e) => warn!("HIKMICRO discovery failed: {}", e),
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
-            warn!("hikmicro-thermal capture is Linux-only");
+            warn!("hikmicro-thermal capture runs on Linux and Windows only");
             break;
         }
 
@@ -210,7 +222,7 @@ async fn run_manager<T: StationEngine + Send + Sync + 'static>(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn run_camera_capture(
     camera: CameraIdentity,
     sink: Sink,
@@ -220,14 +232,14 @@ async fn run_camera_capture(
 ) -> Result<(), String> {
     let device_info_camera = camera.clone();
     let device_info =
-        tokio::task::spawn_blocking(move || linux::read_device_info(&device_info_camera))
+        tokio::task::spawn_blocking(move || platform::read_device_info(&device_info_camera))
             .await
             .map_err(|e| format!("HIKMICRO device-info task failed: {}", e))?;
 
     let capture_camera = camera.clone();
     let capture_stop = stop.clone();
     tokio::task::spawn_blocking(move || {
-        linux::capture_continuous(
+        platform::capture_continuous(
             &capture_camera,
             device_info,
             &sink,
@@ -283,6 +295,8 @@ pub struct CameraIdentity {
     pub manufacturer: String,
     pub product: String,
     pub unique_id: String,
+    /// Windows: the Media Foundation symbolic link of the video interface. Empty on Linux.
+    pub device_path: String,
 }
 
 /// Write target for the capture thread, which runs on `spawn_blocking`.

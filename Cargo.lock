@@ -1116,12 +1116,14 @@ name = "hikmicro-thermal"
 version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
+ "cc",
  "libc",
  "libusb1-sys",
  "log",
  "md5",
  "norm-uvc-sys",
  "normfs",
+ "normfs-time",
  "prost",
  "prost-build",
  "station_iface",

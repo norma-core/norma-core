@@ -67,6 +67,10 @@ fn skip_reason(link: &str, in_pc: impl FnOnce() -> i32) -> Option<&'static str> 
     if !link.to_ascii_lowercase().starts_with(r"\\?\usb#") {
         return Some("not a USB camera (virtual, network or built-in sensor)");
     }
+    // As on Linux: HIKMICRO cameras are handled by their dedicated driver.
+    if usb_ids(link).0 == 0x2bdf {
+        return Some("a HIKMICRO thermal camera, for the hikmicro-thermal driver");
+    }
     match in_pc() {
         1 => Some("built into this computer"),
         // Unknown keeps the camera.
@@ -671,6 +675,12 @@ mod tests {
     #[test]
     fn skips_a_virtual_camera_without_asking_windows() {
         assert!(skip_reason(PHONE, || panic!("only USB cameras are looked up")).is_some());
+    }
+
+    #[test]
+    fn leaves_a_hikmicro_camera_to_its_own_driver() {
+        let thermal = r"\\?\usb#vid_2bdf&pid_0102&mi_00#7&38b9823d&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+        assert!(skip_reason(thermal, || 0).is_some());
     }
 
     #[test]
