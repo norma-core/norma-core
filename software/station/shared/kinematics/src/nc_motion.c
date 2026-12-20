@@ -3139,6 +3139,7 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
     ensures direction_result: motion_direction(d,64);
     ensures direction_free: walk->contact == 0 ==> \forall integer i; 0 <= i < 3 ==>
       d[i] == -walk->direction[i];
+    ensures direction_near: walk->contact == 0 ==> motion_direction(d,2);
     ensures direction_first: motion_placed(&walk->low);
     ensures direction_second: motion_placed(&walk->high);
     ensures direction_ready_low: motion_ready(&walk->low);
@@ -3989,7 +3990,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
           walk.high.shape == motion_high{Pre}((nc_shape*)a,(nc_shape*)b) &&
           walk.pair.low == walk.low.shape && walk.pair.high == walk.high.shape &&
           walk.low.shape->link < walk.high.shape->link;
-        loop invariant walk_shape_init: \initialized(&walk.low.shape) && \initialized(&walk.high.shape);
+        loop invariant walk_shape_init: \initialized(&walk.low.shape) && \initialized(&walk.high.shape) &&
+          \initialized(&walk.pair.low) && \initialized(&walk.pair.high);
         loop invariant walk_first: first == 0 || first == 1;
         loop invariant walk_start: first == 1 ==> walk.s == 0 && walk.contact == 0 &&
           out->contacts == \at(out->contacts,Pre);
@@ -4172,6 +4174,16 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert step_s_gap: walk_s_state(&walk); */
         if (first) {
             walk.pair.radius = radius;
+            /*@ assert call_travel_1: \valid(&walk.pair) && \valid_read(walk.pair.low) &&
+                  \valid_read(walk.pair.high); */
+            /*@ assert call_travel_2: \initialized(&walk.pair.low) &&
+                  \initialized(&walk.pair.high) && \initialized(&walk.pair.radius); */
+            /*@ assert call_travel_6:
+                  -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */
+            /*@ assert call_travel_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15)); */
+            /*@ assert call_travel_12: \separated(&walk.pair,m) &&
+                  \separated(&walk.pair,walk.pair.low) && \separated(&walk.pair,walk.pair.high) &&
+                  \separated(&walk.pair,start+(0..15)) && \separated(&walk.pair,goal+(0..15)); */
             bound_travel(m, start, goal, &walk.pair);
             if (!(sum < -NC_MOTION_CLEARANCE)) {
                 least_overlap(&walk.low, &walk.high, d, &sum);
