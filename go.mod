@@ -10,12 +10,12 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/fogleman/gg v1.3.0
 	github.com/logrusorgru/aurora v2.0.3+incompatible
-	github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261220171641-843de5b41c38
+	github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261220194915-b5db0d747091
 	github.com/norma-core/norma-core/shared/gremlin_go v0.0.0-20261203160728-78dd9f3774f1
 	github.com/norma-core/normfs/normfs_go v0.0.0-20261220174322-d0138df137a7
 	github.com/parquet-go/parquet-go v0.29.0
 	github.com/rs/zerolog v1.35.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.63.0
 )
 
 require (
@@ -56,12 +56,12 @@ require (
 	github.com/twpayne/go-geom v1.6.1 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
 	github.com/zeebo/xxh3 v1.1.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/image v0.39.0 // indirect
 	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261009151841-97e8ea77aa2a // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect

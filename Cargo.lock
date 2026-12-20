@@ -1817,9 +1817,9 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "ncmesh"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82ab984baeec65ded28c96afbd8c0c76dfdb6dc90162f424ecde2a44f2915c92"
+checksum = "cca81231c89767a6851a51d46427e7346ffd73848301baa2f408fcb788f8e72c"
 dependencies = [
  "aws-lc-sys",
  "cc",
@@ -1830,7 +1830,7 @@ dependencies = [
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "windows-sys 0.61.1",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
