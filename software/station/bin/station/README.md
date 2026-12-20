@@ -484,6 +484,10 @@ connected, peers exchange addresses over the encrypted session and test
 direct UDP. They switch when the direct path scores better on round-trip
 time and probe loss. The `--web` and `--tcp` listeners are independent.
 
+Station uses ncmesh 0.2.0. Upgrade the relays, Cloud API and native clients
+together. Peers on ncmesh 0.1.x cannot use the new UDP or TCP framing.
+Existing Mesh IDs and private invites stay valid.
+
 **By default every authenticated Mesh peer can read all queues and write
 application queues, including commands.** To restrict access to Cockpit,
 choose **Show my Mesh ID** in Cockpit, set `COCKPIT_MESH_ID` to that value

@@ -10,9 +10,9 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/fogleman/gg v1.3.0
 	github.com/logrusorgru/aurora v2.0.3+incompatible
-	github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261217222457-a488fa8eddbb
+	github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261220171641-843de5b41c38
 	github.com/norma-core/norma-core/shared/gremlin_go v0.0.0-20261203160728-78dd9f3774f1
-	github.com/norma-core/normfs/normfs_go v0.0.0-20261217232524-cf1d46c92c88
+	github.com/norma-core/normfs/normfs_go v0.0.0-20261220174322-d0138df137a7
 	github.com/parquet-go/parquet-go v0.29.0
 	github.com/rs/zerolog v1.35.0
 	golang.org/x/net v0.62.0

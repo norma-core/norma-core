@@ -1817,9 +1817,9 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "ncmesh"
-version = "0.1.6"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bd54985c46224e74f680c8b5c84db161ce59c4e42af91b3bd4742db5bcdf9f3"
+checksum = "82ab984baeec65ded28c96afbd8c0c76dfdb6dc90162f424ecde2a44f2915c92"
 dependencies = [
  "aws-lc-sys",
  "cc",
@@ -1906,9 +1906,9 @@ dependencies = [
 
 [[package]]
 name = "normfs"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ad891b1f45a1194abfe7a5385589f58e44bc29f40f2c939a0c7a3e0fa79cc03"
+checksum = "6fcd98fa73a21f7459e99544544e5197b97e246698442fcdcd51c8b12479f9f2"
 dependencies = [
  "bytes",
  "cc",
@@ -1934,9 +1934,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-cloud"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0680e23e01de62ae45b2fced3289adcb287f478def5b0a8936aca84d683edbec"
+checksum = "2e53b38cce83c06bb70324564ac0a3d2f1c7a6eb0f4002e6409863b4acc54953"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1956,9 +1956,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-crypto"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d150889cd8d77c5f7c2dc701e9276062935e185d1de84fb9863911d09d3d0e34"
+checksum = "02b7285cff8338cb619136ef243d3a291167b65c4495a3462204d49886b56a7e"
 dependencies = [
  "aes-gcm",
  "aws-lc-rs",
@@ -1976,9 +1976,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-fs"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1b607c6521145d681d4c4005362daf727cb8623a8d8989c353515d8420f87e6"
+checksum = "fbfed604e249db1565a229da72ad2b50574de463c20924f8197ad6e2c2461839"
 dependencies = [
  "bytes",
  "cc",
@@ -1991,9 +1991,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-store"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06a883506d8393221f8e2f2893a164b22bd0f767ec5ddcb8ed438442fc9aeb4a"
+checksum = "2311abf1fbb8db28796d93dcd8fbffe76ba985cbb0e50d0f60c7395a8e07ffec"
 dependencies = [
  "bytes",
  "cc",
@@ -2012,9 +2012,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-time"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b04ba1f043da8a57f822961c1c65ea1c508b7e96ab0fcd8c451ce20f35c1a3b7"
+checksum = "a9a16af2a95b100abd5a664b5824edd6bf65a61f0c567d583c8aae7560dba1ac"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
@@ -2022,9 +2022,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-types"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3cbb38a88380e5ea866e0651532eb92c752147f3bd218222adb0f33f46e4718d"
+checksum = "0f60c7fd9ae055092b048aaa68d51b77822b98b2100bf23db385d8837ffc0456"
 dependencies = [
  "bytes",
  "cc",
@@ -2033,9 +2033,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-wal"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0ba4c6057ea0ed33aa9d82840a9c0fa85dc84a601b4f157b14c7710043dac47"
+checksum = "fe9f57a86276b653f4c976f61ab16351b1373143139715b940c9d733e37a816c"
 dependencies = [
  "bytes",
  "cc",
@@ -3539,9 +3539,9 @@ checksum = "1dccffe3ce07af9386bfd29e80c0ab1a8205a2fc34e4bcd40364df902cfa8f3f"
 
 [[package]]
 name = "uintn"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb424c23975a84d997b6bce8817d927dd72a0e9bf2ec7dabfd134ccdc1b986d2"
+checksum = "daac5cf63c2697715bba32f73aa4c89039ad26a92abec14be38fe723aad32ad7"
 dependencies = [
  "bytes",
  "cc",
