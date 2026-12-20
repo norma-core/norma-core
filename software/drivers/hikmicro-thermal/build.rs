@@ -14,8 +14,17 @@ fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=../../../protobufs/drivers/hikmicro/hikmicro.proto");
 
     let target = env::var("TARGET").unwrap_or_default();
-    if !target.contains("linux") {
-        println!("cargo:warning=hikmicro-thermal only captures on Linux");
+    if target.contains("windows") {
+        cc::Build::new()
+            .file("src/windows/hik_shim.c")
+            .warnings(true)
+            .compile("nc_hik");
+        println!("cargo:rerun-if-changed=src/windows/hik_shim.c");
+        for lib in ["mf", "mfplat", "mfreadwrite", "mfuuid", "ole32", "cfgmgr32"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    } else if !target.contains("linux") {
+        println!("cargo:warning=hikmicro-thermal only captures on Linux and Windows");
     }
 
     Ok(())

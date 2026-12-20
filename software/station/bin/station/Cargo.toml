@@ -66,6 +66,9 @@ arduino-nicla-sense-env = { path = "../../../drivers/arduino-nicla-sense-env", o
 hikmicro-thermal = { path = "../../../drivers/hikmicro-thermal" }
 ina226 = { path = "../../../drivers/ina226", optional = true }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+hikmicro-thermal = { path = "../../../drivers/hikmicro-thermal" }
+
 [build-dependencies]
 bindgen = "0.72"
 cc = "1.2"

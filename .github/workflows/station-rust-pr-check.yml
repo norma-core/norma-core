@@ -329,13 +329,12 @@ jobs:
         with:
           key: windows
 
-      # The same crates as on macOS.
+      # The macOS crates, and hikmicro-thermal, which has a Windows backend.
       - name: Test
         run: >-
           cargo test --workspace --locked --no-fail-fast
           --exclude ov5647 --exclude libcamera-sys-static
           --exclude i2c-async --exclude ina226 --exclude arduino-nicla-sense-env
-          --exclude hikmicro-thermal
 
   build-libcamera:
     name: Build libcamera (bookworm)

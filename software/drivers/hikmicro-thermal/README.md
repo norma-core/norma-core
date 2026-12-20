@@ -1,15 +1,19 @@
 # HIKMICRO thermal acquisition
 
 Enable `drivers.hikmicro-thermal.enabled: true` in the configuration passed to
-station. The Linux driver discovers USB `2bdf:0102` and publishes
+station. The driver runs on Linux and Windows. It discovers USB `2bdf:0102` and publishes
 `hikmicro-thermal/<serial>`, with device information in
-`hikmicro-thermal/device-info/<serial>`. The generic USB video driver excludes vendor `2bdf`.
+`hikmicro-thermal/device-info/<serial>`. The generic USB video driver excludes vendor `2bdf`
+on both.
+
+`src/common.rs` holds what both share: the calibration transaction, the capture
+loop and the records. `src/linux.rs` and `src/windows/` only reach the camera.
 
 Station's `libuvc` and `v4l2` Cargo features control the generic USB video driver.
 Disabling `libuvc` there does not disable this dedicated thermal driver or its
 direct USB access requirements; it does not use the generic V4L2 fallback.
 
-## Production flow
+## Production flow (Linux)
 
 1. Discover through libuvc and register the thermal queue.
 2. Open through libusb, claim control interface 0 (detach the kernel driver if
@@ -96,3 +100,41 @@ Optionally set `HIKMICRO_PROBE_OUT` to a new directory to save the last frame an
 its matching camera calibration for decoder replay. Direct libusb access requires
 read/write permission on `/dev/bus/usb/<bus>/<device>`; access to `/dev/videoN`
 alone does not establish this.
+
+## Windows
+
+The camera stays on Windows' own UVC driver (`usbvideo.sys`), as other camera
+programs expect, so no driver change (Zadig, WinUSB) is needed, and libusb cannot
+claim its control interface. The same production flow runs through other paths:
+
+1. Discover through Media Foundation: video capture devices whose symbolic link
+   names `vid_2bdf&pid_0102`. The serial number is the USB device's instance
+   id (`USB\VID_2BDF&PID_0102\<serial>`), so the queue names match Linux.
+2. Read the device and configuration descriptors from the hub the camera is
+   plugged into (`IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION`), which needs
+   no administrator rights.
+3. Run the calibration transaction on extension unit 10 through the media
+   source's `IKsControl`: the unit is the vendor-specific topology node that
+   answers the GUID from unit 10's descriptor. A property GET of no data is
+   GET_LEN. Windows asks the camera for the length on every call (it changes
+   from 5 to 512 during the transaction), so the Linux kernel's cached size is
+   no issue here.
+4. Open a Media Foundation source reader with converters disabled and select
+   the native YUY2 256×196 type nearest 25 FPS. The UVC format and frame
+   indices in the session record come from the configuration descriptor.
+5. From there on the shared capture loop runs, as on Linux. Frame stamps are
+   taken when Media Foundation hands the frame over.
+
+Checked on 2026-12-20 with camera EA8014671 on Windows 11: calibration 14404
+bytes in 29 chunks, factory blob 14336 bytes at offset 68; YUY2 256×196 at
+25 FPS, UVC format 1, frame **3**; complete 100352-byte frames with runtime
+marker `aabbccdd`. The viewer's `renderThermalFrame` decoded a captured frame
+with `usedCalibration=true`, 23.9–27.0 °C in a room.
+
+With exactly one camera connected and no other program using it:
+
+```sh
+cargo test -p hikmicro-thermal camera_calibration_and_compact_stream -- --ignored --nocapture
+```
+
+`HIKMICRO_PROBE_OUT` works as on Linux and also saves the configuration descriptors.

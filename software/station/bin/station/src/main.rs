@@ -234,7 +234,7 @@ struct Station {
         Vec<Arc<usbvideo::pipeline::USBVideoManager<usbvideo::windows::CameraWindowsDriver>>>,
     >,
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     hikmicro_thermal_handle: Mutex<Option<hikmicro_thermal::HikmicroThermalHandle>>,
 
     #[cfg(feature = "ov5647")]
@@ -585,7 +585,7 @@ impl Station {
             cloud_flush: parking_lot::Mutex::new(None),
             video_control_hub: tokio::sync::Mutex::new(None),
             usbvideo_instances: parking_lot::Mutex::new(Vec::new()),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             hikmicro_thermal_handle: Mutex::new(None),
             #[cfg(feature = "ov5647")]
             ov5647_handle: Mutex::new(None),
@@ -1006,7 +1006,7 @@ impl Station {
             log::info!("No USB video configuration found");
         }
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Some(hikmicro_config) = &self.config.drivers.hikmicro_thermal {
             if hikmicro_config.enabled {
                 let config = hikmicro_thermal::HikmicroThermalConfig {
@@ -1034,7 +1034,7 @@ impl Station {
             log::info!("No HIKMICRO thermal configuration found");
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         if self
             .config
             .drivers
@@ -1042,7 +1042,7 @@ impl Station {
             .as_ref()
             .is_some_and(|config| config.enabled)
         {
-            log::warn!("HIKMICRO thermal driver requested but is Linux-only");
+            log::warn!("HIKMICRO thermal driver requested but runs only on Linux and Windows");
         }
 
         #[cfg(feature = "yahboom-dogzilla-lite")]
@@ -1187,8 +1187,10 @@ impl Station {
         }
         log::info!("USB video instances stopped");
 
-        #[cfg(target_os = "linux")]
-        if let Some(handle) = self.hikmicro_thermal_handle.lock().take() {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        let hikmicro_thermal_handle = self.hikmicro_thermal_handle.lock().take();
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if let Some(handle) = hikmicro_thermal_handle {
             log::info!("Stopping HIKMICRO thermal driver...");
             handle.stop().await;
             log::info!("HIKMICRO thermal driver stopped");
