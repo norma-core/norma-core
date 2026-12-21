@@ -1817,9 +1817,9 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "ncmesh"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47af2950066f0b70792d3edda5a4300fd44f3b39814e362a34f1e59b599946ed"
+checksum = "5c43fefe4e3dee53d86642752d39ed3a2f7114d424c0dbd33d2eeac588e7330b"
 dependencies = [
  "aws-lc-sys",
  "cc",

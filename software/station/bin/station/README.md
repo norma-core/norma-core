@@ -484,10 +484,10 @@ connected, peers exchange addresses over the encrypted session and test
 direct UDP. They switch when the direct path scores better on round-trip
 time and probe loss. The `--web` and `--tcp` listeners are independent.
 
-Station uses ncmesh 0.3.0. Upgrade Station, Cloud, clients and relays in the
-same maintenance window. Older clients may expect a peer address in relay
-discovery replies. Peers now exchange direct addresses inside the encrypted
-session. Mesh IDs and private invites stay valid.
+Station uses ncmesh 0.3.1. When upgrading from 0.2.x, update Station, Cloud,
+clients and relays in the same maintenance window. Older clients may expect
+a peer address in relay discovery replies. Since 0.3.0, peers exchange direct
+addresses inside the encrypted session. Mesh IDs and private invites stay valid.
 
 **By default every authenticated Mesh peer can read all queues and write
 application queues, including commands.** To restrict access to Cockpit,
