@@ -14,7 +14,7 @@ yahboom-dogzilla-lite = ["dep:yahboom-dogzilla-lite"]
 
 [dependencies]
 prost = { workspace = true }
-ncmesh = "0.2.1"
+ncmesh = "0.3.0"
 normfs = { workspace = true, features = ["websocket"] }
 normfs-types = { workspace = true }
 clap = { version = "4.5", features = ["derive"] }

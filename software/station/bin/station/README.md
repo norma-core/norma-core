@@ -484,10 +484,10 @@ connected, peers exchange addresses over the encrypted session and test
 direct UDP. They switch when the direct path scores better on round-trip
 time and probe loss. The `--web` and `--tcp` listeners are independent.
 
-Station uses ncmesh 0.2.1 and works with 0.2.0 relays. When upgrading from
-0.1.x, update the relays, Cloud API and native clients together because the
-UDP and TCP framing changed in 0.2.0. Existing Mesh IDs and private invites
-stay valid.
+Station uses ncmesh 0.3.0. Upgrade Station, Cloud, clients and relays in the
+same maintenance window. Older clients may expect a peer address in relay
+discovery replies. Peers now exchange direct addresses inside the encrypted
+session. Mesh IDs and private invites stay valid.
 
 **By default every authenticated Mesh peer can read all queues and write
 application queues, including commands.** To restrict access to Cockpit,
@@ -986,9 +986,9 @@ Each lease gives one browser a temporary Station address. Revocation, a
 registration change or ten seconds without renewal closes its streams.
 The lease ends after at most 30 minutes.
 
-The browser uses ncmesh over WebRTC to reach a relay. Station serves the
-embedded Viewer build on port 2 of the temporary address. Live data,
-camera feeds and commands use native NormFS streams on port 1. Cloud
+The browser reaches a Mesh relay over WebRTC or secure WebSockets (WSS).
+Station serves the embedded Viewer on port 2 of the temporary address.
+Live data, camera feeds and commands use NormFS streams on port 1. Cloud
 authenticates workspace members and supplies the connection bootstrap.
 It never forwards Viewer files or queue traffic. Local Viewer and the
 native WebSocket API keep using the regular listeners.
