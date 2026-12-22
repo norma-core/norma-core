@@ -1599,6 +1599,9 @@
       \prover("alt-ergo","cvc5",60),
       \prover("alt-ergo","cvc5",180);
 */
+/* A step meant to close by a lemma must reach the prover unfiltered: Wp.filter keeps the
+ * lemma but drops the typing hypotheses of the goal (is_uint32_chunk, is_uint32), which the
+ * lemma's instance needs, so the instance no longer applies. */
 /*@ strategy call_peel:
       \tactic("Wp.split", \goal(a && b), \children(call_peel)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(call_peel)),
