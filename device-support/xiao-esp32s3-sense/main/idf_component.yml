@@ -5,3 +5,7 @@ dependencies:
     git: https://github.com/VBMart/normfs.git
     path: normfs-lite
     version: normfs-lite-esp32s3
+  mesh-lite:
+    git: https://github.com/VBMart/normfs.git
+    path: mesh-lite
+    version: normfs-lite-esp32s3

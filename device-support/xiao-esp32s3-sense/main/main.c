@@ -18,6 +18,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mbedtls/sha256.h"
+#include "mesh.h"
 #include "nl_net.h"
 #include "nvs_flash.h"
 #include "secrets.h"
@@ -111,7 +112,7 @@ void app_main(void)
     card_start(store);
 
     wifi_start();
-    if (esp_netif_sntp_sync_wait(pdMS_TO_TICKS(20000)) != ESP_OK) ESP_LOGW(TAG, "no time from the internet yet");
+    if (clock_wall_ns() / 1000000000u < 1700000000u && esp_netif_sntp_sync_wait(pdMS_TO_TICKS(20000)) != ESP_OK) ESP_LOGW(TAG, "no time from the internet yet");
     app_start_id = clock_wall_ns();
 
     uint64_t opened = clock_mono_ns();
@@ -126,16 +127,25 @@ void app_main(void)
     if (!net || xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, 5, NULL, 1) != pdPASS) { ESP_LOGE(TAG, "no network service"); return; }
     sysinfo_start(store, net, serial);
     camera_start(store, serial);
+    if (!mesh_start(7443, cfg.tcp_port, cfg.web_port)) ESP_LOGE(TAG, "no mesh");
     ESP_LOGI(TAG, "queues opened in %u ms", (unsigned)((clock_mono_ns() - opened) / 1000000));
 
+    size_t lowest = SIZE_MAX;
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        for (int i = 0; i < 50; i++) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+            size_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);       // ESP-IDF's own minimum also counts the 64 kB it sets aside at the start
+            if (f < lowest) lowest = f;
+            if (getchar() == 'i') mesh_print_invite();
+            if (!store->mesh_id) store->mesh_id = mesh_id();
+            mesh_tick();
+        }
         struct camera_info c = camera_info();
         wifi_ap_record_t ap = {0};
         esp_wifi_sta_get_ap_info(&ap);
-        ESP_LOGI(TAG, "%.1f fps, %u pictures, %u failed, last %u B; %d clients; rssi %d; free %u kB internal (lowest %u), %u kB psram", c.fps,
-                 (unsigned)c.frames, (unsigned)c.failed, (unsigned)c.last_len, nl_net_peers(net), ap.rssi,
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024, (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024,
+        ESP_LOGI(TAG, "%.1f fps, %u pictures, %u failed, last %u B; %d clients; %s; rssi %d; free %u kB internal (lowest %u), %u kB psram", c.fps,
+                 (unsigned)c.frames, (unsigned)c.failed, (unsigned)c.last_len, nl_net_peers(net), mesh_state(), ap.rssi,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024, (unsigned)(lowest / 1024),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
         struct card_info d = card_info();
         if (d.ok) ESP_LOGI(TAG, "card: %llu kB written, %llu records lost, %u errors, slowest write %u ms", d.written / 1024, d.lost, (unsigned)d.errors, (unsigned)d.slowest_ms);

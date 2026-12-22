@@ -1,7 +1,8 @@
 # Station lite for the XIAO ESP32-S3 Sense
 
 A small Station on a Seeed XIAO ESP32-S3 Sense: its camera, the real Station Viewer, and NormFS queues on the microSD card.
-NormFS itself is the component [normfs-lite](https://github.com/VBMart/normfs/tree/normfs-lite-esp32s3/normfs-lite).
+NormFS and the mesh are the components [normfs-lite](https://github.com/VBMart/normfs/tree/normfs-lite-esp32s3/normfs-lite) and
+[mesh-lite](https://github.com/VBMart/normfs/tree/normfs-lite-esp32s3/mesh-lite).
 
 | Queue | What |
 |---|---|
@@ -10,7 +11,8 @@ NormFS itself is the component [normfs-lite](https://github.com/VBMart/normfs/tr
 | `inference-states` | the newest record of each queue; the viewer follows it |
 | `startups` | one record per start |
 
-Ports as in Station: viewer and WebSocket on 8889, NormFS over TCP on 8888. **There is no password: use it in a trusted network only.**
+Ports as in Station: viewer and WebSocket on 8889, NormFS over TCP on 8888. **These two have no password: use them in a trusted
+network only.** From outside, use the mesh.
 
 ## Build
 
@@ -24,8 +26,16 @@ FAT32, one partition. The firmware never formats it. Everything goes to `/normfs
 folder. Without a card, the queues live in memory (about 5 s of pictures). When a queue reaches its limit the oldest file goes:
 the pictures take up to 23 GB, about 13 hours at 500 kB/s. The limits are in `rules` in `main/main.c`.
 
+## Mesh
+
+The board is an [ncmesh](https://github.com/norma-core/ncmesh) node on UDP port 7443, like a Station with mesh: mesh port 1 is NormFS, port 2 the viewer.
+Press `i` in the serial console and it prints its invite; give that to a client. **The invite is a secret: who has it can read and write
+everything.** At home the way is direct, from outside it goes through the project's public relay `mesh.normacore.dev`, and moves to a direct
+way when there is one. The relay sees ids, internet addresses and who talks to whom, but no content. `MESH_RELAY_HOST NULL` in
+`main/mesh.h` turns it off. The secret key lies unencrypted in the flash.
+
 ## Not yet
 
-Commands (tags and settings from the viewer are accepted as records but nothing acts on them), Mesh, motors, updates over the air.
+Commands (tags and settings from the viewer are accepted as records but nothing acts on them), mesh port 3 (Viewer sessions), motors, updates over the air.
 
 `bash test/test_messages.sh` reads the messages back with `protoc` and compares them with values written by hand.
