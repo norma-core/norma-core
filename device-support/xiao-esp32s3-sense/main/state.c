@@ -1,0 +1,50 @@
+#include "state.h"
+#include <stdio.h>
+#include <string.h>
+#include "camera.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "st_messages.h"
+
+#define MAX 8
+static struct nl_store *store;
+static SemaphoreHandle_t busy;
+static int states, queues[MAX], count;
+static uint32_t types[MAX];
+
+void state_init(struct nl_store *s)
+{
+    store = s;
+    busy = xSemaphoreCreateMutex();
+    states = nl_queue_open(store, "inference-states", 16);
+}
+
+int state_add(const char *queue, uint32_t type)
+{
+    int q = nl_queue_open(store, queue, strlen(queue));
+    if (q >= 0 && count < MAX) {
+        queues[count] = q;
+        types[count++] = type;
+    }
+    return q;
+}
+
+bool state_last(uint64_t *id) { return nl_last_id(store, states, id); }
+
+void state_write(void)
+{
+    static uint8_t msg[1024];
+    struct st_entry e[MAX];
+    size_t n = 0;
+    xSemaphoreTake(busy, portMAX_DELAY);
+    for (int i = 0; i < count; i++) {
+        if (!nl_last_id(store, queues[i], &e[n].last_id)) continue;
+        e[n].queue = store->queues[queues[i]].name;
+        e[n++].type = types[i];
+    }
+    const struct st_stamp t = {clock_mono_ns(), clock_wall_ns(), app_start_id, 0};
+    struct nl_record r = {msg, st_states(msg, sizeof msg, &t, e, n)};
+    uint64_t id;
+    if (r.len) nl_append(store, states, &r, 1, &id);
+    xSemaphoreGive(busy);
+}

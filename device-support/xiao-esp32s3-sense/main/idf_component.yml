@@ -1,0 +1,7 @@
+dependencies:
+  idf: ">=5.3"
+  espressif/esp32-camera: "^2.1.8"
+  normfs-lite:
+    git: https://github.com/VBMart/normfs.git
+    path: normfs-lite
+    version: normfs-lite-esp32s3
