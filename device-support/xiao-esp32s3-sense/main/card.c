@@ -22,6 +22,7 @@ static struct card_info info;
 static SemaphoreHandle_t busy;
 
 static void take(void *a) { xSemaphoreTake(busy, portMAX_DELAY); }
+static bool try_take(void *a) { return xSemaphoreTake(busy, 0); }
 static void give(void *a) { xSemaphoreGive(busy); }
 static uint64_t mono_ms(void) { return clock_mono_ns() / 1000000; }
 
@@ -113,7 +114,8 @@ bool card_start(struct nl_store *store)
     busy = xSemaphoreCreateMutex();
     if (!io || !disk || !busy) { ESP_LOGE(TAG, "not enough memory"); disk = NULL; return false; }
     mkdir("/sd/normfs", 0777);
-    const struct nl_disk_config c = {.root = "/sd/normfs", .io = io, .io_cap = IO, .step_ms = 5, .sync_ms = 1000, .mono_ms = mono_ms, .lock = take, .unlock = give};
+    const struct nl_disk_config c = {.root = "/sd/normfs", .io = io, .io_cap = IO, .step_ms = 15, .sync_ms = 1000, .mono_ms = mono_ms, .lock = take,
+                                     .try_lock = try_take, .unlock = give};
     nl_disk_init(disk, &c, store);
     info.ok = true;
     memcpy(info.name, card->cid.name, sizeof info.name - 1);

@@ -153,7 +153,7 @@ bool mesh_start(uint16_t udp_port, uint16_t normfs_port, uint16_t web_port)
     uint8_t *tmp = heap_caps_malloc(NL_MESH_SLOT_CAP, MALLOC_CAP_SPIRAM);
     if (!net || !tmp || !jobReady || !jobDone) { ESP_LOGE(TAG, "not enough memory"); return false; }
     return xTaskCreatePinnedToCore(keeper_task, "keeper", 3072, tmp, 4, NULL, 0) == pdPASS &&
-           xTaskCreatePinnedToCoreWithCaps(mesh_task, "mesh", STACK, &c, 5, &task, 1, MALLOC_CAP_SPIRAM) == pdPASS;     // the same as "net", so they take turns: "net" may be busy for minutes with the card
+           xTaskCreatePinnedToCoreWithCaps(mesh_task, "mesh", STACK, &c, 5, &task, 1, MALLOC_CAP_SPIRAM) == pdPASS;     // not on core 0: there it would stop the card task in the middle of a write
 }
 
 const uint8_t *mesh_id(void) { return running ? nl_mesh_id(nl_mesh_net_mesh(net)) : NULL; }
