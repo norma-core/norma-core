@@ -5,9 +5,11 @@ nc_ik_solve_fast and at the helpers in HELPERS, ghost calls included, and must
 equal the plan below exactly. HELPERS are the Jacobian, normal-equation and
 normalization parts of the fast path and small public wrappers.
 
-The batch functions (the four nc_ik_*batch* entries, batch_solve_impl and every
-batch_* helper) are NOT proved here. The run fails if the call closure reaches
-any of them, so no proved function calls one or uses its contract.
+The batch functions (the nc_ik_*batch* entries, batch_solve_impl and every
+batch_* helper) carry contracts that this replay does NOT prove (check_batch.py
+replays them): they are not roots, no proved function calls them, and no proved
+function's recipe uses a batch lemma stage (BATCH_STAGES). The run fails if the
+call closure reaches any of them or a recipe activates one of those stages.
 
 The forward kinematics part reuses the stages and recipes of
 check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
@@ -601,6 +603,60 @@ def solver_stages():
                 ),
             ),
         ),
+        "batch-model-init": (
+            ("batch_model_init_kept",),
+            replace(
+                LEMMA,
+                active=(
+                    "solve_frame_axis_init",
+                    "solve_frame_count_init",
+                    "solve_frame_joint_init",
+                    "solve_frame_tip_init",
+                ),
+            ),
+        ),
+        "kept-result-forward": (
+            ("solve_kept_result_forward",),
+            fk.Recipe(
+                ("converged-value.c", "kept_back"),
+                timeout=15,
+                active=(
+                    "acceptance_pose_numeric_symmetric",
+                    "solve_converged_result_framed",
+                    "solve_frame_option_fields_equal",
+                    "solve_frame_pose_equal",
+                    "solve_model_frame_reverse",
+                ),
+            ),
+        ),
+        "result-options": (("solve_converged_result_options",), LEMMA),
+        "prefix-values": (("batch_prefix_values",), LEMMA),
+        "prefix-bounded": (("batch_prefix_bounded",), LEMMA),
+        "prefix-init": (("batch_prefix_init",), LEMMA),
+        "prefix-converged": (
+            ("batch_prefix_converged",),
+            fk.Recipe(
+                ("solver.c", "prefix_converged"),
+                timeout=20,
+                active=("solve_converged_result_same", "batch_prefix_values"),
+            ),
+        ),
+        "rest-values": (("batch_rest_values",), LEMMA),
+        "rest-bounded": (("batch_rest_bounded",), LEMMA),
+        "rest-init": (("batch_rest_init",), LEMMA),
+        "rest-counts": (("batch_rest_counts",), LEMMA),
+        "rest-trans": (("batch_rest_trans",), LEMMA),
+        "rest-sub": (("batch_rest_sub",), LEMMA),
+        "mask-clear": (("batch_mask_clear",), LEMMA),
+        "mask-cleared": (("batch_mask_cleared",), LEMMA),
+        "rest-converged": (
+            ("batch_rest_converged",),
+            fk.Recipe(
+                ("solver.c", "prefix_converged"),
+                timeout=20,
+                active=("solve_converged_result_same", "batch_rest_values"),
+            ),
+        ),
         "cache-init-kept": (("fk_cache_init_kept",), LEMMA),
         "fast-step-fits": (
             ("fast_step_fits",),
@@ -656,6 +712,93 @@ LEMMA_CONTROLS = {
         ),
         "      acceptance_position_square(actual,target) <= position*position &&",
     ),
+    # Without the kept frame the later state may differ.
+    "forward_without_kept": (
+        "kept-result-forward",
+        "solve_kept_result_forward",
+        "nc_solver.c",
+        "      1 <= \\at(m->count,A) <= 16 && solve_kept{A,B}(m,t,o) &&\n      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n*/\n/* The same for options",
+        "      1 <= \\at(m->count,A) <= 16 &&\n      solve_converged_result{A}(m,t,o,r) ==> solve_converged_result{B}(m,t,o,r);\n*/\n/* The same for options",
+    ),
+    # A changed count changes which joints must be initialized.
+    "model_init_count_changed": (
+        "batch-model-init",
+        "batch_model_init_kept",
+        "nc_solver.c",
+        "      \\at(m->count,A) == \\at(m->count,B) && solve_model_init_frame{A,B}(m) &&",
+        "      solve_model_init_frame{A,B}(m) &&",
+    ),
+    # Below lo the rest says nothing about a slot.
+    "values_below_rest": (
+        "rest-values",
+        "batch_rest_values",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==>\n      \\at(r[k],A).status",
+        "      k < n && batch_rest_kept{A,B}(r,lo,n) ==>\n      \\at(r[k],A).status",
+    ),
+    # Without the rest kept the slot's errors may have changed.
+    "bounded_without_rest": (
+        "rest-bounded",
+        "batch_rest_bounded",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) && solve_out_bounded{A}(r+k) ==>",
+        "      lo <= k < n && solve_out_bounded{A}(r+k) ==>",
+    ),
+    # Without the rest kept the slot's cells may have been reset.
+    "init_without_rest": (
+        "rest-init",
+        "batch_rest_init",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) && control_out_init{A}(r+k) ==>",
+        "      lo <= k < n && control_out_init{A}(r+k) ==>",
+    ),
+    # Outside the range the rest says nothing.
+    "sub_outside": (
+        "rest-sub",
+        "batch_rest_sub",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==> batch_rest_kept{A,B}(r,k,k+1);",
+        "      lo <= k <= n && batch_rest_kept{A,B}(r,lo,n) ==> batch_rest_kept{A,B}(r,k,k+1);",
+    ),
+    # The cleared slot's own bit does change.
+    "mask_cleared_kept": (
+        "mask-cleared",
+        "batch_mask_cleared",
+        "nc_solver.c",
+        "0 <= s <= 10 ==> ((x & (unsigned int)~(1 << s)) & (1 << s)) == 0;",
+        "0 <= s <= 10 ==> (x & (1 << s)) == 0;",
+    ),
+    "mask_same_slot": (
+        "mask-clear",
+        "batch_mask_clear",
+        "nc_solver.c",
+        "      0 <= x <= 4294967295 && 0 <= s <= 10 && 0 <= k <= 10 && s != k ==>",
+        "      0 <= x <= 4294967295 && 0 <= s <= 10 && 0 <= k <= 10 ==>",
+    ),
+    # Without the second step the end state is unrelated to the middle one.
+    "trans_second_dropped": (
+        "rest-trans",
+        "batch_rest_trans",
+        "nc_solver.c",
+        "      batch_rest_kept{A,B}(r,lo,n) && batch_rest_kept{B,C}(r,lo,n) ==> batch_rest_kept{A,C}(r,lo,n);",
+        "      batch_rest_kept{A,B}(r,lo,n) ==> batch_rest_kept{A,C}(r,lo,n);",
+    ),
+    # Below lo the rest says nothing about a slot's counts.
+    "counts_below_rest": (
+        "rest-counts",
+        "batch_rest_counts",
+        "nc_solver.c",
+        "      lo <= k < n && batch_rest_kept{A,B}(r,lo,n) ==>\n      \\at(r[k].iterations,A)",
+        "      k < n && batch_rest_kept{A,B}(r,lo,n) ==>\n      \\at(r[k].iterations,A)",
+    ),
+    # Without the rest kept the slot may have changed.
+    "converged_without_rest": (
+        "rest-converged",
+        "batch_rest_converged",
+        "nc_solver.c",
+        "      lo <= k < n && \\at(1 <= m->count <= 16,P) && batch_rest_kept{A,B}(r,lo,n) &&",
+        "      lo <= k < n && \\at(1 <= m->count <= 16,P) &&",
+    ),
     # Near DBL_MAX a finite step can overflow the sum.
     "step_fits_unbounded": (
         "fast-step-fits",
@@ -663,6 +806,46 @@ LEMMA_CONTROLS = {
         "nc_solver.c",
         "      \\is_finite(q) && -1e6 <= q <= 1e6 && \\is_finite(s) ==>",
         "      \\is_finite(q) && \\is_finite(s) ==>",
+    ),
+    # Options that differ in position_only differ in the angle bound.
+    "options_without_flag": (
+        "result-options",
+        "solve_converged_result_options",
+        "nc_solver.c",
+        "      a->position_only == b->position_only &&\n      solve_converged_result(m,t,a,r)",
+        "      solve_converged_result(m,t,a,r)",
+    ),
+    # Outside the prefix the two states say nothing about a slot.
+    "values_outside_prefix": (
+        "prefix-values",
+        "batch_prefix_values",
+        "nc_solver.c",
+        "      0 <= k < n && batch_prefix_kept{A,B}(r,n) ==>\n      \\at(r[k],A).status",
+        "      0 <= k && batch_prefix_kept{A,B}(r,n) ==>\n      \\at(r[k],A).status",
+    ),
+    # Without the prefix kept the slot's errors may have changed.
+    "bounded_without_prefix": (
+        "prefix-bounded",
+        "batch_prefix_bounded",
+        "nc_solver.c",
+        "      0 <= k < n && batch_prefix_kept{A,B}(r,n) && solve_out_bounded{A}(r+k) ==>",
+        "      0 <= k < n && solve_out_bounded{A}(r+k) ==>",
+    ),
+    # Without the prefix kept the slot's cells may have been reset.
+    "init_without_prefix": (
+        "prefix-init",
+        "batch_prefix_init",
+        "nc_solver.c",
+        "      0 <= k < n && batch_prefix_kept{A,B}(r,n) && control_out_init{A}(r+k) ==>",
+        "      0 <= k < n && control_out_init{A}(r+k) ==>",
+    ),
+    # Without the prefix kept the slot may have changed.
+    "converged_without_prefix": (
+        "prefix-converged",
+        "batch_prefix_converged",
+        "nc_solver.c",
+        "      0 <= k < n && \\at(1 <= m->count <= 16,P) && batch_prefix_kept{A,B}(r,n) &&",
+        "      0 <= k < n && \\at(1 <= m->count <= 16,P) &&",
     ),
     # Without the stores' monotonicity the cache may be lost.
     "cache_kept_without_monotone": (
@@ -987,8 +1170,10 @@ def solver_plan():
 # first assertion the mutation falsifies: WP assumes earlier assertions when it
 # proves later ones, so a later one would still prove.
 CONTROLS = {
-    # Without the whole-struct reset, position_only and the padding stay unset;
-    # the ensures follows from the loop invariant, so the invariant is aimed at.
+    # Without the whole-struct reset, position_only and the padding stay unset.
+    # default_initialized is not the target: Qed derives it from the loop
+    # invariant default_loop_initialized at loop exit without a prover, so
+    # only the invariant's establishment can fail.
     "default_unreset": (
         "nc_ik_options_default",
         "default_loop_initialized",
@@ -1347,9 +1532,35 @@ CONTROLS = {
 }
 
 
-def batch_reach(reached):
-    """Batch functions in the call closure; none may be there."""
-    return sorted(name for name in reached if "batch" in name)
+# Lemma stages stated only for the batch, whose functions are not proved.
+BATCH_STAGES = {
+    "result-options",
+    "prefix-values",
+    "prefix-converged",
+    "prefix-bounded",
+    "prefix-init",
+    "rest-values",
+    "rest-bounded",
+    "rest-init",
+    "rest-counts",
+    "rest-trans",
+    "mask-clear",
+    "mask-cleared",
+    "rest-sub",
+    "rest-converged",
+    "kept-result-forward",
+    "batch-model-init",
+}
+
+
+def batch_reach(reached, functions):
+    """Batch functions in the closure, and batch stages a proved recipe uses."""
+    names = sorted(name for name in reached if "batch" in name)
+    stages = sorted(
+        {stage for recipe in functions.values() for stage in recipe.active}
+        & BATCH_STAGES
+    )
+    return names, stages
 
 
 def call_closure(args, build):
@@ -1570,9 +1781,11 @@ def main():
     stages = {**stages, **solver_stages()}
     functions = {**fk.function_plan(forward_lemmas), **solver_plan()}
     reached = call_closure(args, build)
-    batch = batch_reach(reached)
-    if batch:
-        raise ValueError(f"The proved functions reach batch functions: {batch}")
+    batch_names, batch_stages = batch_reach(reached, functions)
+    if batch_names or batch_stages:
+        raise ValueError(
+            f"Proved functions reach unproved batch contracts: {batch_names} {batch_stages}"
+        )
     functions = {name: recipe for name, recipe in functions.items() if name in reached}
     missing = reached - {*functions, *EXTERNAL}
     if missing:
