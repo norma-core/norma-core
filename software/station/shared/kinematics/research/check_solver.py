@@ -1606,6 +1606,7 @@ SHARED_BINDINGS = {
     "acceptance_complete_trace": ("acceptance_budget", "nc_pose_error_bound"),
     "advance_step_finite": ("fast_advance", "walk_advance"),
     "aggregate_initialized": ("fk_store_link", "motion", "nc_rodrigues", "pose_store"),
+    "call_result": ("batch_solve_call", "check_pair"),
     "evaluate_traced": ("evaluate", "solve_evaluate"),
     "fk_frame_initialization": (
         "fk_store_link",
