@@ -29,6 +29,7 @@
 #include "web.h"
 #include "wifi.h"
 #ifdef LAMP
+#include "kinematics.h"
 #include "lamp.h"
 #include "light.h"
 #endif
@@ -40,7 +41,7 @@
 #endif
 
 static const char *TAG = "station";
-#define ARENA (2752 * 1024)              // the video, the queues of this firmware, and room for 3 more small ones
+#define ARENA (2752 * 1024)              // the video, the queues of this firmware, and room for 2 more small ones
 
 // Memory and card space per queue. A record can be about as large as a page. At a start the last file is read through: 0.6 s per MB.
 // Whatever these say: when the card has less than 256 MB left, the largest queue (the video) loses its oldest file.
@@ -54,6 +55,7 @@ static const struct nl_rule rules[] = {
     {"system/", 32 * 1024, 2, 2 * MB, 128 * MB, true},
     {"dmesg/", 16 * 1024, 2, 2 * MB, 64 * MB, true},                  // this board's log: about 100 B per second
     {"inference-tags/", 8 * 1024, 2, 2 * MB, 64 * MB, true},
+    {"kinematics/", 16 * 1024, 2, 2 * MB, 64 * MB, true},             // the model is one record of 12 kB
     {"", 32 * 1024, 2, 2 * MB, 64 * MB, true},
 };
 static struct nl_store *store;
@@ -127,6 +129,7 @@ void app_main(void)
     camera_start(store, serial);
 #ifdef LAMP
     if (!lamp_start(store)) ESP_LOGE(TAG, "no lamp");
+    if (!kinematics_start(store)) ESP_LOGE(TAG, "no arm calculation");
 #endif
     if (!servo_start(store, serial)) ESP_LOGE(TAG, "no servo bus");
     s3_start(store);

@@ -28,6 +28,7 @@
 #include "s3.h"
 #include "sysinfo.h"
 #ifdef LAMP
+#include "kinematics.h"
 #include "lamp.h"
 #include "light.h"
 #endif
@@ -201,6 +202,15 @@ static esp_err_t h_status(httpd_req_t *r)
     cJSON_AddNumberToObject(c, "slowestMs", ci.slowest_ms);
     static struct s3_view sv;
     s3_look(&sv);
+#ifdef LAMP
+    struct kin_info ki = kin_info();
+    cJSON *ka = cJSON_AddObjectToObject(o, "arm");       // questions for the arm calculation
+    cJSON_AddNumberToObject(ka, "answers", ki.answers);
+    cJSON_AddNumberToObject(ka, "busy", ki.busy);
+    cJSON_AddNumberToObject(ka, "lastMs", ki.last_ms);
+    cJSON_AddNumberToObject(ka, "longestMs", ki.longest_ms);
+    cJSON_AddNumberToObject(ka, "stackFree", ki.stack);
+#endif
     cJSON *u = cJSON_AddObjectToObject(o, "s3");
     cJSON_AddBoolToObject(u, "on", sv.on);
     if (sv.on) s3_numbers(u, &sv);

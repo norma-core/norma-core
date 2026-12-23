@@ -3,5 +3,6 @@
 #include "nl_store.h"
 void state_init(struct nl_store *store);
 int state_add(const char *queue, uint32_t type);         // before the first state_write. Returns the queue
+bool state_append(int queue, const uint8_t *data, size_t len);     // waits up to a second for a card that is behind, then writes the state
 void state_write(void);                                  // any task
 bool state_last(uint64_t *id);

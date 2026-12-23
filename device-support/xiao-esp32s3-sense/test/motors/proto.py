@@ -20,6 +20,7 @@ class Proto:
             if sub: v = s.dec(sub, v)
             elif en: v = [s.enum[en].get(x, x) for x in v] if isinstance(v, bytes) else s.enum[en].get(v, v)
             elif typ == "string": v = v.decode()
+            elif typ == "double": v = [x[0] for x in struct.iter_unpack("<d", v)] if rep else struct.unpack("<d", v)[0]
             elif typ == "float": v = [x[0] for x in struct.iter_unpack("<f", v)] if rep else struct.unpack("<f", v)[0]
             elif typ == "sint32": v = v >> 1 ^ -(v & 1)
             if rep and not isinstance(v, list): out.setdefault(name, []).append(v)

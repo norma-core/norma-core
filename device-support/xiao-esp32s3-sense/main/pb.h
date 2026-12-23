@@ -93,4 +93,17 @@ static bool next(struct in *r)                           // false: the end, or b
     r->p += skip;
     return true;
 }
+static bool utf8(const uint8_t *p, size_t n)             // readers refuse a whole message for one wrong byte in a text
+{
+    for (size_t i = 0; i < n;) {
+        uint8_t c = p[i++];
+        if (c < 128) continue;
+        int more = c >= 0xC2 && c < 0xE0 ? 1 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : 0;
+        if (more == 0 || n - i < (size_t)more) return false;
+        if ((c == 0xE0 && p[i] < 0xA0) || (c == 0xED && p[i] > 0x9F) || (c == 0xF0 && p[i] < 0x90) || (c == 0xF4 && p[i] > 0x8F)) return false;
+        while (more--) if ((p[i++] & 0xC0) != 0x80) return false;
+    }
+    return true;
+}
+
 #pragma GCC diagnostic pop

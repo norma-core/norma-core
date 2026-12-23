@@ -89,6 +89,18 @@ mesh contact, which is the same as an invite: the cloud can then connect to this
 
 `test/cloud/run.sh` checks it on a PC against a stand-in cloud, `test/cloud/mock.py` and `board.py` do so with a board.
 
+## Arm calculation (lamp only)
+
+The station's inverse kinematics for the `nc-lamp` model: which joint angles put the light at a place, and is the whole way there free. Clients ask with
+`STC_KINEMATICS_COMMAND`, the model is in `kinematics/models`, the answers come in `kinematics/results`. **It only calculates: no motor moves.**
+
+- The solver is the station's own C code (`software/station/shared/kinematics`), and the model is made from `hardware/lamp/simulation` while building.
+  `main/kin_core.c` does what `kinematics.rs` does. `test/kinematics/run.sh` compares both on a PC: the answers are the same, byte for byte.
+- About 1 s with the check of the whole way, up to 3.5 s; 10-30 ms for angles alone. One question at a time on the lowest priority, 16 may wait, later ones get `S_BUSY`.
+  The camera and the card lose nothing meanwhile (`test/kinematics/load.py`).
+- A command may have 500 B, its id included. 110 kB of flash, 45 kB of PSRAM. `arm` in `/api/status` shows the times.
+- `test/kinematics/board.py` asks a board and compares with the station's answers.
+
 ## S3 bucket
 
 `http://<board>/s3` sets it up: endpoint, region, bucket, a folder, access key and secret key. Off until then. Each finished store file is copied once

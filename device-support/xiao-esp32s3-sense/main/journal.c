@@ -11,6 +11,9 @@
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#ifdef LAMP
+#include "kinematics.h"
+#endif
 #include "pb.h"
 #include "st_messages.h"
 #include "state.h"
@@ -116,31 +119,33 @@ static bool send_lines(bool backlog)
     return count > 0;
 }
 
-// ---- tags
+// ---- tags, and questions for the arm calculation
 
 static void take_commands(void)
 {
-    uint64_t last, first, id;
+    uint64_t last, first;
     while (nl_last_id(store, commands, &last) && commandsNext <= last) {
         if (nl_first_id(store, commands, &first) && first > commandsNext) commandsNext = first;
         int64_t n = nl_read_copy(store, commands, commandsNext++, in, sizeof in);
-        if (n > (int64_t)sizeof in) ESP_LOGW(TAG, "%u B of commands at once: tags in it are not read", (unsigned)n);
+        if (n > (int64_t)sizeof in) ESP_LOGW(TAG, "%u B of commands at once: tags and arm calculations in it are left out", (unsigned)n);
         if (n < 0 || n > (int64_t)sizeof in) continue;
         struct in r = in_of(in, (size_t)n);
         while (next(&r)) {}
         if (r.bad) continue;
         for (r = in_of(in, (size_t)n); next(&r);) {
             if (r.field != 10 || !r.is_bytes) continue;
-            struct in body = {0}, s = in_of(r.b, r.n);
+            struct in cid = {0}, body = {0}, s = in_of(r.b, r.n);
             uint64_t type = 0;
-            while (next(&s)) { if (s.field == 2 && !s.is_bytes) type = s.v; if (s.field == 3 && s.is_bytes) body = s; }
+            while (next(&s)) { if (s.field == 1 && s.is_bytes) cid = s; if (s.field == 2 && !s.is_bytes) type = s.v; if (s.field == 3 && s.is_bytes) body = s; }
+            (void)cid;
+#ifdef LAMP
+            if (!s.bad && type == 9) kin_accept(cid.b, cid.n, body.b, body.n);           // STC_KINEMATICS_COMMAND
+#endif
             if (s.bad || type != 2) continue;            // STC_INFERENCE_TAG_COMMAND
             const struct st_stamp t = {clock_mono_ns(), clock_wall_ns(), app_start_id, 0};
-            struct nl_record o = {msg, (uint32_t)st_tag(msg, sizeof msg, &t, body.b, body.n)};
-            if (!o.len) { ESP_LOGW(TAG, "a tag that cannot be read"); continue; }
-            bool ok = false;
-            for (int k = 0; k < 20 && !(ok = nl_append(store, tags, &o, 1, &id)); k++) vTaskDelay(pdMS_TO_TICKS(50));    // the card may be behind
-            if (ok) state_write(); else ESP_LOGE(TAG, "a tag was not saved");
+            size_t l = st_tag(msg, sizeof msg, &t, body.b, body.n);
+            if (!l) ESP_LOGW(TAG, "a tag that cannot be read");
+            else if (!state_append(tags, msg, l)) ESP_LOGE(TAG, "a tag was not saved");
         }
     }
 }
