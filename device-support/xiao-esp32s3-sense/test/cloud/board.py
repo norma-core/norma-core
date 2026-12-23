@@ -1,4 +1,4 @@
-"""Uses the viewer's cloud address on a board built with -DCLOUD_ORIGIN=http://<this computer>:<port>, while mock.py runs there: board.py <board ip> <port of mock.py>"""
+"""Uses the viewer's cloud address on a board built with -DCLOUD_ORIGIN=http://<this computer>:<port>, while mock.py runs there: board.py <board ip> <port of mock.py>. The board must not be linked yet: for a second run build with another port, then it drops the old link."""
 import http.client, json, sys, time, urllib.request
 IP = sys.argv[1]; bad = 0
 def ok(x, w, more=""):

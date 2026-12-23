@@ -18,13 +18,13 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
-#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/base64.h"
+#include "journal.h"
 #include "s3.h"
 #include "sysinfo.h"
 #ifdef LAMP
@@ -93,29 +93,9 @@ const char *web_reset_reason(void)
 }
 bool web_updating(void) { return updating; }
 
-// ---- the last lines of the log, also those of the camera driver, which go round esp_log
-#define LOG 6144
-static char logText[LOG] EXT_RAM_BSS_ATTR;
-static uint32_t logAt;
-static portMUX_TYPE logLock = portMUX_INITIALIZER_UNLOCKED;
-static void log_put(char c) { logText[__atomic_fetch_add(&logAt, 1, __ATOMIC_RELAXED) % LOG] = c; }
-static int log_line(const char *f, va_list a)
+static esp_err_t h_log(httpd_req_t *r)                   // the last lines of the log
 {
-    char t[200];
-    va_list b;
-    va_copy(b, a);
-    int n = vsnprintf(t, sizeof t, f, b);
-    va_end(b);
-    portENTER_CRITICAL(&logLock);
-    for (int i = 0; i < n && i < (int)sizeof t - 1; i++) log_put(t[i]);
-    portEXIT_CRITICAL(&logLock);
-    return vprintf(f, a);
-}
-void web_keep_log(void) { esp_log_set_vprintf(log_line); esp_rom_install_channel_putc(2, log_put); }
-static esp_err_t h_log(httpd_req_t *r)
-{
-    uint32_t to = logAt, n = to < LOG ? to : LOG;
-    for (uint32_t i = 0; i < n; i++) out[i] = logText[(to - n + i) % LOG];
+    size_t n = journal_last(out, 6144);
     headers(r, "text/plain");
     return httpd_resp_send(r, out, (ssize_t)n);
 }

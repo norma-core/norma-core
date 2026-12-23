@@ -1,4 +1,5 @@
 #include "st_messages.h"
+#include <stdio.h>
 #include "pb.h"
 
 static void stamp(struct w *w, uint32_t field, const struct st_stamp *t)
@@ -154,4 +155,84 @@ size_t st_sysinfo(uint8_t *out, size_t cap, const struct st_stamp *t, const stru
     }
     finish(w, all);
     return end(w);
+}
+
+static bool utf8(const uint8_t *p, size_t n)             // readers refuse a whole message for one wrong byte in a text
+{
+    for (size_t i = 0; i < n;) {
+        uint8_t c = p[i++];
+        if (c < 128) continue;
+        int more = c >= 0xC2 && c < 0xE0 ? 1 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : 0;
+        if (more == 0 || n - i < (size_t)more) return false;
+        if ((c == 0xE0 && p[i] < 0xA0) || (c == 0xED && p[i] > 0x9F) || (c == 0xF0 && p[i] < 0x90) || (c == 0xF4 && p[i] > 0x8F)) return false;
+        while (more--) if ((p[i++] & 0xC0) != 0x80) return false;
+    }
+    return true;
+}
+
+size_t st_tag(uint8_t *out, size_t cap, const struct st_stamp *t, const uint8_t *body, size_t len)
+{
+    struct w w = {out, cap, 0, false};
+    struct in r = in_of(body, len), at = {0}, tag = {0};
+    uint64_t type = 0;
+    while (next(&r)) {
+        if ((r.field == 1 && (r.is_bytes || r.n)) || ((r.field == 2 || r.field == 3) && !r.is_bytes)) return 0;
+        if (r.field == 1) type = r.v;
+        if (r.field == 2) at = r;
+        if (r.field == 3) tag = r;
+    }
+    if (r.bad || !utf8(tag.b, tag.n)) return 0;
+    num(&w, 1, t->mono_ns);
+    num(&w, 2, t->wall_ns);
+    num(&w, 3, t->app_start_id);
+    num(&w, 10, type == 1);                              // CT_REMOVE_TAG; all else is CT_ADD_TAG, as in the real station
+    if (at.n) bytes(&w, 11, at.b, at.n);
+    if (tag.n) bytes(&w, 12, tag.b, tag.n);
+    return end(&w);
+}
+
+size_t st_log(uint8_t *out, size_t cap, const struct st_stamp *t, const struct st_log *l)
+{
+    struct w w = {out, cap, 0, false};
+    num(&w, 1, t->mono_ns);
+    num(&w, 2, t->wall_ns);
+    num(&w, 3, t->app_start_id);
+    num(&w, 10, l->signal);
+    const char *s = l->lines;
+    for (size_t i = 0; i < l->count; i++, s += strlen(s) + 1) bytes(&w, 11, s, strlen(s));
+    num(&w, 12, l->backlog);
+    num(&w, 13, l->dropped);
+    return end(&w);
+}
+
+size_t st_log_line(char *out, size_t cap, const char *line, size_t len, uint32_t number, uint64_t now_us)
+{
+    static const char hex[] = "0123456789abcdef";
+    const char *levels = "EWIDV", *l = len > 4 && line[0] ? strchr(levels, line[0]) : NULL;
+    int level = 5;                                       // notice: text from outside the log
+    size_t i = 3;
+    uint64_t ms = 0;
+    if (l && line[1] == ' ' && line[2] == '(') {
+        while (i < len && i < 16 && line[i] >= '0' && line[i] <= '9') ms = ms * 10 + (uint64_t)(line[i++] - '0');
+        if (i > 3 && i + 1 < len && line[i] == ')' && line[i + 1] == ' ') {
+            level = "34677"[l - levels] - '0';
+            now_us = ms * 1000;
+            line += i + 2;
+            len -= i + 2;
+        }
+    }
+    int h = snprintf(out, cap, "%d,%lu,%llu,-;", level, (unsigned long)number, (unsigned long long)now_us);
+    size_t n = (size_t)h;
+    if (n >= cap) return 0;
+    for (i = 0; i < len; i++) {
+        uint8_t c = (uint8_t)line[i];
+        bool plain = c >= 32 && c < 127 && c != '\\';
+        if (n + (plain ? 1 : 4) + 2 > cap) return 0;
+        if (plain) out[n++] = (char)c;
+        else { out[n++] = '\\'; out[n++] = 'x'; out[n++] = hex[c >> 4]; out[n++] = hex[c & 15]; }
+    }
+    if (n + 2 > cap) return 0;
+    out[n++] = '\n';
+    out[n] = 0;
+    return n;
 }

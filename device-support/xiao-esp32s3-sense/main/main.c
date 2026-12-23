@@ -25,6 +25,7 @@
 #include "state.h"
 #include "sysinfo.h"
 #include "cloud.h"
+#include "journal.h"
 #include "web.h"
 #include "wifi.h"
 #ifdef LAMP
@@ -39,7 +40,7 @@
 #endif
 
 static const char *TAG = "station";
-#define ARENA (2752 * 1024)              // the video, the queues of this firmware, and room for 4 more small ones
+#define ARENA (2752 * 1024)              // the video, the queues of this firmware, and room for 3 more small ones
 
 // Memory and card space per queue. A record can be about as large as a page. At a start the last file is read through: 0.6 s per MB.
 // Whatever these say: when the card has less than 256 MB left, the largest queue (the video) loses its oldest file.
@@ -51,6 +52,8 @@ static const struct nl_rule rules[] = {
     {"st3215/inference", 32 * 1024, 4, 2 * MB, 512 * MB, true},      // all motors together, once per round
     {"wifi-lamp/", 32 * 1024, 2, 2 * MB, 256 * MB, true},            // about 1 kB, 2 to 10 per second
     {"system/", 32 * 1024, 2, 2 * MB, 128 * MB, true},
+    {"dmesg/", 16 * 1024, 2, 2 * MB, 64 * MB, true},                  // this board's log: about 100 B per second
+    {"inference-tags/", 8 * 1024, 2, 2 * MB, 64 * MB, true},
     {"", 32 * 1024, 2, 2 * MB, 64 * MB, true},
 };
 static struct nl_store *store;
@@ -74,7 +77,7 @@ static void net_task(void *a) { for (;;) nl_net_poll(net, 5); }
 
 void app_main(void)
 {
-    web_keep_log();
+    journal_keep_log();
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
 #ifdef LAMP
@@ -119,6 +122,7 @@ void app_main(void)
 
     net = nl_net_start(netMem, &cfg, store);
     if (!net || xTaskCreatePinnedToCore(net_task, "net", 10240, NULL, 5, NULL, 1) != pdPASS) { ESP_LOGE(TAG, "no network service"); return; }
+    if (!journal_start(store)) ESP_LOGE(TAG, "no log and no tags");
     sysinfo_start(store, net, serial);
     camera_start(store, serial);
 #ifdef LAMP

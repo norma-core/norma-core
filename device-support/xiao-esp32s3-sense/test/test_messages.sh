@@ -5,6 +5,7 @@ set -e
 cd "$(dirname "$0")/.."; T=$(mktemp -d); P=${1:-../..}/protobufs; L=$(ls -d ../normfs-lite managed_components/*normfs-lite 2>/dev/null | head -1)
 cat > $T/m.c <<'C'
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "st_messages.h"
 static void put(const char *d, const char *n, const uint8_t *b, size_t l) { char p[200]; sprintf(p, "%s/%s", d, n); FILE *f = fopen(p, "wb"); fwrite(b, 1, l, f); fclose(f); }
@@ -21,6 +22,18 @@ int main(int c, char **v) {
     n = st_sysinfo(b, sizeof b, &t, &y); put(v[1], "sysinfo", b, n); static uint8_t z[2000];
     for (size_t j = 0; j < n; j++) if (st_sysinfo(z, j, &t, &y) != 0) return 1;
     if (st_sysinfo(z, n, &t, &y) != n || memcmp(z, b, n)) return 1;
+    // a tag: every cut and every wrong byte is refused or taken, never read past the end
+    static const uint8_t tag[] = "\x08\x01\x12\x02\x05\x01\x1a\x06" "caf\xc3\xa9!";
+    n = st_tag(b, sizeof b, &t, tag, sizeof tag - 1); put(v[1], "tag", b, n);
+    for (size_t j = 0; j < n; j++) if (st_tag(z, j, &t, tag, sizeof tag - 1) != 0) return 1;
+    for (size_t j = 0; j < sizeof tag - 1; j++) for (int k = 0; k < 256; k++) { uint8_t *y1 = malloc(sizeof tag - 1); memcpy(y1, tag, sizeof tag - 1); y1[j] = (uint8_t)k; st_tag(z, sizeof z, &t, y1, sizeof tag - 1); st_tag(z, sizeof z, &t, y1, j + 1); free(y1); }
+    if (st_tag(z, sizeof z, &t, (const uint8_t *)"\x1a\x01\xc3", 3) || st_tag(z, sizeof z, &t, (const uint8_t *)"\x1a\x05zz", 4) || st_tag(z, sizeof z, &t, (const uint8_t *)"\x10\x05", 2)) return 1;
+    static const char *const in[] = {"I (19060) station: fine", "E (7) x: a\\b\t\xc3\xa9", "cam_hal: FB-OVF", "W (12", "I (5) "}; char lines[400]; size_t at = 0;
+    for (int k = 0; k < 5; k++) { size_t l = st_log_line(lines + at, sizeof lines - at, in[k], strlen(in[k]), 8 + k, 777); if (l != strlen(lines + at)) return 1;
+        for (size_t j = 1; j <= l; j++) { char *y1 = malloc(j); if (st_log_line(y1, j, in[k], strlen(in[k]), 8 + k, 777) != 0) return 1; free(y1); } at += l + 1; }
+    struct st_log g1 = {ST_LOG_LINES, lines, 5, true, 6}, g2 = {ST_LOG_GAP, NULL, 0, false, 0};
+    n = st_log(b, sizeof b, &t, &g1); put(v[1], "log", b, n); for (size_t j = 0; j < n; j++) if (st_log(z, j, &t, &g1) != 0) return 1;
+    put(v[1], "gap", b, st_log(b, sizeof b, &t, &g2));
     return c == 9; }
 C
 gcc -std=gnu17 -Wall -Wextra -fsanitize=address,undefined -Imain -I$L/lib $T/m.c main/st_messages.c $L/lib/nl_math.c -o $T/m && $T/m $T
@@ -28,6 +41,8 @@ protoc -I$P/drivers/usbvideo --decode=usbvideo.RxEnvelope usbvideo.proto < $T/fr
 echo ---- >> $T/out; protoc -I$P/station --decode=inference.InferenceRx inference.proto < $T/states >> $T/out
 echo ---- >> $T/out; protoc -I$P/station --decode=startups.StationStartup startups.proto < $T/startup >> $T/out
 echo ---- >> $T/out; protoc -I$P/drivers/sysinfo --decode=sysinfo.Envelope sysinfo.proto < $T/sysinfo >> $T/out
+echo ---- >> $T/out; protoc -I$P/station --decode=inference_tags.RxEnvelope inference_tags.proto < $T/tag >> $T/out
+for m in log gap; do echo ---- >> $T/out; protoc -I$P/drivers/dmesg --decode=dmesg.RxEnvelope dmesg.proto < $T/$m >> $T/out; done
 diff $T/out - <<'X' && echo "messages ok"
 camera {
   product_id: 7
@@ -140,5 +155,29 @@ data {
     value: 51.5
   }
 }
+----
+monotonic_stamp_ns: 11
+local_stamp_ns: 1800000000000000000
+app_start_id: 33
+type: CT_REMOVE_TAG
+inference_queue_ptr: "\005\001"
+tag: "caf\303\251!"
+----
+monotonic_stamp_ns: 11
+local_stamp_ns: 1800000000000000000
+app_start_id: 33
+signal_type: DMESG_MESSAGES
+records: "6,8,19060000,-;station: fine\n"
+records: "3,9,7000,-;x: a\\x5cb\\x09\\xc3\\xa9\n"
+records: "5,10,777,-;cam_hal: FB-OVF\n"
+records: "5,11,777,-;W (12\n"
+records: "6,12,5000,-;\n"
+from_backlog: true
+dropped_records: 6
+----
+monotonic_stamp_ns: 11
+local_stamp_ns: 1800000000000000000
+app_start_id: 33
+signal_type: DMESG_GAP
 X
 rm -r $T

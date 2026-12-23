@@ -1,5 +1,6 @@
 #pragma once
 // The station's own messages (protobuf), as the real station writes them: camera frames, the state index, the start record.
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -33,3 +34,13 @@ struct st_system {
     const struct st_sensor *sensors; size_t sensor_count;
 };
 size_t st_sysinfo(uint8_t *out, size_t cap, const struct st_stamp *t, const struct st_system *y);    // sysinfo.Envelope
+
+// inference_tags.RxEnvelope from the body of an inference_tags.Command. 0 also when the command cannot be read.
+size_t st_tag(uint8_t *out, size_t cap, const struct st_stamp *t, const uint8_t *body, size_t len);
+
+enum st_log_signal { ST_LOG_STARTED = 1, ST_LOG_LINES = 2, ST_LOG_UP_TO_DATE = 3, ST_LOG_GAP = 4 };
+struct st_log { enum st_log_signal signal; const char *lines; size_t count; bool backlog; uint64_t dropped; };    // lines: one after the other, each with its 0
+size_t st_log(uint8_t *out, size_t cap, const struct st_stamp *t, const struct st_log *l);           // dmesg.RxEnvelope
+// A line of ESP-IDF's log, "I (19060) station: text", as Linux gives it in /dev/kmsg: "6,<number>,19060000,-;station: text\n". Other text gets now_us.
+// Returns the length without the 0, or 0 when out is too small.
+size_t st_log_line(char *out, size_t cap, const char *line, size_t len, uint32_t number, uint64_t now_us);

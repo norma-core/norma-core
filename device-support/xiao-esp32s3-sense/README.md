@@ -69,6 +69,14 @@ takes only every second one. `quality`, `waiting` (percent of the memory for vid
 The OV3660 of newer boards gets three other sensor settings at the start (`gaps()` in `camera.c`): with the driver's own ones the video stopped for up to
 1.3 s, now 27 pictures/s without a gap over 0.15 s. `joined` counts pictures that still came glued together. `GET /api/log` gives the last 6 kB of the log.
 
+## Log and tags
+
+- `dmesg/rx` holds this board's log, from its first line at each start, in the form of the station's dmesg driver (`6,<number>,<microseconds>,-;text`).
+  About 100 B per second. What the board says while it crashes is not in it: that goes to the USB console only.
+- `inference-tags/rx` holds the tags that a client puts on a moment or takes away (`STC_INFERENCE_TAG_COMMAND`), as in Station. The viewer shows them in its history.
+
+Both go to the card and to the S3 bucket, like the other small queues. `test/journal/board.py` checks them on a board.
+
 ## NormaCore Cloud
 
 The viewer's Cloud page links the station to a workspace, as in Station: it shows a code, the owner approves it on cloud.normacore.dev, and the
