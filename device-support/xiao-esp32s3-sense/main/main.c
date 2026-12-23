@@ -43,7 +43,7 @@
 #endif
 
 static const char *TAG = "station";
-#define ARENA (2752 * 1024)              // the video, the queues of this firmware, and room for 2 more small ones
+#define ARENA (2368 * 1024)              // the video, the queues of this firmware, and room for 2 more small ones
 
 // Memory and card space per queue. A record can be about as large as a page. At a start the last file is read through: 0.6 s per MB.
 // Whatever these say: when the card has less than 256 MB left, the largest queue (the video) loses its oldest file.
@@ -51,7 +51,7 @@ static const char *TAG = "station";
 static const struct nl_rule rules[] = {
     {"usbvideo/rx", 8 * 1024, 2, 2 * MB, 64 * MB, true},              // what the camera does, and the answers to commands: before the next line, the first one that fits counts
     {"usbvideo/tx", 8 * 1024, 2, 2 * MB, 64 * MB, true},
-    {"usbvideo/", 128 * 1024, 14, 4 * MB, 4096ull * MB, false},       // memory: 4-7 s of pictures. Card: about 3 hours. Pictures do not get smaller
+    {"usbvideo/", 128 * 1024, 11, 4 * MB, 4096ull * MB, false},       // memory: 3-4 s of pictures. Card: about 3 hours. Pictures do not get smaller
     {"inference-states", 32 * 1024, 4, 2 * MB, 512 * MB, true},      // a file takes about 0.1 MB when packed
     {"st3215/rx", 32 * 1024, 4, 2 * MB, 1024 * MB, true},             // every read of every motor
     {"st3215/inference", 32 * 1024, 4, 2 * MB, 512 * MB, true},      // all motors together, once per round
@@ -104,7 +104,7 @@ void app_main(void)
     int n = snprintf(seed, sizeof seed, "station-lite %s", serial);
     mbedtls_sha256((const uint8_t *)seed, (size_t)n, id, 0);
 
-    static const struct nl_net_config cfg = {.tcp_port = 8888, .web_port = 8889, .rx_cap = 64 * 1024, .tx_cap = 128 * 1024 + 64,
+    static const struct nl_net_config cfg = {.tcp_port = 8888, .web_port = 8889, .files_port = 8890, .rx_cap = 64 * 1024, .tx_cap = 128 * 1024 + 64,
                                              .web_root = "/sd/viewer", .page = web_page, .api = &cloud_api, .clock = &clock_, .link = links_net};
     store = heap_caps_calloc(1, sizeof *store, MALLOC_CAP_SPIRAM);
     uint8_t *arena = heap_caps_malloc(ARENA, MALLOC_CAP_SPIRAM);
@@ -147,7 +147,7 @@ void app_main(void)
     bool web = web_start(cfg.web_port);
     if (!web) ESP_LOGE(TAG, "nothing on port 80");
     if (!y->mesh.on) ESP_LOGW(TAG, "mesh: off in station.yaml");
-    else if (!mesh_start(&y->mesh, cfg.tcp_port, cfg.web_port)) ESP_LOGE(TAG, "no mesh");
+    else if (!mesh_start(&y->mesh, cfg.tcp_port, cfg.web_port, cfg.files_port)) ESP_LOGE(TAG, "no mesh");
     ESP_LOGI(TAG, "queues opened in %u ms", (unsigned)((clock_mono_ns() - opened) / 1000000));
 
     size_t lowest = SIZE_MAX;
@@ -179,10 +179,10 @@ void app_main(void)
         struct camera_info c = camera_info();
         wifi_ap_record_t ap = {0};
         esp_wifi_sta_get_ap_info(&ap);
-        ESP_LOGI(TAG, "%.1f fps, %u pictures, %u failed, last %u B; %d clients; %s; %s; rssi %d; free %u kB internal (lowest %u), %u kB psram", c.fps,
+        ESP_LOGI(TAG, "%.1f fps, %u pictures, %u failed, last %u B; %d clients; %s; %s; rssi %d; free %u kB internal (lowest %u), %u kB psram (lowest %u)", c.fps,
                  (unsigned)c.frames, (unsigned)c.failed, (unsigned)c.last_len, nl_net_peers(net), mesh_state(), cloud_text(), ap.rssi,
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024, (unsigned)(lowest / 1024),
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024, (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024);
         struct servo_info v = servo_info();
         if (v.motors) ESP_LOGI(TAG, "servo: %d motors%s, %u requests, %u timeouts, %u errors, %u commands, longest round %u us, stacks %u and %u B free", v.motors, v.echo ? ", echo" : "",
                                (unsigned)v.requests, (unsigned)v.timeouts, (unsigned)v.errors, (unsigned)v.commands, (unsigned)v.lap_us, (unsigned)v.stack, (unsigned)v.cal_stack);

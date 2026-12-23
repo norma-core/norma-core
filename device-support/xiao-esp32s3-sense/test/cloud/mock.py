@@ -1,5 +1,6 @@
 """A stand-in for NormaCore Cloud: pairing, registration and credential check, written from the .proto files and the full station's own code.
-As a program: python3 mock.py <norma-core> <port> [approve after s] serves plain HTTP for a firmware built with -DCLOUD_ORIGIN=http://<this computer>:<port>"""
+As a program: python3 mock.py <norma-core> <port> [approve after s] serves plain HTTP for a firmware built with -DCLOUD_ORIGIN=http://<this computer>:<port>
+VIEWER=<mesh id, hex>: the peer that may let browsers in."""
 import base64, glob, hashlib, os, sys, time, uuid
 H = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [H + "/../motors"] + glob.glob(H + "/../../../normfs-lite/test") + glob.glob(H + "/../../managed_components/*normfs-lite/test")
 from proto import Proto
@@ -8,7 +9,7 @@ class Cloud:
     def __init__(s, nc, verify=None):
         s.u, s.st = Proto(nc + "/protobufs/cloud/onboarding.proto"), Proto(nc + "/protobufs/cloud/station.proto")
         s.verify, s.pairs, s.tokens, s.stations, s.log = verify, {}, {}, {}, []
-        s.team, s.viewer, s.fail, s.twist, s.released, s.limited = uuid.uuid4().bytes, os.urandom(48), 0, None, set(), False
+        s.team, s.viewer, s.fail, s.twist, s.released, s.limited = uuid.uuid4().bytes, bytes.fromhex(os.environ.get("VIEWER", "")) or os.urandom(48), 0, None, set(), False
     def approve(s, code, ok=True): next(p for p in s.pairs.values() if p["code"] == code)["state"] = "SPR_OK" if ok else "SPR_DENIED"
     def exec(s, body, auth=None):                            # -> status, answer
         if s.fail: s.fail -= 1; return 500, b"sorry"

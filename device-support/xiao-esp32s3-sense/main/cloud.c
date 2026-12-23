@@ -24,6 +24,7 @@ static struct cloud *cloud;
 static TaskHandle_t task;
 static SemaphoreHandle_t lock;           // for everything below; held only to copy
 static char shown[TEXT] = "{\"error\":\"The station has no card, or its mesh has not started yet.\"}";
+static struct { bool on; uint8_t id[CLOUD_ID]; uint32_t number; } viewer;
 static struct { enum { EMPTY, ASKED, DONE } state; uint32_t who; int status; size_t n; char body[4097], answer[TEXT]; } *job;
 
 static void lock_(void) { xSemaphoreTake(lock, portMAX_DELAY); }
@@ -88,7 +89,29 @@ static void show(void)
     cloud_status(cloud, t, sizeof t);
     lock_();
     memcpy(shown, t, sizeof t);
+    if (viewer.on != cloud->has_viewer || (viewer.on && memcmp(viewer.id, cloud->viewer, CLOUD_ID) != 0)) {
+        viewer.on = cloud->has_viewer;
+        memcpy(viewer.id, cloud->viewer, CLOUD_ID);
+        viewer.number++;
+    }
     unlock_();
+}
+
+bool cloud_is_viewer(const uint8_t id[48])
+{
+    if (!task) return false;
+    lock_();
+    bool is = viewer.on && memcmp(viewer.id, id, CLOUD_ID) == 0;
+    unlock_();
+    return is;
+}
+uint32_t cloud_link(void)
+{
+    if (!task) return 0;
+    lock_();
+    uint32_t n = viewer.number;
+    unlock_();
+    return n;
 }
 
 static void cloud_task(void *a)

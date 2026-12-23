@@ -63,7 +63,7 @@ them when it opens the folder. The key, `/normfs/.crypto_seed`, is made at the f
 any more, so keep a copy of it in a safe place. The station's id comes from it too.
 
 FAT searches its folders sector by sector, and with thousands of files every open took a quarter of a second. `main/sector_cache.c` keeps
-those sectors in memory (512 kB).
+those sectors in memory (256 kB).
 
 When the card falls behind, every second picture is left out until it has caught up. `quality`, `waiting` (percent of the memory for video that is not on the card yet) and `skipped` are in `/api/status`.
 
@@ -126,7 +126,16 @@ mesh contact, which is the same as an invite: the cloud can then connect to this
 
 - No cloud storage at NormaCore: recordings stay on the card, or go to your own S3 bucket (below). No sign-in by email code, only the pairing code.
 - Whether the link was removed in the cloud is asked every 5 minutes, not every 30 seconds: each HTTPS request takes 1.5 seconds here.
-- Not yet: the viewer inside the cloud (mesh port 3). From outside, use the invite.
+
+### The viewer inside the cloud
+
+The cloud asks on mesh port 3 to let one browser in (`mesh-lite/lib/nl_viewer`). The browser gets a temporary mesh address, through the relay only, with
+full control as in Station. It ends when the cloud ends it, is silent for 10 s, or after 30 minutes. Differences: **one browser at a time** (Station: 8), the next
+one waits up to 10 s; and 4 connections at once, more wait for a place. Measured from a PC through the public relay (67 ms away): connected after 1.6-2.1 s,
+about 270 kB/s. **The video of 640x480 can need more than that**: a client that wants every picture then falls behind.
+
+A connection over the mesh ends in one to the board's own port, and lwIP could hold about 100 kB for each. A few at once took all PSRAM, then the card driver got
+no memory and the board restarted. So these connections have a small receive window (`narrow()` in `main/mesh.c`), and about 340 kB of PSRAM stay free.
 
 `test/cloud/run.sh` checks it on a PC against a stand-in cloud, `test/cloud/mock.py` and `board.py` do so with a board.
 
@@ -197,7 +206,7 @@ When a direct way breaks and only the relay is left, a client that the board cal
 
 ## Not yet
 
-Mesh port 3 (Viewer sessions in the cloud), motor mirroring, training data, servos on USB adapters.
+Several browsers in the cloud at a time, motor mirroring, training data, servos on USB adapters.
 
 `bash test/test_messages.sh` reads the messages back with `protoc` and compares them with values written by hand.
 `test/test_sector_cache.c` checks the sector cache against a pretended card that also fails (its first lines say how to run it).

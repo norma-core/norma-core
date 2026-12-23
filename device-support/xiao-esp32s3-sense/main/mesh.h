@@ -5,9 +5,10 @@
 
 // A relay is for peers outside the home network. It sees our id, our internet address and who talks to us, but no content.
 struct config_mesh;
-bool mesh_start(const struct config_mesh *c, uint16_t normfs_port, uint16_t web_port);     // call it with Wi-Fi on: the first start makes the secret identity
+bool mesh_start(const struct config_mesh *c, uint16_t normfs_port, uint16_t web_port, uint16_t files_port);     // files_port: what a browser from the cloud may read. Call it with Wi-Fi on: the first start makes the secret identity
 uint16_t mesh_port(void);                // UDP
 const uint8_t *mesh_id(void);            // 48 bytes, NULL: the mesh is not running
+const uint8_t *mesh_viewer_id(void);     // our temporary identity for a browser from the cloud: the present or the last one
 int mesh_connected(void);
 const char *mesh_state(void);            // for the log
 void mesh_tick(void);                    // often, from a task that may wait: looks up the relay and our own address

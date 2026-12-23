@@ -14,10 +14,15 @@
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "nl_mesh_net.h"
+#include "nl_viewer.h"
+#include "lwip/api.h"
+#include "lwip/priv/sockets_priv.h"
+#include "lwip/priv/tcp_priv.h"
+#include "lwip/tcpip.h"
 #include "lwip/netdb.h"
 #include "nvs.h"
 #include "camera.h"
+#include "cloud.h"
 #include "config.h"
 #include "links.h"
 #include "state.h"
@@ -29,6 +34,8 @@ static TaskHandle_t task;
 #define STACK 49152                      // a signature needs 22 kB, pairing through the relay more than 32 kB in all
 static uint16_t udpPort;
 static const struct config_mesh *conf;
+#define OWN_STREAMS 4                    // 80 kB each, see VIEWER_STREAMS
+static uint16_t ports[2];                // NormFS, and the files for browsers from the cloud
 
 // ---- saved peers, in one file on the card. Another task writes it, so that a slow card does not stop the mesh.
 // Every slot has 8 places and goes round them: a power cut during a write leaves the copy before it.
@@ -145,7 +152,7 @@ static void mesh_task(void *a)
         nl_mesh_net_poll(net, now_ms, 10);
         if (now_ms() < next) continue;
         next = now_ms() + 100;
-        links_mesh(nl_mesh_net_mesh(net));
+        links_mesh(nl_mesh_net_mesh(net), false);
     }
 }
 
@@ -165,11 +172,26 @@ static bool identity(uint8_t seed[32])
     return e == ESP_OK && n == 32;
 }
 
-static void opened(uint16_t local_port, uint16_t port, const uint8_t id[48], uint64_t stream) { links_stream(nl_mesh_net_mesh(net), local_port, port, id, stream); }
+// A stream over the mesh ends in a connection to our own port, which could hold 64 kB that the mesh has not taken yet, beside 32 kB still to send, and
+// all of lwIP's memory together is not much more. Then the card gets no memory for its transfers and the board fails. So this side takes less at a time.
+// lwIP has no option for that. Allowed only here: nothing was received yet, and the other side hears of it with our first bytes
+static void narrow(int s)
+{
+    enum { WINDOW = 12 * 1024 };
+    struct lwip_sock *k = lwip_socket_dbg_get_socket(s);
+    LOCK_TCPIP_CORE();
+    struct tcp_pcb *p = k && k->conn ? k->conn->pcb.tcp : NULL;
+    if (p && p->state == ESTABLISHED && p->rcv_wnd == TCP_WND) {
+        p->rcv_wnd = p->rcv_ann_wnd = WINDOW;
+        p->rcv_ann_right_edge = p->rcv_nxt + WINDOW;
+    }
+    UNLOCK_TCPIP_CORE();
+}
+static void opened(const struct nl_mesh *m, uint16_t local_port, uint16_t port, const uint8_t id[48], uint64_t stream) { links_stream(m, false, local_port, port, id, stream); }
 
 static bool allowed(const uint8_t id[48])                // asked before each stream
 {
-    links_mesh(nl_mesh_net_mesh(net));
+    links_mesh(nl_mesh_net_mesh(net), false);
     if (!conf->only) return true;
     for (int i = 0; i < conf->allowed_count; i++) if (!memcmp(conf->allowed[i], id, 48)) return true;
     static uint64_t next;
@@ -179,23 +201,70 @@ static bool allowed(const uint8_t id[48])                // asked before each st
 
 uint16_t mesh_port(void) { return udpPort; }
 
-bool mesh_start(const struct config_mesh *y, uint16_t normfs_port, uint16_t web_port)
+// ---- a browser that comes through the cloud
+#define VIEWER_PORT 8891                 // of this board only
+#define VIEWER_STREAMS 4                 // 80 kB each, and up to 50 kB more in lwIP while it is busy. A browser with more waits for a free one
+
+static portMUX_TYPE relayLock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t relay[NL_MESH_RELAYS], relays;
+static uint8_t guest[48];
+
+static uint32_t relays_now(uint32_t ip[NL_MESH_RELAYS], uint16_t *port)
+{
+    portENTER_CRITICAL(&relayLock);
+    uint32_t n = relays;
+    memcpy(ip, relay, sizeof relay);
+    portEXIT_CRITICAL(&relayLock);
+    *port = conf->relay_port;
+    return n;
+}
+static uint64_t wall_s(void) { uint64_t s = clock_wall_ns() / 1000000000u; return s > 1700000000u ? s : 0; }
+static void random_(uint8_t *d, size_t n) { esp_fill_random(d, n); }
+static void guest_watch(const struct nl_mesh *m)
+{
+    if (m && memcmp(guest, nl_mesh_id(m), sizeof guest) != 0) memcpy(guest, nl_mesh_id(m), sizeof guest);
+    links_mesh(m, true);
+}
+static void guest_opened(const struct nl_mesh *m, uint16_t local_port, uint16_t port, const uint8_t id[48], uint64_t stream)
+{
+    guest_watch(m);
+    links_stream(m, true, local_port, port, id, stream);
+}
+static void guest_said(const char *why, uint32_t seconds) { ESP_LOGI(TAG, "the browser from the cloud had access for %u s: %s. Stack %u B free", (unsigned)seconds, why, (unsigned)uxTaskGetStackHighWaterMark(NULL)); }
+const uint8_t *mesh_viewer_id(void) { return guest; }
+
+static void viewer_task(void *mem)
+{
+    static struct nl_viewer_config c;
+    static const volatile bool never;
+    c = (struct nl_viewer_config){.port = VIEWER_PORT, .normfs_port = ports[0], .files_port = ports[1], .streams = VIEWER_STREAMS, .now_ms = now_ms, .wall_s = wall_s, .random = random_,
+                                  .registration = cloud_link, .relays = relays_now, .connected = narrow, .opened = guest_opened, .watch = guest_watch, .said = guest_said};
+    if (!nl_viewer_serve(&c, mem, &never)) ESP_LOGE(TAG, "no place for the viewer in the cloud");
+    vTaskSuspend(NULL);
+}
+
+bool mesh_start(const struct config_mesh *y, uint16_t normfs_port, uint16_t web_port, uint16_t files_port)
 {
     conf = y;
     if (y->relays > 1 || y->tcp_relays) ESP_LOGW(TAG, "only the first of the relays is used, over UDP");
     if (y->self_relay) ESP_LOGW(TAG, "no self-relay here");
     static struct nl_mesh_net_config c;
     udpPort = y->port;
-    c = (struct nl_mesh_net_config){.mesh = {.port = udpPort, .save = save, .load = load, .allowed = allowed}, .opened = opened, .normfs_port = normfs_port, .web_port = web_port};
+    c = (struct nl_mesh_net_config){.mesh = {.port = udpPort, .peers = NL_MESH_PEERS, .streams = OWN_STREAMS, .save = save, .load = load, .allowed = allowed}, .opened = opened, .normfs_port = normfs_port, .web_port = web_port, .connected = narrow,
+                                    .viewer_port = VIEWER_PORT, .viewer_allowed = cloud_is_viewer};
+    ports[0] = normfs_port;
+    ports[1] = files_port;
     uint64_t s = clock_wall_ns() / 1000000000u;
     if (s > 1700000000u) c.mesh.wall_s = s;
     if (!identity(c.mesh.root_seed)) { ESP_LOGE(TAG, "no identity"); return false; }
     jobReady = xSemaphoreCreateBinary();
     jobDone = xSemaphoreCreateBinary();
-    net = heap_caps_aligned_alloc(16, nl_mesh_net_size(), MALLOC_CAP_SPIRAM);
+    net = heap_caps_aligned_alloc(16, nl_mesh_net_size(NL_MESH_PEERS, OWN_STREAMS), MALLOC_CAP_SPIRAM);
     uint8_t *tmp = heap_caps_malloc(NL_MESH_SLOT_CAP, MALLOC_CAP_SPIRAM);
     if (!net || !tmp || !jobReady || !jobDone) { ESP_LOGE(TAG, "not enough memory"); return false; }
     if (!open_peers(tmp)) { ESP_LOGE(TAG, "no place for the peers on the card"); return false; }
+    void *mem = heap_caps_aligned_alloc(16, nl_viewer_size(VIEWER_STREAMS), MALLOC_CAP_SPIRAM);
+    if (!mem || xTaskCreatePinnedToCoreWithCaps(viewer_task, "viewer", STACK, mem, 4, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) ESP_LOGE(TAG, "not enough memory for the viewer in the cloud");
     return xTaskCreatePinnedToCoreWithCaps(keeper_task, "keeper", 4096, tmp, 4, NULL, 0, MALLOC_CAP_SPIRAM) == pdPASS &&
            xTaskCreatePinnedToCoreWithCaps(mesh_task, "mesh", STACK, &c, 5, &task, 1, MALLOC_CAP_SPIRAM) == pdPASS;     // not on core 0: there it would stop the card task in the middle of a write
 }
@@ -216,7 +285,6 @@ const char *mesh_state(void)
 
 void mesh_tick(void)
 {
-    static uint32_t relay[NL_MESH_RELAYS], relays;
     static uint64_t next;
     if (!running) return;
     esp_netif_ip_info_t ip = {0};
@@ -225,8 +293,12 @@ void mesh_tick(void)
         const struct addrinfo want = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM};
         struct addrinfo *a = NULL;
         if (getaddrinfo(conf->relay, NULL, &want, &a) == 0 && a) {
-            relays = 0;
-            for (struct addrinfo *b = a; b && relays < NL_MESH_RELAYS; b = b->ai_next) relay[relays++] = ((struct sockaddr_in *)b->ai_addr)->sin_addr.s_addr;
+            uint32_t ip[NL_MESH_RELAYS] = {0}, n = 0;
+            for (struct addrinfo *b = a; b && n < NL_MESH_RELAYS; b = b->ai_next) ip[n++] = ((struct sockaddr_in *)b->ai_addr)->sin_addr.s_addr;
+            portENTER_CRITICAL(&relayLock);
+            memcpy(relay, ip, sizeof relay);
+            relays = n;
+            portEXIT_CRITICAL(&relayLock);
         }
         next = now_ms() + (a ? 600000 : 30000);                  // the old address stays when there is no answer
         if (a) freeaddrinfo(a);

@@ -78,7 +78,7 @@ static void card_task(void *arg)
 
 // ---- FAT's small sectors in memory
 
-#define SETS 256                                         // 512 kB: the folders of the video, 4096 files take 128 kB
+#define SETS 128                                         // 256 kB: the folders of the video, 4096 files take 128 kB
 static struct sector_cache cache;
 static bool card_read(void *card, uint8_t *b, uint32_t s, uint32_t n) { return sdmmc_read_sectors(card, b, s, n) == ESP_OK; }
 static bool card_write(void *card, const uint8_t *b, uint32_t s, uint32_t n)                   // single sectors are what a cheap card is slow at

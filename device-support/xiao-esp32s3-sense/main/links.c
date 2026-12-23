@@ -13,7 +13,7 @@
 
 static const char *TAG = "links";
 
-enum { CLIENTS = NL_PEERS, SLOTS = NL_PEERS + NL_MESH_PEERS, WAITING = 128 };
+enum { CLIENTS = NL_PEERS, MESH = NL_MESH_PEERS + 1, SLOTS = NL_PEERS + MESH, WAITING = 128 };          // the last mesh place is for a browser from the cloud
 struct way { bool relayed; uint8_t ip[4]; uint16_t port; };
 struct event {
     uint8_t what, slot, service, reason, code;           // what: as enum st_link_kind
@@ -23,7 +23,7 @@ struct event {
     uint8_t id[48];
     uint64_t mono, wall;
 };
-struct stream { uint16_t local, port; uint8_t id[48]; uint64_t number; struct way way; };
+struct stream { bool guest; uint16_t local, port; uint8_t id[48]; uint64_t number; struct way way; };
 
 // Filled by the network and the mesh task, which must never wait for the card
 static EXT_RAM_BSS_ATTR struct event ring[WAITING];
@@ -58,9 +58,9 @@ void links_net(const struct nl_link *l)
 
 static struct way way_of(const struct nl_mesh_view *v) { return (struct way){v->relayed, {v->ip[0], v->ip[1], v->ip[2], v->ip[3]}, v->port}; }
 
-void links_stream(const struct nl_mesh *m, uint16_t local_port, uint16_t mesh_port, const uint8_t id[48], uint64_t number)
+void links_stream(const struct nl_mesh *m, bool guest, uint16_t local_port, uint16_t mesh_port, const uint8_t id[48], uint64_t number)
 {
-    struct stream s = {.local = local_port, .port = mesh_port, .number = number};
+    struct stream s = {.guest = guest, .local = local_port, .port = mesh_port, .number = number};
     memcpy(s.id, id, sizeof s.id);
     struct nl_mesh_view v;
     for (int k = 0; nl_mesh_look(m, k, &v); k++) if (!memcmp(v.id, id, sizeof v.id)) s.way = way_of(&v);
@@ -71,13 +71,14 @@ void links_stream(const struct nl_mesh *m, uint16_t local_port, uint16_t mesh_po
     portEXIT_CRITICAL(&lock);
 }
 
-void links_mesh(const struct nl_mesh *m)
+void links_mesh(const struct nl_mesh *m, bool guest)
 {
-    static struct { bool on; uint32_t peer, session; struct way way; } had[NL_MESH_PEERS];
+    const int from = guest ? NL_MESH_PEERS : 0, to = guest ? MESH : NL_MESH_PEERS;           // two tasks come here, each has its own places
+    static struct { bool on; uint32_t peer, session; struct way way; } had[MESH];
     struct nl_mesh_view v[NL_MESH_PEERS];
     int n = 0;
-    while (n < NL_MESH_PEERS && nl_mesh_look(m, n, &v[n])) n++;
-    for (int s = 0; s < NL_MESH_PEERS; s++) {            // gone, or a new session of the same peer?
+    while (m && n < to - from && nl_mesh_look(m, n, &v[n])) n++;
+    for (int s = from; s < to; s++) {                    // gone, or a new session of the same peer?
         if (!had[s].on) continue;
         int k = 0;
         while (k < n && v[k].peer != had[s].peer) k++;
@@ -94,9 +95,9 @@ void links_mesh(const struct nl_mesh *m)
         had[s].on = false;
     }
     for (int k = 0; k < n; k++) {
-        int s = 0, empty = -1;
-        for (; s < NL_MESH_PEERS && !(had[s].on && had[s].peer == v[k].peer); s++) if (!had[s].on) empty = s;
-        if (!v[k].connected || s < NL_MESH_PEERS || empty < 0) continue;
+        int s = from, empty = -1;
+        for (; s < to && !(had[s].on && had[s].peer == v[k].peer); s++) if (!had[s].on) empty = s;
+        if (!v[k].connected || s < to || empty < 0) continue;
         had[empty].on = true;
         had[empty].peer = v[k].peer;
         had[empty].session = v[k].session;
@@ -109,7 +110,7 @@ void links_mesh(const struct nl_mesh *m)
 
 // ---- the writer's side
 
-struct open { bool on, mesh, has_way; uint8_t service, id[16], peer[48]; uint16_t port; uint64_t number, since; struct way way; char remote[24], local[24]; };
+struct open { bool on, mesh, guest, has_way; uint8_t service, id[16], peer[48]; uint16_t port; uint64_t number, since; struct way way; char remote[24], local[24]; };
 static EXT_RAM_BSS_ATTR struct open opened[SLOTS];
 static struct nl_store *store;
 static int queue, openCount;
@@ -127,7 +128,7 @@ static bool write_one(enum st_link_kind kind, const struct open *o, int slot_rea
         l.id = o->id; l.duration_ns = mono - o->since; l.service = o->service; l.reason = slot_reason; l.code = (uint32_t)code; l.active = (uint32_t)count;
         l.transport = 1; l.remote = o->remote; l.local = o->local;
         if (o->mesh) {
-            l.stream = o->number; l.port = o->port; l.peer = o->peer; l.self = mesh_id(); l.remote = "";
+            l.stream = o->number; l.port = o->port; l.peer = o->peer; l.self = o->guest ? mesh_viewer_id() : mesh_id(); l.remote = "";
             l.transport = !o->has_way ? 0 : o->way.relayed ? 3 : 2;
             if (o->has_way) { text_of(remote, o->way.ip, o->way.port); l.remote = remote; }
         }
@@ -147,6 +148,7 @@ static int stream_of(const struct event *e, struct open *o)
     portEXIT_CRITICAL(&lock);
     if (!s.local) return clock_mono_ns() - e->mono < 500000000u ? 0 : -1;
     o->mesh = true;
+    o->guest = s.guest;
     o->port = s.port;
     o->number = s.number;
     memcpy(o->peer, s.id, sizeof o->peer);
@@ -170,6 +172,7 @@ void links_write(void)
                 esp_fill_random(fresh.id, sizeof fresh.id);
                 if (e.slot >= CLIENTS) {
                     fresh.mesh = true;
+                    fresh.guest = e.slot == CLIENTS + NL_MESH_PEERS;
                     fresh.way = e.way;
                     fresh.has_way = e.way.port != 0;
                     memcpy(fresh.peer, e.id, sizeof fresh.peer);
@@ -178,7 +181,7 @@ void links_write(void)
                     text_of(fresh.remote, &e.remote_ip, e.remote_port);
                     text_of(fresh.local, &e.local_ip, e.local_port);
                 }
-                if (fresh.mesh) snprintf(fresh.local, sizeof fresh.local, "0.0.0.0:%u", mesh_port());
+                if (fresh.mesh) snprintf(fresh.local, sizeof fresh.local, "0.0.0.0:%u", fresh.guest ? 0 : mesh_port());
                 fresh.on = true;
             }
             if (!write_one(ST_LINK_CONNECTED, &fresh, 0, 0, openCount + 1, e.mono, e.wall)) return;
