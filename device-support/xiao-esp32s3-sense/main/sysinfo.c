@@ -17,6 +17,8 @@
 static struct nl_store *store;
 static const struct nl_net *net;
 static char uniqueId[32];
+static volatile float temp;
+float sysinfo_temp(void) { return temp; }
 
 static void sysinfo_task(void *arg)
 {
@@ -64,6 +66,7 @@ static void sysinfo_task(void *arg)
         nl_net_bytes(net, &w.received, &w.sent);
         struct st_sensor g = {"temp_0", "chip", 0};
         if (sensor) temperature_sensor_get_celsius(sensor, &g.value);
+        temp = g.value;
         size_t total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL) + heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
         size_t unused = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) + heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
         const struct st_system y = {.os = "ESP-IDF", .os_release = esp_get_idf_version(), .board = "XIAO ESP32-S3 Sense", .board_vendor = "Seeed",

@@ -277,7 +277,7 @@ bool card_open(uint8_t id[32])
     dev.host_id = SPI2_HOST;
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = SPI2_HOST;
-    const esp_vfs_fat_sdmmc_mount_config_t mc = {.format_if_mount_failed = false, .max_files = 24};
+    const esp_vfs_fat_sdmmc_mount_config_t mc = {.format_if_mount_failed = false, .max_files = 32};
     sdmmc_card_t *card;
     esp_err_t e = ESP_FAIL;
     for (int i = 0; i < 5 && e != ESP_OK; i++) {

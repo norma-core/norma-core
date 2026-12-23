@@ -1,14 +1,17 @@
 #include "mesh.h"
 #include <stdio.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
-#include "esp_partition.h"
 #include "esp_random.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nl_mesh_net.h"
@@ -24,26 +27,43 @@ static TaskHandle_t task;
 #define STACK 49152                      // a signature needs 22 kB, pairing through the relay more than 32 kB in all
 static uint16_t udpPort;
 
-// ---- saved peers. The mesh task has its stack in PSRAM, and from there flash cannot be used: a small task does it.
-// The mesh writes every 2 minutes for each connected peer. Every slot goes round 64 sectors, so the flash lasts for 20 years and more,
-// and a power cut during a write leaves the copy before it.
+// ---- saved peers, in one file on the card. Another task writes it, so that a slow card does not stop the mesh.
+// Every slot has 8 places and goes round them: a power cut during a write leaves the copy before it.
+#define PEERS "/sd/mesh.bin"
 #define SECTOR 4096
-#define COPIES 64
+#define COPIES 8
 struct head { uint32_t magic, generation, len, crc; };
 #define MAGIC 0x314d4c4eu
 
-static const esp_partition_t *part;
+static int file = -1;
 static struct { uint32_t generation; int copy; } newest[NL_MESH_SLOTS];          // copy -1: none
 static struct { bool write, ok; int slot; void *d; uint32_t len; } job;
 static SemaphoreHandle_t jobReady, jobDone;
 static uint32_t slowest;
 
 static uint32_t at(int slot, int copy) { return (uint32_t)(slot * COPIES + copy) * SECTOR; }
+static bool get(uint32_t from, void *d, size_t n) { return lseek(file, (off_t)from, SEEK_SET) == (off_t)from && read(file, d, n) == (ssize_t)n; }
+static bool put(uint32_t to, const void *d, size_t n) { return lseek(file, (off_t)to, SEEK_SET) == (off_t)to && write(file, d, n) == (ssize_t)n; }
+
+static bool open_peers(uint8_t *tmp)
+{
+    const off_t size = NL_MESH_SLOTS * COPIES * SECTOR;
+    struct stat st;
+    file = open(PEERS, O_RDWR | O_CREAT, 0666);
+    if (file < 0 || fstat(file, &st) != 0) return false;
+    memset(tmp, 0, NL_MESH_SLOT_CAP);                    // a new file: no old bytes of the card in it
+    for (off_t at = st.st_size; at < size;) {
+        size_t n = size - at < 2048 ? (size_t)(size - at) : 2048;
+        if (!put((uint32_t)at, tmp, n)) return false;
+        at += (off_t)n;
+    }
+    return fsync(file) == 0;
+}
 
 static bool read_copy(int slot, int copy, uint8_t *tmp, struct head *h)
 {
-    return esp_partition_read(part, at(slot, copy), h, sizeof *h) == ESP_OK && h->magic == MAGIC && h->len <= NL_MESH_SLOT_CAP &&
-           esp_partition_read(part, at(slot, copy) + sizeof *h, tmp, h->len) == ESP_OK && esp_rom_crc32_le(h->generation, tmp, h->len) == h->crc;
+    return get(at(slot, copy), h, sizeof *h) && h->magic == MAGIC && h->len <= NL_MESH_SLOT_CAP &&
+           get(at(slot, copy) + sizeof *h, tmp, h->len) && esp_rom_crc32_le(h->generation, tmp, h->len) == h->crc;
 }
 
 static void find_newest(uint8_t *tmp)
@@ -52,7 +72,7 @@ static void find_newest(uint8_t *tmp)
         newest[s].copy = -1;
         for (int c = 0; c < COPIES; c++) {
             struct head h;
-            if (esp_partition_read(part, at(s, c), &h, sizeof h) != ESP_OK || h.magic != MAGIC) continue;
+            if (!get(at(s, c), &h, sizeof h) || h.magic != MAGIC) continue;
             if (newest[s].copy >= 0 && h.generation <= newest[s].generation) continue;
             if (read_copy(s, c, tmp, &h)) { newest[s].copy = c; newest[s].generation = h.generation; }
         }
@@ -64,8 +84,7 @@ static bool write_copy(int slot, const void *d, uint32_t len, uint8_t *tmp)
     int c = (newest[slot].copy + 1) % COPIES;
     struct head h = {MAGIC, newest[slot].generation + 1, len, 0}, back;
     h.crc = esp_rom_crc32_le(h.generation, d, len);
-    if (len > NL_MESH_SLOT_CAP || esp_partition_erase_range(part, at(slot, c), SECTOR) != ESP_OK ||
-        esp_partition_write(part, at(slot, c) + sizeof h, d, len) != ESP_OK || esp_partition_write(part, at(slot, c), &h, sizeof h) != ESP_OK ||
+    if (len > NL_MESH_SLOT_CAP || !put(at(slot, c) + sizeof h, d, len) || !put(at(slot, c), &h, sizeof h) || fsync(file) != 0 ||
         !read_copy(slot, c, tmp, &back) || back.generation != h.generation) return false;
     newest[slot].copy = c;
     newest[slot].generation = h.generation;
@@ -145,14 +164,14 @@ bool mesh_start(uint16_t udp_port, uint16_t normfs_port, uint16_t web_port)
     c = (struct nl_mesh_net_config){.mesh = {.port = udp_port, .save = save, .load = load}, .normfs_port = normfs_port, .web_port = web_port};
     uint64_t s = clock_wall_ns() / 1000000000u;
     if (s > 1700000000u) c.mesh.wall_s = s;
-    part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "spare");
-    if (!part || part->size < at(NL_MESH_SLOTS, 0) || !identity(c.mesh.root_seed)) { ESP_LOGE(TAG, "no place for the peers or no identity"); return false; }
+    if (!identity(c.mesh.root_seed)) { ESP_LOGE(TAG, "no identity"); return false; }
     jobReady = xSemaphoreCreateBinary();
     jobDone = xSemaphoreCreateBinary();
     net = heap_caps_aligned_alloc(16, nl_mesh_net_size(), MALLOC_CAP_SPIRAM);
     uint8_t *tmp = heap_caps_malloc(NL_MESH_SLOT_CAP, MALLOC_CAP_SPIRAM);
     if (!net || !tmp || !jobReady || !jobDone) { ESP_LOGE(TAG, "not enough memory"); return false; }
-    return xTaskCreatePinnedToCore(keeper_task, "keeper", 3072, tmp, 4, NULL, 0) == pdPASS &&
+    if (!open_peers(tmp)) { ESP_LOGE(TAG, "no place for the peers on the card"); return false; }
+    return xTaskCreatePinnedToCoreWithCaps(keeper_task, "keeper", 4096, tmp, 4, NULL, 0, MALLOC_CAP_SPIRAM) == pdPASS &&
            xTaskCreatePinnedToCoreWithCaps(mesh_task, "mesh", STACK, &c, 5, &task, 1, MALLOC_CAP_SPIRAM) == pdPASS;     // not on core 0: there it would stop the card task in the middle of a write
 }
 

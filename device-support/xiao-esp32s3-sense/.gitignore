@@ -1,7 +1,6 @@
-build/
+build*/
 managed_components/
 sdkconfig
 sdkconfig.old
 dependencies.lock
 main/secrets.h
-viewer/

@@ -10,6 +10,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "st3215.h"
+#ifdef LAMP
+#include "lamp.h"
+#endif
 #include "state.h"
 
 #define PORT UART_NUM_1
@@ -39,7 +42,15 @@ static void take(void *a) { xSemaphoreTake(busy, portMAX_DELAY); }
 static void give(void *a) { xSemaphoreGive(busy); }
 static void sleep_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
-static void bus_task(void *b) { for (;;) st3215_turn(b); }
+static void bus_task(void *b)
+{
+    for (;;) {
+        st3215_turn(b);
+#ifdef LAMP
+        lamp_bus(b);
+#endif
+    }
+}
 static void cal_task(void *b) { for (;;) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); st3215_calibrate(b); } }
 static bool start_calibration(struct st_bus *b) { xTaskNotifyGive(calTask); return true; }
 
@@ -70,6 +81,9 @@ bool servo_start(struct nl_store *store, const char *serial)
     d->last_state = state_last;
     d->published = state_write;
     d->start_calibration = start_calibration;
+#ifdef LAMP
+    d->read_only = true;                                 // the lamp keeps its shade off the desk; a raw command would not
+#endif
     if (!st3215_init(d)) return false;
     static const struct { const char *name; uint32_t type; } q[] = {{"st3215/rx", 11}, {"st3215/tx", 10}, {"st3215/meta", 12}, {"st3215/inference", 13}, {"commands", 1}};
     for (int i = 0; i < 5; i++) state_add(q[i].name, q[i].type);

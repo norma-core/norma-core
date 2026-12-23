@@ -71,6 +71,14 @@ static bool talk(struct st_bus *b, struct talk *t, uint8_t id, uint8_t what, con
     return false;
 }
 
+bool st_talk(struct st_bus *b, uint8_t id, uint8_t what, const uint8_t *p, size_t len, uint8_t *out, size_t n)
+{
+    struct talk t;
+    if (!talk(b, &t, id, what, p, len, id == BROADCAST ? -1 : (int)n, QUICK)) return false;
+    if (n) memcpy(out, t.reply + 5, n);
+    return true;
+}
+
 static void drain(struct st_bus *b)
 {
     uint8_t x[64];
@@ -542,6 +550,7 @@ static void run_command(struct st_bus *b)
     b->commands++;
     uint32_t m = motor_of(&c);
     rx(b, COMMAND, m, NULL, 0, true, NULL, 0);
+    if (b->d->read_only) { rx(b, REJECTED, m, NULL, 0, true, NULL, 0); return; }
     const uint8_t *v;
     enum field f = has(&c, F_WRITE) ? F_WRITE : F_REG_WRITE;
     uint32_t address = has(&c, f) ? number(&c, f, 2) : 255, gone = f == F_WRITE && address == ID && value(&c, F_WRITE, &v) ? m : 0;

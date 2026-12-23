@@ -72,6 +72,7 @@ struct st3215 {
     bool (*last_state)(uint64_t *id);                    // the newest inference-states record. May be NULL
     void (*published)(void);                             // after a new st3215/inference record. May be NULL
     bool (*start_calibration)(struct st_bus *b);         // begins a task that calls st3215_calibrate(b)
+    bool read_only;                                      // commands from the queue are rejected: something else moves these motors
     int rx, tx, meta, inference, commands;               // queues
     uint64_t commands_next;
     volatile uint32_t version;                           // grows with every published state
@@ -85,6 +86,9 @@ bool st3215_init(struct st3215 *d);
 struct st_bus *st3215_add(struct st3215 *d, const struct st_bus_info *info, const struct st_port *port);     // NULL: no more room
 void st3215_turn(struct st_bus *b);                      // one command, one round over the motors, or 1 ms of sleep. In a task per bus, for ever
 void st3215_calibrate(struct st_bus *b);                 // the arm finds its limits by moving against them; returns when done or stopped
+
+// One request on the wire, from the task that calls st3215_turn. out: what a read brings, n bytes. False: no good answer. To everybody (0xFE): no answer.
+bool st_talk(struct st_bus *b, uint8_t id, uint8_t what, const uint8_t *p, size_t len, uint8_t *out, size_t n);
 
 // ---- between st3215.c and st3215_calibrate.c
 enum { CAL_IDLE, CAL_RUNS, CAL_DONE, CAL_FAILED, CAL_STOPPED };

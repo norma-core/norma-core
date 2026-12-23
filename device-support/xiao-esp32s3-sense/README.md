@@ -6,27 +6,52 @@ NormFS and the mesh are the components [normfs-lite](https://github.com/VBMart/n
 
 | Queue | What |
 |---|---|
-| `usbvideo/xiao-<serial>` | every picture, 800x600 JPEG, 22 per second |
+| `usbvideo/xiao-<serial>` | every picture, 640x480 JPEG, 22 per second |
 | `system/rx` | once a second: load of both cores, memory, tasks, card, Wi-Fi, chip temperature |
 | `inference-states` | the newest record of each queue; the viewer follows it |
 | `startups` | one record per start |
 | `st3215/rx`, `tx`, `meta`, `inference` | the servos: every read, every command, ranges, and all motors together |
-| `commands` | what clients want; servo commands are carried out |
+| `wifi-lamp/nc-lamp/rx`, `wifi-lamp/tx` | only in a lamp build: the state of the lamp, 2 times a second and 10 while it moves, and its commands |
+| `commands` | what clients want; servo or lamp commands are carried out |
 
-Ports as in Station: viewer and WebSocket on 8889, NormFS over TCP on 8888. **These two have no password: use them in a trusted
-network only.** From outside, use the mesh.
+Ports as in Station: viewer and WebSocket on 8889, NormFS over TCP on 8888. Port 80 takes files for the card and new firmware, and gives
+`/jpg` and `/api/status`. **None of them has a password: use them in a trusted network only.** From outside, use the mesh.
 
 ## Build
 
-ESP-IDF 5.5. Copy `main/secrets.h.example` to `main/secrets.h` and fill in the Wi-Fi. For the viewer, build
-`software/station/clients/station-viewer` and run `python tools/viewer.py <station-viewer>/dist` first (3D models are left out: they
-do not fit into 8 MB). Then `idf.py build flash monitor`.
+ESP-IDF 5.5. Copy `main/secrets.h.example` to `main/secrets.h` and fill in the Wi-Fi. Then `idf.py build flash monitor`.
+
+The viewer's pages and 3D models lie on the card, in `/viewer`. Build `software/station/clients/station-viewer`, then
+`python tools/card.py <address of the board> <station-viewer>/dist` sends them over Wi-Fi (22 MB, about a minute; the next time only what changed).
+Without them port 8889 shows a small page with the picture and the lamp's buttons.
+
+Later versions go over Wi-Fi: `curl --data-binary @build/station_lite.bin http://<address>/update`. A new version that does not come up with Wi-Fi
+and port 80 for 30 seconds is replaced by the old one at the next reset.
+
+## Lamp
+
+`idf.py -B build-lamp -DLAMP=1 build` is the firmware for the [NC lamp](../../hardware/lamp) with the Sense board: 5 servos, 48 LEDs on GPIO 3, the
+camera, and a microSD card. It writes the records of `software/drivers/wifi-lamp`, so the Station Viewer shows its lamp panel: light, poses,
+gestures, joint sliders and the 3D arm. The partition table is that of the lamp's own firmware, so `POST /update` changes a lamp to this one and
+back, and settings (torque, white balance, look at power-on) stay.
+
+- The motion and the effects are those of `hardware/lamp/firmware/esp32-s3`: angle limits, no pose with the shade below 15 mm over the desk,
+  torque off by way of a pose that stands by itself, the hold test. One difference: torque goes off when the arm has arrived, not when it should have.
+- Port 80 has the same REST interface (`/api/lamp`, `/api/led`, `/api/pose`, `/api/action`, `/api/torque`, `/api/hold`, `/api/idle`, `/api/cam`,
+  `/api/status`) and the same MCP server (`/mcp`), as `nc-lamp.local`.
+- Not here: object detector and fruit search, video on port 81, the own access point, the old web page.
+- Raw `st3215` commands are rejected: they would go round the checks. The motors' queues are recorded as usual.
+- The camera runs all the time and warms the head. Over 95 C on the chip it pauses until 85 C. `/api/cam?on=0` turns it off, and that is remembered.
+- LEDs, their first position and direction: `main/light.h`. `CLOCK_TZ` in `secrets.h` sets the clock effect.
+
+`test/lamp/run.sh` checks the motion on a PC, `compare_light.sh` compares the effects with the lamp's own code, and `test/lamp/board.py` checks a board
+with simulated motors (`-DLAMP=1 -DMOTOR_SIM=1`). **Not tried on a real lamp yet.**
 
 ## Card
 
 FAT32, one partition. The firmware never formats it. Everything goes to `/normfs` on the card, and the real NormFS can open that
 folder. Without a card, the queues live in memory (about 4 s of pictures). When a queue reaches its limit in `rules` in `main/main.c`,
-its oldest file goes: 32 GB for the pictures, 1 GB for `st3215/rx`, 512 MB for `st3215/inference` and the states. When the card has less than
+its oldest file goes: 4 GB for the pictures (about 3 hours), 1 GB for `st3215/rx`, 512 MB for `st3215/inference` and the states. When the card has less than
 256 MB left, the pictures lose their oldest file, whatever the limits say.
 
 Finished files of all queues but the pictures are compressed, encrypted and signed like in NormFS (about 1/10 of the size). The pictures
@@ -37,6 +62,12 @@ any more, so keep a copy of it in a safe place. The station's id comes from it t
 
 FAT searches its folders sector by sector, and with thousands of files every open took a quarter of a second. `main/sector_cache.c` keeps
 those sectors in memory (512 kB).
+
+## Wi-Fi
+
+The board joins the strongest access point with the given name, not the first one it hears, and looks for a better one every 5 minutes while the
+signal is below -70 dBm. In the house where it was measured that is the difference between 1.0 and 3.8 MB/s. The receive buffers are larger than
+ESP-IDF's: with the default, 7 of 16 uploads to the board fell to 20-300 kB/s, with these none.
 
 ## Servos
 
@@ -64,11 +95,11 @@ The board is an [ncmesh](https://github.com/norma-core/ncmesh) node on UDP port 
 Press `i` in the serial console and it prints its invite; give that to a client. **The invite is a secret: who has it can read and write
 everything.** At home the way is direct, from outside it goes through the project's public relay `mesh.normacore.dev`, and moves to a direct
 way when there is one. The relay sees ids, internet addresses and who talks to whom, but no content. `MESH_RELAY_HOST NULL` in
-`main/mesh.h` turns it off. The secret key lies unencrypted in the flash.
+`main/mesh.h` turns it off. The secret key lies unencrypted in the flash, the known peers in `/mesh.bin` on the card.
 
 ## Not yet
 
-Camera settings from the viewer, mesh port 3 (Viewer sessions), servos on USB adapters, updates over the air.
+Camera settings from the viewer, mesh port 3 (Viewer sessions), servos on USB adapters.
 
 `bash test/test_messages.sh` reads the messages back with `protoc` and compares them with values written by hand.
 `test/test_sector_cache.c` checks the sector cache against a pretended card that also fails (its first lines say how to run it).

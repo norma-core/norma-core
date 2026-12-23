@@ -6,7 +6,7 @@
 #include "freertos/semphr.h"
 #include "st_messages.h"
 
-#define MAX 8
+#define MAX 12
 static struct nl_store *store;
 static SemaphoreHandle_t busy;
 static int states, queues[MAX], count;
@@ -33,7 +33,7 @@ bool state_last(uint64_t *id) { return nl_last_id(store, states, id); }
 
 void state_write(void)
 {
-    static uint8_t msg[1024];
+    static uint8_t msg[1536];
     struct st_entry e[MAX];
     size_t n = 0;
     xSemaphoreTake(busy, portMAX_DELAY);

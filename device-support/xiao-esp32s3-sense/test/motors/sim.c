@@ -8,9 +8,19 @@
 #include "freertos/task.h"
 #include "soc/gpio_sig_map.h"
 
+#ifdef LAMP
+#define N 5
+#define QUICKER 1
+#else
 #define N 8
+#define QUICKER 3                        // than real ones, so that a test is short
+#endif
 static struct { uint8_t r[0x47], wait[8], waiting; float raw, low, high, speed; int64_t t; } m[N];
+#ifdef LAMP
+static const float place[N][3] = {{0, 4095, 1900}, {0, 4095, 2160}, {0, 4095, 1422}, {0, 4095, 2275}, {0, 4095, 1934}};      // the arm leans somewhere
+#else
 static const float place[N][3] = {{700, 3400, 1800}, {900, 3000, 1000}, {1000, 3300, 1100}, {500, 2700, 2500}, {100, 3900, 2000}, {3500, 6100, 4500}, {300, 3700, 1500}, {1900, 3500, 2000}};
+#endif
 
 static int shown(int i) { int o = (int16_t)(m[i].r[0x1F] | m[i].r[0x20] << 8); return (((int)(m[i].raw + 0.5f) - o) % 4096 + 4096) % 4096; }
 static void word(uint8_t *p, int v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -24,7 +34,7 @@ static void look(int i)
     if (r[0x28] && far) {
         v = (float)(r[0x2E] | r[0x2F] << 8);
         if (v == 0) v = 3000;
-        v *= 3;                                          // three times as quick as real ones, so that a test is short
+        v *= QUICKER;
         float step = v * dt, to;
         if (step > (float)(far > 0 ? far : -far)) step = (float)(far > 0 ? far : -far);
         to = m[i].raw + (far > 0 ? step : -step);

@@ -1,5 +1,5 @@
 """Reads .proto files far enough to decode and encode their messages, so that the test needs nothing but Python."""
-import re
+import re, struct
 import pb
 class Proto:
     def __init__(s, *files):
@@ -18,8 +18,10 @@ class Proto:
         for no, v in pb.fields(b):
             name, typ, rep = s.msg[m][no]; sub, en = s.find(s.msg, m, typ), s.find(s.enum, m, typ)
             if sub: v = s.dec(sub, v)
-            elif en: v = [s.enum[en][x] for x in v] if isinstance(v, bytes) else s.enum[en][v]
+            elif en: v = [s.enum[en].get(x, x) for x in v] if isinstance(v, bytes) else s.enum[en].get(v, v)
             elif typ == "string": v = v.decode()
+            elif typ == "float": v = [x[0] for x in struct.iter_unpack("<f", v)] if rep else struct.unpack("<f", v)[0]
+            elif typ == "sint32": v = v >> 1 ^ -(v & 1)
             if rep and not isinstance(v, list): out.setdefault(name, []).append(v)
             else: out[name] = v
         return out
@@ -28,5 +30,6 @@ class Proto:
         for no, (name, typ, rep) in s.msg[m].items():
             if name not in d: continue
             sub = s.find(s.msg, m, typ)
+            if typ == "float": b += pb.vi(no << 3 | 5) + struct.pack("<f", d[name]); continue
             for v in d[name] if rep else [d[name]]: b += pb.ln(no, s.enc(sub, v)) if sub else pb.ln(no, v.encode() if isinstance(v, str) else v) if isinstance(v, (str, bytes)) else pb.num(no, int(v))
         return b

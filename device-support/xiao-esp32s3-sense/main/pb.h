@@ -71,6 +71,7 @@ static bool next(struct in *r)                           // false: the end, or b
     if (r->bad || r->p >= r->end || !in_num(r, &t)) return false;
     r->field = (uint32_t)(t >> 3);
     r->is_bytes = false;
+    r->n = 0;
     size_t left = (size_t)(r->end - r->p), skip = 0;
     if ((t & 7) == 0) return in_num(r, &r->v);
     if ((t & 7) == 2) {
@@ -81,8 +82,11 @@ static bool next(struct in *r)                           // false: the end, or b
         r->is_bytes = true;
         r->b = r->p;
         r->n = skip = (size_t)n;
-    } else if ((t & 7) == 5) skip = 4;
-    else if ((t & 7) == 1) skip = 8;
+    } else if ((t & 7) == 5 || (t & 7) == 1) {           // a float or a double: its bytes are at b
+        skip = (t & 7) == 5 ? 4 : 8;
+        r->b = r->p;
+        r->n = skip;
+    }
     else { r->bad = true; return false; }
     if (skip > left) { r->bad = true; return false; }
     r->v = 0;
