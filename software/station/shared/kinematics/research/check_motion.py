@@ -98,6 +98,13 @@ FUNCTIONS = {
     "link_valid": MOTION,
     "base_valid": MOTION,
     "pose_base": MOTION,
+    "joints_from": MOTION,
+    "joints_pose_apart_of": MOTION,
+    "joints_pair_apart_of": MOTION,
+    "joints_value_apart_of": MOTION,
+    "joints_links_apart_of": MOTION,
+    "joints_path_apart_of": MOTION,
+    "joints_cells_apart_of": MOTION,
     "nc_signed_upper_add": MOTION,
     "nc_place_shape": MOTION,
     "nc_pair_projection": MOTION,
@@ -402,6 +409,45 @@ CHECK_PAIR_SAMPLING = {
         ),
     ),
 }
+# The joint facts that bound_travel reads, carried from the iteration head to its call:
+# each callee states them again, and the store of the pair's radius is crossed with the
+# joint cells set apart from it. The strategies of these two groups clear every fact of the
+# context that does not bear on the joint cells, one occurrence a step, which takes more
+# steps than the usual depth allows.
+CHECK_PAIR_SAMPLING.update(
+    {
+        "walk_place_joints": (
+            "walk_place",
+            (
+                "place_joints",
+                "pose_apart_in",
+                "pair_apart_in",
+                "links_apart_in",
+                "cells_apart_in",
+                "path_apart_in",
+            ),
+        ),
+        "check_pair_joints": (
+            "check_pair",
+            (
+                "joints_in",
+                "iter_joints",
+                "place_joints_in",
+                "joints_place",
+                "direction_in_8",
+                "joints_direction",
+                "gap_in_11",
+                "joints_gap",
+                "value_apart_in",
+                "call_travel_joints",
+                "call_travel_count",
+                "call_travel_9",
+                "travel_in_9",
+            ),
+        ),
+    }
+)
+DEPTH = {"walk_place_joints": 400, "check_pair_joints": 400}
 # Stated in check_pair and not proved. The walk_place call preconditions are restated as
 # asserts at the iteration head (call_*), and the check_pair_calls group proves the call
 # preconditions from them, so the following are proved only assuming the open ones:
@@ -421,7 +467,6 @@ OPEN = {
         "travel_in_4",
         "travel_in_5",
         "travel_in_8",
-        "travel_in_9",
         "travel_in_11",
     ),
 }
@@ -632,6 +677,70 @@ CONTROLS = {
         "direction_near",
         "    ensures direction_near: walk->contact == 0 ==> motion_direction(d,2);\n",
         "    ensures direction_near: walk->contact == 0 ==> motion_direction(d,1);\n",
+    ),
+    "joints_ready_past_count": (
+        MOTION_SOURCE,
+        PAIR,
+        None,
+        "joints_ready_from",
+        "      model_quality(m) && \\initialized(m->joints+(0..m->count-1)) && n == m->count ==>\n",
+        "      model_quality(m) && \\initialized(m->joints+(0..m->count-1)) && n == m->count + 1 ==>\n",
+    ),
+    "travel_joints_past_ready": (
+        MOTION_SOURCE,
+        PAIR,
+        None,
+        "travel_joints_within",
+        "      joints_ready(m,n) && -1 <= low && high < n ==> travel_joints(m,low,high);\n",
+        "      joints_ready(m,n) && -1 <= low && high <= n ==> travel_joints(m,low,high);\n",
+    ),
+    "place_joints_wider": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "place_joints",
+        "    ensures place_joints: joints_ready((nc_model*)m,n);\n",
+        "    ensures place_joints: joints_ready((nc_model*)m,n+1);\n",
+    ),
+    "gap_joints_unkept": (
+        MOTION_SOURCE,
+        MOTION,
+        "pair_gap",
+        "pair_gap_joints",
+        "    ensures pair_gap_joints: keep != 0 ==> joints_ready(m,n);\n",
+        "    ensures pair_gap_joints: joints_ready(m,n);\n",
+    ),
+    "direction_joints_wider": (
+        MOTION_SOURCE,
+        WALK,
+        "walk_direction",
+        "direction_joints",
+        "    ensures direction_joints: joints_ready(m,n);\n",
+        "    ensures direction_joints: joints_ready(m,n+1);\n",
+    ),
+    "store_joints_unseparated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_travel_joints",
+        "            /*@ assert call_travel_joints: joints_ready((nc_model*)m,jn); */\n",
+        "            /*@ assert call_travel_joints: joints_ready((nc_model*)m,jn+1); */\n",
+    ),
+    "joints_from_wider": (
+        MOTION_SOURCE,
+        MOTION,
+        "joints_from",
+        "joints_out",
+        "     ensures joints_out: joints_ready(m,m->count); @/\n",
+        "     ensures joints_out: joints_ready(m,m->count+1); @/\n",
+    ),
+    "value_apart_unrequired": (
+        MOTION_SOURCE,
+        MOTION,
+        "joints_value_apart_of",
+        "value_apart_out",
+        "  /@ requires value_apart_in: \\separated(m,a) && n <= 16;\n",
+        "  /@ requires value_apart_in: n <= 16;\n",
     ),
     "direction_flat_unbounded": (
         MOTION_SOURCE,
@@ -1171,7 +1280,9 @@ def outcome(code, rows, timeout):
     return "completed"
 
 
-def run(args, build, sources, strategy, function=None, properties=(), timeout=1800):
+def run(
+    args, build, sources, strategy, function=None, properties=(), timeout=1800, depth=40
+):
     build.mkdir()
     raw = build / "goals.json"
     log = build / "run.log"
@@ -1211,7 +1322,7 @@ def run(args, build, sources, strategy, function=None, properties=(), timeout=18
         "-wp-strategy",
         entry,
         "-wp-auto-depth",
-        "40",
+        str(depth),
         "-wp-auto-width",
         "200",
         "-wp-prover",
@@ -1258,6 +1369,13 @@ def run(args, build, sources, strategy, function=None, properties=(), timeout=18
     }
 
 
+# Controls of the properties whose strategies need the deeper search: time limit and depth.
+CONTROL_LIMITS = {
+    "place_joints_wider": (5400, 400),
+    "store_joints_unseparated": (1800, 400),
+}
+
+
 def control_sites():
     """Names of the controls whose mutation site does not occur exactly once in its source.
 
@@ -1299,6 +1417,8 @@ def run_controls(args, build, sources, names):
             strategy,
             function,
             [prop],
+            timeout=CONTROL_LIMITS.get(name, (1800, 40))[0],
+            depth=CONTROL_LIMITS.get(name, (1800, 40))[1],
         )
         result["rejected"] = (
             result["exit_code"] == 0
@@ -1334,6 +1454,7 @@ def check_pair_sampling(args, build, sources, inputs, before):
             PAIR,
             *CHECK_PAIR_SAMPLING[name],
             timeout=3600,
+            depth=DEPTH.get(name, 40),
         )
         print(
             name,
