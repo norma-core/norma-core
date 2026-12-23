@@ -27,15 +27,15 @@
 #include "sysinfo.h"
 
 static const char *TAG = "station";
-#define ARENA (3584 * 1024)
+#define ARENA (3072 * 1024)              // the video, and room for 14 more small queues
 
 // Memory and card space per queue. A record can be about as large as a page. At a start the last file is read through: 0.6 s per MB.
 #define MB (1024 * 1024)
 static const struct nl_rule rules[] = {
-    {"usbvideo/", 128 * 1024, 16, 4 * MB, 5800},         // memory: 4-6 s of pictures. Card: 23 GB, 13 hours or more
-    {"inference-states", 32 * 1024, 4, 2 * MB, 400},     // 0.8 GB
-    {"system/", 32 * 1024, 2, 2 * MB, 200},
-    {"", 32 * 1024, 2, 2 * MB, 30},
+    {"usbvideo/", 128 * 1024, 16, 4 * MB, 5800, false},       // memory: 4-6 s of pictures. Card: 23 GB, 13 hours or more. Pictures do not get smaller
+    {"inference-states", 32 * 1024, 4, 2 * MB, 1500, true},     // about 0.1 MB each when packed
+    {"system/", 32 * 1024, 2, 2 * MB, 600, true},
+    {"", 32 * 1024, 2, 2 * MB, 30, true},
 };
 static struct nl_store *store;
 static struct nl_net *net;
@@ -92,7 +92,7 @@ void app_main(void)
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     char serial[13], seed[32];
     snprintf(serial, sizeof serial, "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    // NormFS takes the instance id from its signing key. Until this one has a key, the id comes from the MAC address.
+    // NormFS takes the instance id from its signing key, which lies on the card. Without a card the id comes from the MAC address.
     int n = snprintf(seed, sizeof seed, "station-lite %s", serial);
     mbedtls_sha256((const uint8_t *)seed, (size_t)n, id, 0);
 
@@ -106,6 +106,7 @@ void app_main(void)
     uint8_t *arena = heap_caps_malloc(ARENA, MALLOC_CAP_SPIRAM);
     void *netMem = heap_caps_aligned_alloc(16, nl_net_size(&cfg), MALLOC_CAP_SPIRAM);
     if (!store || !arena || !netMem) { ESP_LOGE(TAG, "not enough PSRAM"); return; }
+    card_open(id);
     nl_store_init(store, arena, ARENA, rules, sizeof rules / sizeof *rules, id);
     store->lock = take;
     store->unlock = give;
@@ -124,7 +125,7 @@ void app_main(void)
     nl_append(store, nl_queue_open(store, "startups", 8), &r, 1, &first);
 
     net = nl_net_start(netMem, &cfg, store);
-    if (!net || xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, 5, NULL, 1) != pdPASS) { ESP_LOGE(TAG, "no network service"); return; }
+    if (!net || xTaskCreatePinnedToCore(net_task, "net", 10240, NULL, 5, NULL, 1) != pdPASS) { ESP_LOGE(TAG, "no network service"); return; }
     sysinfo_start(store, net, serial);
     camera_start(store, serial);
     if (!mesh_start(7443, cfg.tcp_port, cfg.web_port)) ESP_LOGE(TAG, "no mesh");
@@ -148,6 +149,8 @@ void app_main(void)
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024, (unsigned)(lowest / 1024),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
         struct card_info d = card_info();
-        if (d.ok) ESP_LOGI(TAG, "card: %llu kB written, %llu records lost, %u errors, slowest write %u ms", d.written / 1024, d.lost, (unsigned)d.errors, (unsigned)d.slowest_ms);
+        if (d.ok) ESP_LOGI(TAG, "card: %llu kB written, %llu records lost, %u errors, slowest write %u ms, new file %u ms, search step %u ms, packing step %u ms; %u files packed, %llu -> %llu kB; folders: %u sectors from memory, %u from the card", d.written / 1024, d.lost, (unsigned)d.errors, (unsigned)d.slowest_ms,
+                           (unsigned)d.file_ms, (unsigned)d.find_ms, (unsigned)d.pack_ms,
+                           (unsigned)d.packed, d.packed_from / 1024, d.packed_to / 1024, (unsigned)d.hits, (unsigned)d.misses);
     }
 }
