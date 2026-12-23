@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "nl_disk.h"
 #include "nvs.h"
 #include "st_messages.h"
 #include "state.h"
@@ -21,10 +22,12 @@ static struct camera_info info;
 
 struct camera_info camera_info(void) { return info; }
 
+#define FINE 12                          // JPEG: a smaller number is a better and larger picture
+#define COARSE 30
 static const camera_config_t config = {.pin_pwdn = -1, .pin_reset = -1, .pin_xclk = 10, .pin_sccb_sda = 40, .pin_sccb_scl = 39,
                                .pin_d7 = 48, .pin_d6 = 11, .pin_d5 = 12, .pin_d4 = 14, .pin_d3 = 16, .pin_d2 = 18, .pin_d1 = 17, .pin_d0 = 15,
                                .pin_vsync = 38, .pin_href = 47, .pin_pclk = 13, .xclk_freq_hz = 20000000, .ledc_timer = LEDC_TIMER_0,
-                               .ledc_channel = LEDC_CHANNEL_0, .pixel_format = PIXFORMAT_JPEG, .frame_size = FRAMESIZE_VGA, .jpeg_quality = 12,
+                               .ledc_channel = LEDC_CHANNEL_0, .pixel_format = PIXFORMAT_JPEG, .frame_size = FRAMESIZE_VGA, .jpeg_quality = FINE,
                                .fb_count = 3, .fb_location = CAMERA_FB_IN_PSRAM, .grab_mode = CAMERA_GRAB_LATEST};
 #define HOT 95                           // degrees C: the camera stops, and starts again at COOL
 #define COOL 85
@@ -54,11 +57,52 @@ static bool standby(bool off)
     return false;
 }
 
+// The driver's settings for the OV3660 leave almost no gap between two pictures. When there was none (in bursts, for up to a third of a second), the
+// driver glued them together, and threw them away when they no longer fitted. Measured on a lamp in 133 s: 189 missing gaps, with these settings none.
+static void gaps(sensor_t *s)
+{
+    if (s->id.PID != OV3660_PID) return;
+    s->set_reg(s, 0x3824, 0xff, 5);                      // sends twice as fast (was 10)
+    s->set_reg(s, 0x470a, 0xff, 4);                      // a wider pulse between two pictures (was 0x0001)
+    s->set_reg(s, 0x470b, 0xff, 0);
+}
+
+// The few that are still joined: only the first one counts.
+static size_t first_picture(const uint8_t *b, size_t n)
+{
+    const uint8_t *e = b + n - 3;
+    for (const uint8_t *p = b + 2; p < e && (p = memchr(p, 0xFF, (size_t)(e - p))) != NULL; p++)
+        if (p[1] == 0xD8 && p[2] == 0xFF) { info.joined++; return (size_t)(p - b); }
+    return n;
+}
+
+// A slow card must not stop the video: when it falls behind, the pictures get smaller, and larger again when it has caught up for a while.
+// Memory holds some seconds of video, so this is early enough. When the smallest are still too much, every second one is not taken.
+static bool fit(int video, uint64_t index)
+{
+    static int calm, last;
+    int waits = nl_disk_waiting(store, video), q = info.quality;
+    info.waiting = waits;
+    if (index % 25 == 0) {
+        calm = waits <= 25 ? calm + 1 : 0;
+        if (waits >= 50 && waits >= last && q < COARSE) q += 2;
+        else if (calm >= 5 && q > FINE) { q--; calm = 0; }
+        last = waits;
+        sensor_t *s = esp_camera_sensor_get();
+        if (q != info.quality && s && s->set_quality(s, q) == 0) info.quality = q;
+    }
+    return waits < 75 || index % 2 == 0;
+}
+
+// Adds up the calls that took so long that somebody sees it: which one makes the video stop?
+static void slow(uint32_t *sum, int64_t since) { uint32_t ms = (uint32_t)((esp_timer_get_time() - since) / 1000); if (ms > 90) *sum += ms; }
+
 static void camera_task(void *arg)
 {
     const struct st_camera cam = {.manufacturer = "Seeed", .product = "XIAO ESP32-S3 Sense", .serial = serial_, .unique_id = uniqueId};
     int video = (int)(intptr_t)arg;
-    uint64_t index = 0, since = clock_mono_ns();
+    uint64_t index = 0, seen = 0, since = clock_mono_ns();
+    info.quality = FINE;
     uint32_t count = 0;
     int64_t woken = 0;
     for (;;) {
@@ -82,15 +126,19 @@ static void camera_task(void *arg)
         }
         if (!view.on) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
         if (settings) apply();
+        int64_t t0 = esp_timer_get_time();
         camera_fb_t *fb = esp_camera_fb_get();
+        slow(&info.wait_get, t0);
         if (!fb) { info.failed++; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         if ((int64_t)fb->timestamp.tv_sec * 1000000 + fb->timestamp.tv_usec < woken) { esp_camera_fb_return(fb); continue; }            // from before it was off
+        if (fb->len > info.last_len * 3 / 2) fb->len = first_picture(fb->buf, fb->len);
         if (photo) {
             photoLen = fb->len <= photoCap ? fb->len : 0;
             memcpy(photo, fb->buf, photoLen);
             photo = NULL;
             xSemaphoreGive(got);
         }
+        if (!fit(video, seen++)) { esp_camera_fb_return(fb); info.skipped++; continue; }
         struct st_stamp t = {clock_mono_ns(), clock_wall_ns(), app_start_id, index++};
         uint64_t lastState, id;
         bool any = state_last(&lastState);
@@ -98,8 +146,12 @@ static void camera_task(void *arg)
         info.last_len = fb->len;
         esp_camera_fb_return(fb);
         struct nl_record r = {msg, n};
+        t0 = esp_timer_get_time();
         if (n == 0 || !nl_append(store, video, &r, 1, &id)) { info.failed++; continue; }
+        slow(&info.wait_store, t0);
+        t0 = esp_timer_get_time();
         state_write();
+        slow(&info.wait_state, t0);
         info.frames++;
         if (++count == 50) {
             uint64_t now = clock_mono_ns();
@@ -157,6 +209,7 @@ bool camera_start(struct nl_store *s, const char *serial)
     esp_err_t e = msg && wish && got ? esp_camera_init(&config) : ESP_ERR_NO_MEM;                 // also when it is to be off: is there one?
     if (e != ESP_OK) { ESP_LOGE(TAG, "no camera: %s", esp_err_to_name(e)); return false; }
     ESP_LOGI(TAG, "sensor 0x%04x", esp_camera_sensor_get()->id.PID);
+    gaps(esp_camera_sensor_get());
     view.present = view.on = true;
     view.wanted = on;
     char name[48];

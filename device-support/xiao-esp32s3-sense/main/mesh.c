@@ -176,6 +176,8 @@ bool mesh_start(uint16_t udp_port, uint16_t normfs_port, uint16_t web_port)
 }
 
 const uint8_t *mesh_id(void) { return running ? nl_mesh_id(nl_mesh_net_mesh(net)) : NULL; }
+void mesh_keys(const uint8_t **sign, const uint8_t **contact) { nl_mesh_keys(nl_mesh_net_mesh(net), sign, contact); }
+bool mesh_sign(const uint8_t *msg, size_t n, uint8_t *sig) { return nl_mesh_sign(nl_mesh_net_mesh(net), msg, (uint32_t)n, sig); }
 int mesh_connected(void) { return running ? nl_mesh_connected(nl_mesh_net_mesh(net)) : 0; }
 
 const char *mesh_state(void)

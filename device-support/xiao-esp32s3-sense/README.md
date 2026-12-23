@@ -45,7 +45,7 @@ back, and settings (torque, white balance, look at power-on) stay.
 - LEDs, their first position and direction: `main/light.h`. `CLOCK_TZ` in `secrets.h` sets the clock effect.
 
 `test/lamp/run.sh` checks the motion on a PC, `compare_light.sh` compares the effects with the lamp's own code, and `test/lamp/board.py` checks a board
-with simulated motors (`-DLAMP=1 -DMOTOR_SIM=1`). **Not tried on a real lamp yet.**
+with simulated motors (`-DLAMP=1 -DMOTOR_SIM=1`). It runs on a real lamp: camera, card, light, viewer and reading the motors are tried there. **Moving the real arm is not tried yet.**
 
 ## Card
 
@@ -62,6 +62,24 @@ any more, so keep a copy of it in a safe place. The station's id comes from it t
 
 FAT searches its folders sector by sector, and with thousands of files every open took a quarter of a second. `main/sector_cache.c` keeps
 those sectors in memory (512 kB).
+
+When the card falls behind, the camera makes its pictures smaller (JPEG quality 12 to 30), and larger again when there is time. As a last step it
+takes only every second one. `quality`, `waiting` (percent of the memory for video that is not on the card yet) and `skipped` are in `/api/status`.
+
+The OV3660 of newer boards gets three other sensor settings at the start (`gaps()` in `camera.c`): with the driver's own ones the video stopped for up to
+1.3 s, now 27 pictures/s without a gap over 0.15 s. `joined` counts pictures that still came glued together. `GET /api/log` gives the last 6 kB of the log.
+
+## NormaCore Cloud
+
+The viewer's Cloud page links the station to a workspace, as in Station: it shows a code, the owner approves it on cloud.normacore.dev, and the
+station registers itself, signed with its mesh key. The token lies in `/cloud.bin` on the card. **The registration gives the cloud the station's
+mesh contact, which is the same as an invite: the cloud can then connect to this station.** That contact cannot be changed yet. Differences:
+
+- No cloud storage: recordings stay on the card. No sign-in by email code, only the pairing code.
+- Whether the link was removed in the cloud is asked every 5 minutes, not every 30 seconds: each HTTPS request takes 1.5 seconds here.
+- Not yet: the viewer inside the cloud (mesh port 3). From outside, use the invite.
+
+`test/cloud/run.sh` checks it on a PC against a stand-in cloud, `test/cloud/mock.py` and `board.py` do so with a board.
 
 ## Wi-Fi
 

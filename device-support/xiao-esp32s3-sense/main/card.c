@@ -67,11 +67,12 @@ static void card_task(void *arg)
 {
     for (;;) {
         // Not "until nothing is left": with motors there is always something, and nothing would ever be packed.
-        for (int i = 0; i < 8 && nl_disk_step(arg) && disk->behind; i++) {}
+        bool behind = true;
+        for (int i = 0; i < 8 && behind; i++) behind = nl_disk_step(arg) && disk->behind;
         int64_t since = esp_timer_get_time();
         uint32_t again;
         do again = nl_disk_pack(arg); while (again == 5 && esp_timer_get_time() - since < 60000);         // 5: more to do, and nobody reads
-        vTaskDelay(pdMS_TO_TICKS(again ? again : 100));  // several pictures per write are quicker than one by one
+        vTaskDelay(pdMS_TO_TICKS(behind ? 1 : again ? again : 100));     // several pictures per write are quicker than one by one, but only when nothing waits
     }
 }
 
@@ -80,7 +81,14 @@ static void card_task(void *arg)
 #define SETS 256                                         // 512 kB: the folders of the video, 4096 files take 128 kB
 static struct sector_cache cache;
 static bool card_read(void *card, uint8_t *b, uint32_t s, uint32_t n) { return sdmmc_read_sectors(card, b, s, n) == ESP_OK; }
-static bool card_write(void *card, const uint8_t *b, uint32_t s, uint32_t n) { return sdmmc_write_sectors(card, b, s, n) == ESP_OK; }
+static bool card_write(void *card, const uint8_t *b, uint32_t s, uint32_t n)                   // single sectors are what a cheap card is slow at
+{
+    int64_t t = esp_timer_get_time();
+    bool ok = sdmmc_write_sectors(card, b, s, n) == ESP_OK;
+    t = esp_timer_get_time() - t;
+    if (n == 1) { info.singles++; info.single_us += (uint64_t)t; } else { info.sectors += n; info.many_us += (uint64_t)t; }
+    return ok;
+}
 static DSTATUS disk_status_(BYTE d) { return 0; }
 static DRESULT disk_read_(BYTE d, BYTE *b, DWORD s, UINT n) { return sc_read(&cache, b, s, n) ? RES_OK : RES_ERROR; }
 static DRESULT disk_write_(BYTE d, const BYTE *b, DWORD s, UINT n) { return sc_write(&cache, b, s, n) ? RES_OK : RES_ERROR; }
@@ -319,6 +327,6 @@ bool card_start(struct nl_store *store)
                                      .try_lock = try_take, .unlock = give, .list = drive >= 0 ? list : NULL, .space = space, .keep_free = KEEP_FREE, .vault = vault};
     nl_disk_init(disk, &c, store);
     card_info();                                         // the first count of free space can take seconds: do it now
-    ESP_LOGI(TAG, "%s, %llu of %llu MB free", info.name, info.available >> 20, info.total >> 20);
+    ESP_LOGI(TAG, "%s, %llu of %llu MB free, %d kHz", info.name, info.available >> 20, info.total >> 20, ((const sdmmc_card_t *)cache.card)->real_freq_khz);
     return xTaskCreatePinnedToCore(card_task, "card", 8192, store, 4, NULL, 0) == pdPASS;
 }

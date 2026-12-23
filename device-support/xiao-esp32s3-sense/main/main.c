@@ -24,6 +24,7 @@
 #include "st_messages.h"
 #include "state.h"
 #include "sysinfo.h"
+#include "cloud.h"
 #include "web.h"
 #include "wifi.h"
 #ifdef LAMP
@@ -72,6 +73,7 @@ static void net_task(void *a) { for (;;) nl_net_poll(net, 5); }
 
 void app_main(void)
 {
+    web_keep_log();
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
 #ifdef LAMP
@@ -91,7 +93,7 @@ void app_main(void)
     mbedtls_sha256((const uint8_t *)seed, (size_t)n, id, 0);
 
     static const struct nl_net_config cfg = {.tcp_port = 8888, .web_port = 8889, .rx_cap = 64 * 1024, .tx_cap = 128 * 1024 + 64,
-                                             .web_root = "/sd/viewer", .page = web_page, .clock = &clock_};
+                                             .web_root = "/sd/viewer", .page = web_page, .api = &cloud_api, .clock = &clock_};
     store = heap_caps_calloc(1, sizeof *store, MALLOC_CAP_SPIRAM);
     uint8_t *arena = heap_caps_malloc(ARENA, MALLOC_CAP_SPIRAM);
     void *netMem = heap_caps_aligned_alloc(16, nl_net_size(&cfg), MALLOC_CAP_SPIRAM);
@@ -135,7 +137,11 @@ void app_main(void)
             size_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);       // ESP-IDF's own minimum also counts the 64 kB it sets aside at the start
             if (f < lowest) lowest = f;
             if (getchar() == 'i') mesh_print_invite();
-            if (!store->mesh_id) store->mesh_id = mesh_id();
+            if (!store->mesh_id && (store->mesh_id = mesh_id()) != NULL) {
+                const uint8_t *pk, *ek;
+                mesh_keys(&pk, &ek);
+                if (!cloud_start(store->mesh_id, pk, ek, mesh_sign)) ESP_LOGE(TAG, "no memory for the cloud");
+            }
             mesh_tick();
             camera_save();
 #ifdef LAMP
@@ -152,8 +158,8 @@ void app_main(void)
         struct camera_info c = camera_info();
         wifi_ap_record_t ap = {0};
         esp_wifi_sta_get_ap_info(&ap);
-        ESP_LOGI(TAG, "%.1f fps, %u pictures, %u failed, last %u B; %d clients; %s; rssi %d; free %u kB internal (lowest %u), %u kB psram", c.fps,
-                 (unsigned)c.frames, (unsigned)c.failed, (unsigned)c.last_len, nl_net_peers(net), mesh_state(), ap.rssi,
+        ESP_LOGI(TAG, "%.1f fps, %u pictures, %u failed, last %u B; %d clients; %s; %s; rssi %d; free %u kB internal (lowest %u), %u kB psram", c.fps,
+                 (unsigned)c.frames, (unsigned)c.failed, (unsigned)c.last_len, nl_net_peers(net), mesh_state(), cloud_text(), ap.rssi,
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024, (unsigned)(lowest / 1024),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
         struct servo_info v = servo_info();

@@ -12,11 +12,13 @@
 #include "camera.h"
 #include "card.h"
 #include "esp_app_desc.h"
+#include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
+#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -90,6 +92,33 @@ const char *web_reset_reason(void)
 }
 bool web_updating(void) { return updating; }
 
+// ---- the last lines of the log, also those of the camera driver, which go round esp_log
+#define LOG 6144
+static char logText[LOG] EXT_RAM_BSS_ATTR;
+static uint32_t logAt;
+static portMUX_TYPE logLock = portMUX_INITIALIZER_UNLOCKED;
+static void log_put(char c) { logText[__atomic_fetch_add(&logAt, 1, __ATOMIC_RELAXED) % LOG] = c; }
+static int log_line(const char *f, va_list a)
+{
+    char t[200];
+    va_list b;
+    va_copy(b, a);
+    int n = vsnprintf(t, sizeof t, f, b);
+    va_end(b);
+    portENTER_CRITICAL(&logLock);
+    for (int i = 0; i < n && i < (int)sizeof t - 1; i++) log_put(t[i]);
+    portEXIT_CRITICAL(&logLock);
+    return vprintf(f, a);
+}
+void web_keep_log(void) { esp_log_set_vprintf(log_line); esp_rom_install_channel_putc(2, log_put); }
+static esp_err_t h_log(httpd_req_t *r)
+{
+    uint32_t to = logAt, n = to < LOG ? to : LOG;
+    for (uint32_t i = 0; i < n; i++) out[i] = logText[(to - n + i) % LOG];
+    headers(r, "text/plain");
+    return httpd_resp_send(r, out, (ssize_t)n);
+}
+
 const char web_page[] =
     "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Station</title>"
     "<style>body{font:16px sans-serif;max-width:640px;margin:2em auto;padding:0 1em}img{width:100%}button{margin:2px;padding:6px 10px}</style>"
@@ -141,7 +170,18 @@ static void cam_json(cJSON *o)
     cJSON_AddBoolToObject(c, "hot", v.hot);
     cJSON_AddNumberToObject(c, "w", 640);
     cJSON_AddNumberToObject(c, "h", 480);
-    cJSON_AddNumberToObject(c, "fps", tenth(camera_info().fps));
+    struct camera_info i = camera_info();
+    cJSON_AddNumberToObject(c, "fps", tenth(i.fps));
+    cJSON_AddNumberToObject(c, "quality", i.quality);
+    cJSON_AddNumberToObject(c, "waiting", i.waiting);
+    cJSON_AddNumberToObject(c, "skipped", i.skipped);
+    cJSON_AddNumberToObject(c, "failed", i.failed);
+    cJSON_AddNumberToObject(c, "waitGet", i.wait_get);       // ms in calls of more than 90 ms: the sensor, the video queue, the state queue
+    cJSON_AddNumberToObject(c, "waitStore", i.wait_store);
+    cJSON_AddNumberToObject(c, "waitState", i.wait_state);
+    cJSON_AddNumberToObject(c, "joined", i.joined);
+    sensor_t *s = esp_camera_sensor_get();
+    cJSON_AddNumberToObject(c, "sensor", s ? s->id.PID : 0);
     cJSON_AddBoolToObject(c, "hflip", v.hflip);
     cJSON_AddBoolToObject(c, "vflip", v.vflip);
     cJSON_AddNumberToObject(c, "ae", v.ae);
@@ -163,6 +203,11 @@ static esp_err_t h_status(httpd_req_t *r)
     cJSON_AddBoolToObject(c, "ok", ci.ok);
     cJSON_AddNumberToObject(c, "freeMB", (double)(ci.available >> 20));
     cJSON_AddNumberToObject(c, "lost", (double)ci.lost);
+    cJSON_AddNumberToObject(c, "singles", ci.singles);
+    cJSON_AddNumberToObject(c, "singleMs", (double)(ci.single_us / 1000));
+    cJSON_AddNumberToObject(c, "manyKB", (double)(ci.sectors / 2));
+    cJSON_AddNumberToObject(c, "manyMs", (double)(ci.many_us / 1000));
+    cJSON_AddNumberToObject(c, "slowestMs", ci.slowest_ms);
     cJSON *b = cJSON_AddObjectToObject(o, "boot");
     cJSON_AddStringToObject(b, "reason", web_reset_reason());
     cJSON *a = cJSON_AddObjectToObject(o, "app");
@@ -754,7 +799,7 @@ bool web_start(uint16_t station_port)
     c.core_id = 0;
     if (httpd_start(&s, &c) != ESP_OK) return false;
     const httpd_uri_t u[] = {
-        {"/", HTTP_GET, h_root, NULL}, {"/api/status", HTTP_GET, h_status, NULL}, {"/jpg", HTTP_GET, h_jpg, NULL}, {"/api/cam", HTTP_GET, h_cam, NULL},
+        {"/", HTTP_GET, h_root, NULL}, {"/api/status", HTTP_GET, h_status, NULL}, {"/jpg", HTTP_GET, h_jpg, NULL}, {"/api/cam", HTTP_GET, h_cam, NULL}, {"/api/log", HTTP_GET, h_log, NULL},
         {"/api/cam", HTTP_POST, h_cam, NULL}, {"/files/*", HTTP_PUT, h_put, NULL}, {"/update", HTTP_POST, h_update, NULL},
 #ifdef LAMP
         {"/api/lamp", HTTP_GET, h_lamp, NULL}, {"/api/led", HTTP_POST, h_led, NULL}, {"/api/pose", HTTP_POST, h_pose, NULL}, {"/api/action", HTTP_POST, h_action, NULL},
