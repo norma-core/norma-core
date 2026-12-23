@@ -90,8 +90,8 @@ github.com/muesli/termenv v0.16.0 h1:S5AlUN9dENB57rsbnkPyfdGuWIlkmzJjbFf0Tf5FWUc
 github.com/muesli/termenv v0.16.0/go.mod h1:ZRfOIKPFDYQoDFF4Olj7/QJbW60Ol/kL1pU3VfY/Cnk=
 github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261223163608-b0f2a27da846 h1:qdk/Q1di272k6UTDuUY2pZaQmM9+9DNbuTuqgPLDHS8=
 github.com/norma-core/ncmesh/src/shared/meshgo v0.0.0-20261223163608-b0f2a27da846/go.mod h1:gXy+TueBBrFWKYdfSTlnWIhiZ7naVgKJ0mTri74k9gk=
-github.com/norma-core/normfs/normfs_go v0.0.0-20261221171229-67e99804df50 h1:aKByzTchf+dkhwnmsYnvsVIxEQ/WZwIk0+1QdGCxW6U=
-github.com/norma-core/normfs/normfs_go v0.0.0-20261221171229-67e99804df50/go.mod h1:OmN4U+7xgsumibixLVIeXYlN7DKdXN+xBsemOjVCrqY=
+github.com/norma-core/normfs/normfs_go v0.0.0-20261223200716-97c0f909c9d3 h1:0Rc9Untcna3uuiKUQemQtHObUYIhvbul03B1cT+48Do=
+github.com/norma-core/normfs/normfs_go v0.0.0-20261223200716-97c0f909c9d3/go.mod h1:SCB9lioN8SdUBOxI1NQ243ut1ObQ6IFN8BY+k89i6d4=
 github.com/parquet-go/bitpack v1.0.0 h1:AUqzlKzPPXf2bCdjfj4sTeacrUwsT7NlcYDMUQxPcQA=
 github.com/parquet-go/bitpack v1.0.0/go.mod h1:XnVk9TH+O40eOOmvpAVZ7K2ocQFrQwysLMnc6M/8lgs=
 github.com/parquet-go/jsonlite v1.5.2 h1:8TZzYknFOHUpgjTLf80qbzc+8GdeT/3a3fdXSzhMylE=
