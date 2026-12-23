@@ -41,7 +41,7 @@ ok(not re.search("ncmesh://|BEGIN|secret=", "".join(have)), "no invite and no ke
 at = (new("inference-tags/rx", 1) or [(None, b"")])[-1][0]; c = Client(); ptr = c.read("inference-states", 0, 1, True)[-1][0].to_bytes(8, "little").rstrip(b"\0") or b"\0"; mark = f"test {os.urandom(3).hex()} é"
 def command(body, type=2): cid = os.urandom(8); return G.enc("StationCommandsPack", {"pack_id": cid, "commands": [{"command_id": cid, "type": type, "body": body}]})
 def tag(t, remove=False): return G.enc("Command", {"type": int(remove), "inference_queue_ptr": ptr, "tag": t})
-c.write("commands", [command(tag(mark))]); c.write("commands", [command(b"\x1a\x01\xc3"), command(tag("not a tag"), 8), b"\xff\xff"]); c.write("commands", [command(tag(mark, True)), command(tag("second"))])
+c.write("commands", [command(tag(mark))]); c.write("commands", [command(b"\x1a\x01\xc3"), command(tag("not a tag"), 3), b"\xff\xff"]); c.write("commands", [command(tag(mark, True)), command(tag("second"))])
 time.sleep(1.5); got = [G.dec("RxEnvelope", d) for i, d in Client().read("inference-tags/rx", 0 if at is None else at + 1)]
 ok([(g["tag"], g.get("type", "CT_ADD_TAG")) for g in got] == [(mark, "CT_ADD_TAG"), (mark, "CT_REMOVE_TAG"), ("second", "CT_ADD_TAG")], "set, removed, set; wrong ones left out", got if len(got) != 3 else "")
 ok(all(g["inference_queue_ptr"] == ptr and abs(g["local_stamp_ns"] / 1e9 - time.time()) < 60 for g in got), "for the right moment, with the time")

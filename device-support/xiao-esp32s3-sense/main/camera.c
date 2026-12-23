@@ -1,6 +1,8 @@
 #include "camera.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "config.h"
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -22,12 +24,10 @@ static struct camera_info info;
 
 struct camera_info camera_info(void) { return info; }
 
-#define FINE 12                          // JPEG: a smaller number is a better and larger picture
-#define COARSE 30
-static const camera_config_t config = {.pin_pwdn = -1, .pin_reset = -1, .pin_xclk = 10, .pin_sccb_sda = 40, .pin_sccb_scl = 39,
+static const camera_config_t pins = {.pin_pwdn = -1, .pin_reset = -1, .pin_xclk = 10, .pin_sccb_sda = 40, .pin_sccb_scl = 39,
                                .pin_d7 = 48, .pin_d6 = 11, .pin_d5 = 12, .pin_d4 = 14, .pin_d3 = 16, .pin_d2 = 18, .pin_d1 = 17, .pin_d0 = 15,
                                .pin_vsync = 38, .pin_href = 47, .pin_pclk = 13, .xclk_freq_hz = 20000000, .ledc_timer = LEDC_TIMER_0,
-                               .ledc_channel = LEDC_CHANNEL_0, .pixel_format = PIXFORMAT_JPEG, .frame_size = FRAMESIZE_VGA, .jpeg_quality = FINE,
+                               .ledc_channel = LEDC_CHANNEL_0, .pixel_format = PIXFORMAT_JPEG, .frame_size = FRAMESIZE_VGA, .jpeg_quality = 12,
                                .fb_count = 3, .fb_location = CAMERA_FB_IN_PSRAM, .grab_mode = CAMERA_GRAB_LATEST};
 #define HOT 95                           // degrees C: the camera stops, and starts again at COOL
 #define COOL 85
@@ -76,22 +76,21 @@ static size_t first_picture(const uint8_t *b, size_t n)
     return n;
 }
 
-// A slow card must not stop the video: when it falls behind, the pictures get smaller, and larger again when it has caught up for a while.
-// Memory holds some seconds of video, so this is early enough. When the smallest are still too much, every second one is not taken.
-static bool fit(int video, uint64_t index)
+// As in the real station: the quality stays as it is set, and pictures are left out when the card is too slow. Every second one, before the memory is full.
+static bool room(int video, uint64_t index) { return (info.waiting = nl_disk_waiting(store, video)) < 75 || index % 2 == 0; }
+
+// The first format of the list that this camera has. False: none of them
+static bool choose(const struct config *c, int rate, int *w, int *h)
 {
-    static int calm, last;
-    int waits = nl_disk_waiting(store, video), q = info.quality;
-    info.waiting = waits;
-    if (index % 25 == 0) {
-        calm = waits <= 25 ? calm + 1 : 0;
-        if (waits >= 50 && waits >= last && q < COARSE) q += 2;
-        else if (calm >= 5 && q > FINE) { q--; calm = 0; }
-        last = waits;
-        sensor_t *s = esp_camera_sensor_get();
-        if (q != info.quality && s && s->set_quality(s, q) == 0) info.quality = q;
+    static const int sizes[][2] = {{640, 480}, {320, 240}};
+    if (!c->format_count) { *w = 640; *h = 480; return true; }
+    for (int i = 0; i < c->format_count; i++) {
+        const struct config_format *f = &c->formats[i];
+        if (f->fps > 0 && fabsf(f->fps - (float)rate) >= 1) continue;
+        for (size_t k = 0; k < sizeof sizes / sizeof *sizes; k++)
+            if (f->w == 0 || (f->w == sizes[k][0] && f->h == sizes[k][1])) { *w = sizes[k][0]; *h = sizes[k][1]; return true; }
     }
-    return waits < 75 || index % 2 == 0;
+    return false;
 }
 
 // Adds up the calls that took so long that somebody sees it: which one makes the video stop?
@@ -101,8 +100,7 @@ static void camera_task(void *arg)
 {
     const struct st_camera cam = {.manufacturer = "Seeed", .product = "XIAO ESP32-S3 Sense", .serial = serial_, .unique_id = uniqueId};
     int video = (int)(intptr_t)arg;
-    uint64_t index = 0, seen = 0, since = clock_mono_ns();
-    info.quality = FINE;
+    uint64_t index = 0, seen = 0, kept = 0, since = clock_mono_ns();
     uint32_t count = 0;
     int64_t woken = 0;
     for (;;) {
@@ -138,11 +136,12 @@ static void camera_task(void *arg)
             photo = NULL;
             xSemaphoreGive(got);
         }
-        if (!fit(video, seen++)) { esp_camera_fb_return(fb); info.skipped++; continue; }
+        if (seen++ % ((uint64_t)info.frame_skip + 1) != 0) { esp_camera_fb_return(fb); continue; }
+        if (!room(video, kept++)) { esp_camera_fb_return(fb); info.skipped++; continue; }
         struct st_stamp t = {clock_mono_ns(), clock_wall_ns(), app_start_id, index++};
         uint64_t lastState, id;
         bool any = state_last(&lastState);
-        size_t n = st_camera_frame(msg, MSG_MAX, &cam, &t, fb->width, fb->height, 22, any ? &lastState : NULL, fb->buf, fb->len);
+        size_t n = st_camera_frame(msg, MSG_MAX, &cam, &t, fb->width, fb->height, (uint32_t)info.rate, any ? &lastState : NULL, fb->buf, fb->len);
         info.last_len = fb->len;
         esp_camera_fb_return(fb);
         struct nl_record r = {msg, n};
@@ -195,9 +194,10 @@ size_t camera_photo(uint8_t *out, size_t cap)
     return n;
 }
 
-bool camera_start(struct nl_store *s, const char *serial)
+bool camera_start(struct nl_store *s, const char *serial, const struct config *c)
 {
     store = s;
+    if (!c->video) { ESP_LOGI(TAG, "off in station.yaml"); return false; }
     snprintf(serial_, sizeof serial_, "%s", serial);
     snprintf(uniqueId, sizeof uniqueId, "xiao-%s", serial);
     msg = heap_caps_malloc(MSG_MAX, MALLOC_CAP_SPIRAM);
@@ -206,10 +206,24 @@ bool camera_start(struct nl_store *s, const char *serial)
     nvs_handle_t h;
     uint8_t on = 1;
     if (nvs_open("station", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "camera", &on); nvs_close(h); }
-    esp_err_t e = msg && wish && got ? esp_camera_init(&config) : ESP_ERR_NO_MEM;                 // also when it is to be off: is there one?
+    esp_err_t e = msg && wish && got ? esp_camera_init(&pins) : ESP_ERR_NO_MEM;                 // also when it is to be off: is there one?
     if (e != ESP_OK) { ESP_LOGE(TAG, "no camera: %s", esp_err_to_name(e)); return false; }
     ESP_LOGI(TAG, "sensor 0x%04x", esp_camera_sensor_get()->id.PID);
-    gaps(esp_camera_sensor_get());
+    sensor_t *cam = esp_camera_sensor_get();
+    info.rate = cam->id.PID == OV3660_PID ? 27 : 22;     // measured
+    if (!choose(c, info.rate, &info.w, &info.h)) {       // the real station leaves such a camera alone, too
+        ESP_LOGE(TAG, "none of the formats in station.yaml: this camera has 640x480 and 320x240, %d fps, mjpeg", info.rate);
+        esp_camera_deinit();
+        return false;
+    }
+    if (info.w == 320) cam->set_framesize(cam, FRAMESIZE_QVGA);
+    cam->set_quality(cam, c->jpeg_quality);
+    info.quality = c->jpeg_quality;
+    info.frame_skip = (int)c->frame_skip;
+    if (c->vp8) ESP_LOGW(TAG, "no vp8 here: the pictures stay jpeg");
+    if (c->resize_target && c->resize_target < (unsigned)info.h) ESP_LOGW(TAG, "no resizing here: the pictures stay %dx%d", info.w, info.h);
+    ESP_LOGI(TAG, "%dx%d, quality %d, frame-skip %d", info.w, info.h, info.quality, info.frame_skip);
+    gaps(cam);
     view.present = view.on = true;
     view.wanted = on;
     char name[48];

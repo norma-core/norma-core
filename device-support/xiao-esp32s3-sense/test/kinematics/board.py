@@ -56,6 +56,6 @@ compare(ask(poses), want, "poses"); goals = [[x[k] for k in ("position_m", "quat
 w = [x for x in cases.wrong(r) if len(x) < 480][:55]; compare(ask(w), expected(w)[1], "wrong commands")
 c = list(cases.places(r, goals, many)); want = expected(c)[1]; t = time.time(); got = ask(c); compare(got, want, "places"); s = status()
 print("    ", {k: sum(x["status"] == k for x in want) for k in {x["status"] for x in want}}, f"{(time.time() - t) / many:.2f} s each | longest {s['arm']['longestMs']} ms, stack left {s['arm']['stackFree']}")
-print("     camera", {k: (a["cam"][k], s["cam"][k]) for k in ("fps", "quality", "skipped", "waiting")}, "card lost", s["card"]["lost"], "| free", {k: (a[k], s[k]) for k in ("heap", "heapMaxDma", "psram")}); ok(s["cam"]["skipped"] == a["cam"]["skipped"] and s["card"]["lost"] == a["card"]["lost"], "no picture and no record lost")
+print("     camera", {k: (a["cam"][k], s["cam"][k]) for k in ("fps", "quality", "skipped", "waiting")}, "card lost", s["card"]["lost"], "| free", {k: (a[k], s[k]) for k in ("heap", "heapMaxDma", "psram")}); ok(s["card"]["lost"] == a["card"]["lost"], "no record lost")
 slow = [x for x, y in zip(c, want) if y.get("path_checked")][:2]; x = ask(slow + poses * 2 + poses[:12], 1000); k = [y and y["status"] for y in x]; ok(None not in k and "S_BUSY" in k, "each question gets one answer, too many get busy", {j: k.count(j) for j in set(k)})
 print("ALL OK" if not bad else f"{bad} WRONG"); sys.exit(bad > 0)

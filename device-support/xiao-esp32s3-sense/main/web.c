@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include "cJSON.h"
 #include "camera.h"
+#include "config_file.h"
 #include "card.h"
 #include "esp_app_desc.h"
 #include "esp_camera.h"
@@ -160,9 +161,10 @@ static void cam_json(cJSON *o)
     cJSON_AddBoolToObject(c, "ok", v.on);
     cJSON_AddBoolToObject(c, "on", v.on);
     cJSON_AddBoolToObject(c, "hot", v.hot);
-    cJSON_AddNumberToObject(c, "w", 640);
-    cJSON_AddNumberToObject(c, "h", 480);
     struct camera_info i = camera_info();
+    cJSON_AddNumberToObject(c, "w", i.w);
+    cJSON_AddNumberToObject(c, "h", i.h);
+    cJSON_AddNumberToObject(c, "frameSkip", i.frame_skip);
     cJSON_AddNumberToObject(c, "fps", tenth(i.fps));
     cJSON_AddNumberToObject(c, "quality", i.quality);
     cJSON_AddNumberToObject(c, "waiting", i.waiting);
@@ -214,6 +216,7 @@ static esp_err_t h_status(httpd_req_t *r)
     cJSON *u = cJSON_AddObjectToObject(o, "s3");
     cJSON_AddBoolToObject(u, "on", sv.on);
     if (sv.on) s3_numbers(u, &sv);
+    cJSON_AddStringToObject(o, "config", config_problem());           // "": station.yaml was fine at the start
     cJSON *b = cJSON_AddObjectToObject(o, "boot");
     cJSON_AddStringToObject(b, "reason", web_reset_reason());
     cJSON *a = cJSON_AddObjectToObject(o, "app");
@@ -294,8 +297,45 @@ static esp_err_t h_put(httpd_req_t *r)
     return httpd_resp_sendstr(r, "{\"ok\":true}");
 }
 
+// PUT /station.yaml: the new settings, for the next start. A file with a mistake is refused, the old one stays. It is never given out: it may hold keys.
+_Static_assert(CONFIG_MAX <= IO, "the file has to fit into io");
+static esp_err_t h_config(httpd_req_t *r)
+{
+    char why[120] = "not written";
+    if (!r->content_len || r->content_len > CONFIG_MAX) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "1 to 4096 bytes");
+    for (size_t have = 0; have < r->content_len;) {
+        int n = httpd_req_recv(r, (char *)io + have, r->content_len - have);
+        if (n <= 0) return ESP_FAIL;
+        have += (size_t)n;
+    }
+    if (!config_save((const char *)io, r->content_len, why, sizeof why)) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, why);
+    headers(r, "application/json");
+    return httpd_resp_sendstr(r, "{\"ok\":true,\"used\":\"after the next start\"}");
+}
+
 // POST /update: the new firmware as the body. It has to come up with Wi-Fi once, or the old one runs again after the next reset.
 static void restart(void *a) { esp_restart(); }
+static void restart_soon(void)                           // when the answer has gone out
+{
+    const esp_timer_create_args_t a = {.callback = restart, .name = "restart"};
+    esp_timer_handle_t t;
+    if (esp_timer_create(&a, &t) != ESP_OK || esp_timer_start_once(t, 1500000) != ESP_OK) esp_restart();
+}
+// POST /restart: reads station.yaml again. No motor is moved or let go.
+static esp_err_t h_restart(httpd_req_t *r)
+{
+    esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+    esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
+    if (st == ESP_OTA_IMG_PENDING_VERIFY) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "this firmware is new and not confirmed yet: wait a minute");
+#ifdef LAMP
+    lamp_play("");
+#endif
+    ESP_LOGI(TAG, "restart, as asked");
+    headers(r, "application/json");
+    httpd_resp_sendstr(r, "{\"ok\":true}");
+    restart_soon();
+    return ESP_OK;
+}
 static esp_err_t h_update(httpd_req_t *r)
 {
     const esp_partition_t *to = esp_ota_get_next_update_partition(NULL);
@@ -346,9 +386,7 @@ static esp_err_t h_update(httpd_req_t *r)
 #ifdef LAMP
     light_flash((struct rgb){0, 255, 40}, 2);
 #endif
-    const esp_timer_create_args_t a = {.callback = restart, .name = "restart"};
-    esp_timer_handle_t t;
-    if (esp_timer_create(&a, &t) != ESP_OK || esp_timer_start_once(t, 1500000) != ESP_OK) esp_restart();
+    restart_soon();
     return ESP_OK;
 }
 
@@ -879,7 +917,7 @@ bool web_start(uint16_t station_port)
     httpd_handle_t s;
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.stack_size = 6144;                                 // internal RAM: an update writes to the flash
-    c.max_uri_handlers = 24;
+    c.max_uri_handlers = 28;
     c.max_open_sockets = 5;
     c.lru_purge_enable = true;
     c.uri_match_fn = httpd_uri_match_wildcard;
@@ -888,7 +926,7 @@ bool web_start(uint16_t station_port)
     const httpd_uri_t u[] = {
         {"/", HTTP_GET, h_root, NULL}, {"/api/status", HTTP_GET, h_status, NULL}, {"/jpg", HTTP_GET, h_jpg, NULL}, {"/api/cam", HTTP_GET, h_cam, NULL}, {"/api/log", HTTP_GET, h_log, NULL},
         {"/s3", HTTP_GET, h_s3_page, NULL}, {"/api/s3", HTTP_GET, h_s3, NULL}, {"/api/s3", HTTP_POST, h_s3_set, NULL},
-        {"/api/cam", HTTP_POST, h_cam, NULL}, {"/files/*", HTTP_PUT, h_put, NULL}, {"/update", HTTP_POST, h_update, NULL},
+        {"/api/cam", HTTP_POST, h_cam, NULL}, {"/files/*", HTTP_PUT, h_put, NULL}, {"/station.yaml", HTTP_PUT, h_config, NULL}, {"/restart", HTTP_POST, h_restart, NULL}, {"/update", HTTP_POST, h_update, NULL},
 #ifdef LAMP
         {"/api/lamp", HTTP_GET, h_lamp, NULL}, {"/api/led", HTTP_POST, h_led, NULL}, {"/api/pose", HTTP_POST, h_pose, NULL}, {"/api/action", HTTP_POST, h_action, NULL},
         {"/api/torque", HTTP_POST, h_torque, NULL}, {"/api/hold", HTTP_POST, h_hold, NULL}, {"/api/idle", HTTP_POST, h_idle, NULL}, {"/mcp", HTTP_POST, h_mcp, NULL},

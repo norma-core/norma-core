@@ -25,6 +25,7 @@
 #include "state.h"
 #include "sysinfo.h"
 #include "cloud.h"
+#include "config_file.h"
 #include "journal.h"
 #include "web.h"
 #include "wifi.h"
@@ -105,6 +106,7 @@ void app_main(void)
     void *netMem = heap_caps_aligned_alloc(16, nl_net_size(&cfg), MALLOC_CAP_SPIRAM);
     if (!store || !arena || !netMem) { ESP_LOGE(TAG, "not enough PSRAM"); return; }
     card_open(id);
+    config_load();                                       // before the camera, and only here
     nl_store_init(store, arena, ARENA, rules, sizeof rules / sizeof *rules, id);
     store->lock = take;
     store->unlock = give;
@@ -126,7 +128,7 @@ void app_main(void)
     if (!net || xTaskCreatePinnedToCore(net_task, "net", 10240, NULL, 5, NULL, 1) != pdPASS) { ESP_LOGE(TAG, "no network service"); return; }
     if (!journal_start(store)) ESP_LOGE(TAG, "no log and no tags");
     sysinfo_start(store, net, serial);
-    camera_start(store, serial);
+    camera_start(store, serial, config_now());
 #ifdef LAMP
     if (!lamp_start(store)) ESP_LOGE(TAG, "no lamp");
     if (!kinematics_start(store)) ESP_LOGE(TAG, "no arm calculation");

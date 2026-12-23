@@ -1,8 +1,9 @@
 #pragma once
 #include "nl_store.h"
 // Starts the camera and a task that writes every picture, and the state index after it, into the store. False: no camera.
-bool camera_start(struct nl_store *store, const char *serial);
-struct camera_info { uint32_t frames, failed, last_len, skipped; float fps; int quality, waiting; uint32_t wait_get, wait_store, wait_state, joined; };     // waiting: percent of the memory for video that is not on the card yet. joined: two pictures in one, the second was cut off
+struct config;
+bool camera_start(struct nl_store *store, const char *serial, const struct config *c);
+struct camera_info { uint32_t frames, failed, last_len, skipped; float fps; int quality, waiting, w, h, rate, frame_skip; uint32_t wait_get, wait_store, wait_state, joined; };     // waiting: percent of the memory for video that is not on the card yet. joined: two pictures in one, the second was cut off
 struct camera_info camera_info(void);
 struct camera_view { bool present, wanted, on, hot, hflip, vflip; int ae; };     // hot: off until the chip is cooler
 struct camera_view camera_view(void);

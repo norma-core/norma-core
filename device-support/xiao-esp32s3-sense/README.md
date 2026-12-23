@@ -63,11 +63,29 @@ any more, so keep a copy of it in a safe place. The station's id comes from it t
 FAT searches its folders sector by sector, and with thousands of files every open took a quarter of a second. `main/sector_cache.c` keeps
 those sectors in memory (512 kB).
 
-When the card falls behind, the camera makes its pictures smaller (JPEG quality 12 to 30), and larger again when there is time. As a last step it
-takes only every second one. `quality`, `waiting` (percent of the memory for video that is not on the card yet) and `skipped` are in `/api/status`.
+When the card falls behind, every second picture is left out until it has caught up. `quality`, `waiting` (percent of the memory for video that is not on the card yet) and `skipped` are in `/api/status`.
 
 The OV3660 of newer boards gets three other sensor settings at the start (`gaps()` in `camera.c`): with the driver's own ones the video stopped for up to
 1.3 s, now 27 pictures/s without a gap over 0.15 s. `joined` counts pictures that still came glued together. `GET /api/log` gives the last 6 kB of the log.
+
+## station.yaml
+
+As the real station, this one reads `station.yaml` once, at the start. It lies on the card (`/station.yaml`), and is written with the defaults when there
+is none. Only `drivers/usb-video` is used; everything else in the file has no effect here. A file of the real station can be taken as it is.
+
+| Key | Here |
+|---|---|
+| `enabled` | as in the real station; no `usb-video` at all means no camera |
+| `formats` | the first one that the camera has: 640x480 or 320x240, mjpeg. When none fits, the camera stays off |
+| `frame-skip` | leaves out so many pictures after each one that is kept |
+| `jpeg-quality` | only here, the real station ignores it: 4 (fine, large) to 63 (rough, small), 12 when it is not there. It does not change by itself |
+| `codec`, `resize_target` | `vp8` and resizing cannot be done: the pictures stay JPEG in their size, and the log says so |
+
+    curl -T station.yaml http://<ip>/station.yaml        # checked first: a file with a mistake is refused, with the line
+    curl -X POST http://<ip>/restart
+
+With a mistake in a file that came to the card in another way the real station does not start. This one starts with the defaults, and `config` in
+`/api/status` says what is wrong. The file is never given out over the network. Tests: `test/config/run.sh` on a PC, `test/config/board.py` with a board.
 
 ## Log and tags
 
