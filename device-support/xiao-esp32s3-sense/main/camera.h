@@ -10,6 +10,7 @@ struct camera_view camera_view(void);
 bool camera_present(void);
 void camera_set(bool on, bool hflip, bool vflip, int ae);                       // waits up to 3 s until the camera is on or off
 size_t camera_photo(uint8_t *out, size_t cap);                                   // the next picture, a JPEG. 0: none
+void camera_command(const uint8_t *id, size_t id_len, const uint8_t *body, size_t len);         // a usbvideo.Command with its id. One task only
 void camera_save(void);                                                          // on or off to flash. From a task whose stack is in internal RAM
 uint64_t clock_wall_ns(void);            // main.c
 uint64_t clock_mono_ns(void);

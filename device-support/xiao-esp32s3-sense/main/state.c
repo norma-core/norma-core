@@ -8,11 +8,12 @@
 #include "freertos/task.h"
 #include "st_messages.h"
 
-#define MAX 16
+#define MAX 24
 static struct nl_store *store;
 static SemaphoreHandle_t busy;
 static int states, queues[MAX], count;
 static uint32_t types[MAX];
+static volatile bool hidden[MAX];
 
 void state_init(struct nl_store *s)
 {
@@ -31,16 +32,18 @@ int state_add(const char *queue, uint32_t type)
     return q;
 }
 
+void state_show(int queue, bool on) { for (int i = 0; i < count; i++) if (queues[i] == queue) hidden[i] = !on; }
+
 bool state_last(uint64_t *id) { return nl_last_id(store, states, id); }
 
 void state_write(void)
 {
-    static EXT_RAM_BSS_ATTR uint8_t msg[2048];           // about 110 B per queue
+    static EXT_RAM_BSS_ATTR uint8_t msg[3072];           // about 110 B per queue
     struct st_entry e[MAX];
     size_t n = 0;
     xSemaphoreTake(busy, portMAX_DELAY);
     for (int i = 0; i < count; i++) {
-        if (!nl_last_id(store, queues[i], &e[n].last_id)) continue;
+        if (hidden[i] || !nl_last_id(store, queues[i], &e[n].last_id)) continue;
         e[n].queue = store->queues[queues[i]].name;
         e[n++].type = types[i];
     }

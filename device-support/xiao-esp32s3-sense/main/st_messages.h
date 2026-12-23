@@ -7,10 +7,50 @@
 struct st_stamp { uint64_t mono_ns, wall_ns, app_start_id, index; };
 struct st_camera { const char *manufacturer, *product, *serial, *unique_id; uint32_t vendor_id, product_id; };
 
+struct st_format { uint32_t index, width, height; float fps; };                  // always MJPG
+
 // Each returns the length, or 0 when out is too small.
 // usbvideo.RxEnvelope with one JPEG picture. last_state: id of the newest inference-states record, or NULL.
-size_t st_camera_frame(uint8_t *out, size_t cap, const struct st_camera *cam, const struct st_stamp *t, uint32_t width, uint32_t height,
-                       float fps, const uint64_t *last_state, const uint8_t *jpeg, size_t jpeg_len);
+size_t st_camera_frame(uint8_t *out, size_t cap, const struct st_camera *cam, const struct st_stamp *t, const struct st_format *f,
+                       const uint64_t *last_state, const uint8_t *jpeg, size_t jpeg_len);
+
+enum st_camera_event { ST_CAM_CONNECTED = 1, ST_CAM_START = 3, ST_CAM_END = 4, ST_CAM_DISCONNECTED = 5, ST_CAM_SUCCESS = 8, ST_CAM_REJECTED = 9, ST_CAM_FAILED = 10, ST_CAM_DISABLED = 12 };
+struct st_event {
+    enum st_camera_event type;
+    const struct st_camera *cam;         // may be NULL, as the four below
+    const struct st_format *formats;
+    size_t count;
+    const char *error, *queue;           // queue: the full name of the camera's video queue
+    const uint64_t *last_state;
+    const uint8_t *command;              // the record that st_camera_taken made
+    size_t command_len;
+};
+size_t st_camera_event(uint8_t *out, size_t cap, const struct st_stamp *t, const struct st_event *e);            // usbvideo.RxEnvelope
+
+// A usbvideo.Command. False: it cannot be read, or its target is longer than here
+struct st_ask {
+    char target[80];
+    bool set_format, format;             // which parts are there
+    int mode;                            // 0 automatic, 1 the format below, 2 off
+    uint32_t fourcc, index, width, height, frame_index, frame_skip, resize_target;
+    float fps;
+    size_t guid;                         // its length
+};
+#define ST_MJPG 0x4D4A5047u              // the first letter in the highest byte
+bool st_camera_ask(const uint8_t *body, size_t len, struct st_ask *a);
+size_t st_camera_taken(uint8_t *out, size_t cap, const struct st_stamp *t, const uint8_t *id, size_t id_len, const char *target, const uint8_t *body, size_t len);    // usbvideo.TxEnvelope
+
+enum st_link_kind { ST_LINK_CONNECTED = 1, ST_LINK_DISCONNECTED = 2, ST_LINK_PATH = 3, ST_LINK_UPGRADED = 4, ST_LINK_STARTED = 6 };
+struct st_link {                         // numbers as in normfs_connections.proto
+    enum st_link_kind kind;
+    const uint8_t *id;                   // 16 bytes, NULL for ST_LINK_STARTED
+    uint64_t duration_ns, stream, start_offset;
+    int service, transport, reason;
+    uint32_t port, code, active;
+    const char *remote, *local;
+    const uint8_t *peer, *self;          // 48 bytes or NULL
+};
+size_t st_connection(uint8_t *out, size_t cap, const struct st_stamp *t, const struct st_link *l);               // normfs.connections.Event
 
 struct st_entry { const char *queue; uint64_t last_id; uint32_t type; };         // queue: the full name, "/<instance>/..."
 #define ST_TYPE_SYSTEM 0

@@ -3,12 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The project's public relay: for peers outside the home network. It sees our id, our internet address and who talks to us, but no content.
-// NULL: home network only.
-#define MESH_RELAY_HOST "mesh.normacore.dev"
-#define MESH_RELAY_PORT 443
-
-bool mesh_start(uint16_t udp_port, uint16_t normfs_port, uint16_t web_port);     // call it with Wi-Fi on: the first start makes the secret identity
+// A relay is for peers outside the home network. It sees our id, our internet address and who talks to us, but no content.
+struct config_mesh;
+bool mesh_start(const struct config_mesh *c, uint16_t normfs_port, uint16_t web_port);     // call it with Wi-Fi on: the first start makes the secret identity
+uint16_t mesh_port(void);                // UDP
 const uint8_t *mesh_id(void);            // 48 bytes, NULL: the mesh is not running
 int mesh_connected(void);
 const char *mesh_state(void);            // for the log

@@ -10,7 +10,7 @@
 
 #define FILE_ "/sd/station.yaml"
 static const char *TAG = "config";
-static struct config now;
+static EXT_RAM_BSS_ATTR struct config now, tried;
 static char problem[140];
 
 const struct config *config_now(void) { return &now; }
@@ -46,20 +46,23 @@ void config_load(void)
     size_t n = fread(text, 1, sizeof text, f);
     bool ok = !ferror(f);
     fclose(f);
-    struct config c;
     if (!ok) snprintf(why, sizeof why, "cannot be read");
     else if (n > CONFIG_MAX) { ok = false; snprintf(why, sizeof why, "larger than %d bytes", CONFIG_MAX); }
-    else ok = config_parse(text, n, &c, why, sizeof why);
+    else ok = config_parse(text, n, &tried, why, sizeof why);
     memset(text, 0, sizeof text);                        // it may hold keys
-    if (ok) { now = c; ESP_LOGI(TAG, "station.yaml read"); return; }
+    if (ok) now = tried;
+    memset(&tried, 0, sizeof tried);
+    if (ok) { ESP_LOGI(TAG, "station.yaml read"); return; }
     snprintf(problem, sizeof problem, "station.yaml: %s; defaults", why);          // the real station would not start: here nobody could mend it over Wi-Fi then
     ESP_LOGE(TAG, "%s", problem);
 }
 
 bool config_save(const char *text, size_t n, char *why, size_t cap)
 {
-    struct config c;
-    if (!config_parse(text, n, &c, why, cap)) return false;
+    static EXT_RAM_BSS_ATTR struct config c;             // only the web task comes here
+    bool ok = config_parse(text, n, &c, why, cap);
+    memset(&c, 0, sizeof c);
+    if (!ok) return false;
     if (card_info().ok && put(text, n)) return true;
     snprintf(why, cap, "not written");
     return false;

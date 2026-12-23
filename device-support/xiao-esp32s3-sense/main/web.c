@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include "cJSON.h"
 #include "camera.h"
+#include "links.h"
 #include "config_file.h"
 #include "card.h"
 #include "esp_app_desc.h"
@@ -215,7 +216,11 @@ static esp_err_t h_status(httpd_req_t *r)
 #endif
     cJSON *u = cJSON_AddObjectToObject(o, "s3");
     cJSON_AddBoolToObject(u, "on", sv.on);
-    if (sv.on) s3_numbers(u, &sv);
+    if (sv.on || sv.problem[0]) s3_numbers(u, &sv);
+    struct links_info li = links_info();
+    cJSON *ln = cJSON_AddObjectToObject(o, "links");
+    cJSON_AddNumberToObject(ln, "open", li.open);
+    cJSON_AddNumberToObject(ln, "leftOut", li.left_out);
     cJSON_AddStringToObject(o, "config", config_problem());           // "": station.yaml was fine at the start
     cJSON *b = cJSON_AddObjectToObject(o, "boot");
     cJSON_AddStringToObject(b, "reason", web_reset_reason());
@@ -414,7 +419,7 @@ static const char s3_page[] =
     "const q=s=>document.getElementById(s),f=q('f');let first=1;"
     "async function l(){const j=await(await fetch('/api/s3')).json();if(first){for(const k of['endpoint','region','bucket','prefix','key'])f[k].value=j[k]||'';"
     "f.secret.placeholder=j.hasSecret?'saved, leave empty to keep it':'';first=0}"
-    "q('s').textContent=j.on?`On. ${j.sent} files sent (${j.sentKB} kB), ${j.waiting} waiting, ${j.errors} errors\\n${j.problem||''}`:'Off'}"
+    "q('s').textContent=j.on?`On. ${j.sent} files sent (${j.sentKB} kB), ${j.waiting} waiting, ${j.errors} errors\\n${j.problem||''}`:'Off '+(j.problem||'');if(j.file)q('s').textContent+='\\nThe settings are in station.yaml on the card.'}"
     "async function p(b){const r=await fetch('/api/s3',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}),j=await r.json();f.secret.value='';if(j.error){q('s').textContent='Not saved: '+j.error;return}first=1;l()}"
     "f.onsubmit=e=>{e.preventDefault();p({...Object.fromEntries(new FormData(f)),on:true})};q('o').onclick=()=>p({...Object.fromEntries(new FormData(f)),on:false});"
     "q('d').onclick=()=>p({forget:true});l();setInterval(()=>first||l(),5000)</script>";
@@ -434,6 +439,7 @@ static esp_err_t h_s3(httpd_req_t *r)
     s3_look(&v);
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "on", v.on);
+    cJSON_AddBoolToObject(o, "file", v.file);
     cJSON_AddStringToObject(o, "endpoint", v.cfg.endpoint);
     cJSON_AddStringToObject(o, "region", v.cfg.region);
     cJSON_AddStringToObject(o, "bucket", v.cfg.bucket);

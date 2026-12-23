@@ -85,8 +85,8 @@ bool servo_start(struct nl_store *store, const char *serial)
     d->read_only = true;                                 // the lamp keeps its shade off the desk; a raw command would not
 #endif
     if (!st3215_init(d)) return false;
-    static const struct { const char *name; uint32_t type; } q[] = {{"st3215/rx", 11}, {"st3215/tx", 10}, {"st3215/meta", 12}, {"st3215/inference", 13}, {"commands", 1}};
-    for (int i = 0; i < 5; i++) state_add(q[i].name, q[i].type);
+    static const struct { const char *name; uint32_t type; } q[] = {{"st3215/rx", 11}, {"st3215/tx", 10}, {"st3215/meta", 12}, {"st3215/inference", 13}};
+    for (int i = 0; i < 4; i++) state_add(q[i].name, q[i].type);
     const struct st_bus_info info = {"uart1", name, "Espressif", "XIAO ESP32-S3 UART", 0, 0};
     const struct st_port port = {NULL, port_send, port_receive, port_drop};
     struct st_bus *b = st3215_add(d, &info, &port);

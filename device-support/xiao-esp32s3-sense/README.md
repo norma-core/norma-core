@@ -6,7 +6,9 @@ NormFS and the mesh are the components [normfs-lite](https://github.com/VBMart/n
 
 | Queue | What |
 |---|---|
-| `usbvideo/xiao-<serial>` | every picture, 640x480 JPEG, 22 per second |
+| `usbvideo/<32 hex digits>` | every picture, 640x480 JPEG, 22 per second. The name is the MD5 of the camera's id `xiao-<serial>`, as in Station |
+| `usbvideo/rx`, `usbvideo/tx` | what happens to the camera, and the commands for it |
+| `normfs/connections` | who connected, when and how it ended |
 | `system/rx` | once a second: load of both cores, memory, tasks, card, Wi-Fi, chip temperature |
 | `inference-states` | the newest record of each queue; the viewer follows it |
 | `startups` | one record per start |
@@ -71,21 +73,42 @@ The OV3660 of newer boards gets three other sensor settings at the start (`gaps(
 ## station.yaml
 
 As the real station, this one reads `station.yaml` once, at the start. It lies on the card (`/station.yaml`), and is written with the defaults when there
-is none. Only `drivers/usb-video` is used; everything else in the file has no effect here. A file of the real station can be taken as it is.
+is none. **What is not in the file is off**, as in Station: a file with only `usb-video` has no motors, no log and no mesh.
 
 | Key | Here |
 |---|---|
-| `enabled` | as in the real station; no `usb-video` at all means no camera |
-| `formats` | the first one that the camera has: 640x480 or 320x240, mjpeg. When none fits, the camera stays off |
-| `frame-skip` | leaves out so many pictures after each one that is kept |
-| `jpeg-quality` | only here, the real station ignores it: 4 (fine, large) to 63 (rough, small), 12 when it is not there. It does not change by itself |
-| `codec`, `resize_target` | `vp8` and resizing cannot be done: the pictures stay JPEG in their size, and the log says so |
+| `drivers/st3215/enabled` | the servo bus |
+| `drivers/system-info` | `system/rx` |
+| `drivers/dmesg/enabled` | `dmesg/rx` |
+| `drivers/usb-video/enabled` | as in Station; no `usb-video` at all means no camera |
+| `.../formats` | the first one that the camera has: 640x480 or 320x240, mjpeg. When none fits, the camera waits for a command |
+| `.../frame-skip` | leaves out so many pictures after each one that is kept |
+| `.../jpeg-quality` | only here, the real station ignores it: 4 (fine, large) to 63 (rough, small), 12 when it is not there. It does not change by itself |
+| `.../codec`, `resize_target` | `vp8` and resizing cannot be done: the pictures stay JPEG in their size, and the log says so |
+| `mesh/listen` | the UDP port |
+| `mesh/relays` | the first UDP relay is used; `tcp-relays` and `self-relay` do nothing, and the log says so |
+| `mesh/allow-peers` | only these ids may open a stream, 16 at most, hex or base64url; `"*"` (in quotes) means everybody. Without it: every peer with the invite |
+| `cloud-offload` | the S3 bucket. It goes before the settings of the page `/s3`, which then changes nothing. The keys lie in the file on the card, readable |
+| `cloud` | not used, the log says so |
 
     curl -T station.yaml http://<ip>/station.yaml        # checked first: a file with a mistake is refused, with the line
     curl -X POST http://<ip>/restart
 
 With a mistake in a file that came to the card in another way the real station does not start. This one starts with the defaults, and `config` in
-`/api/status` says what is wrong. The file is never given out over the network. Tests: `test/config/run.sh` on a PC, `test/config/board.py` with a board.
+`/api/status` says what is wrong. The file is never given out over the network. Tests: `test/config/run.sh` on a PC, `test/config/board.py`
+and `switches.py` with a board.
+
+## Camera commands
+
+The camera takes the commands of the station's `usbvideo` driver from `commands`: `automatic` (what `station.yaml` says), `manual` (one of the two offered
+formats, with `frame-skip`), and `none` (off). The answers and events are in `usbvideo/rx`. Cockpit (`cameras.format`) and the client library use them; the station viewer has no
+page for it. A change takes 0.2 to 0.5 s. A command is valid until the next start, as in Station; only on/off over `/api/cam` is kept. Test: `test/control/camera.py`.
+
+## Connection log
+
+`normfs/connections` has one record when a client comes, changes from HTTP to WebSocket, or goes (with the reason and how long it lasted), and the same for mesh sessions with
+their way: direct or by relay. The viewer shows it at `/connections`. The internet addresses of clients are in it, and it goes to the S3 bucket with the other queues.
+When the card is behind for so long that 128 events wait, new connections are left out; `links/leftOut` in `/api/status` counts them. Tests: `test/control/links.py`, `mesh.py`.
 
 ## Log and tags
 
@@ -169,12 +192,12 @@ board itself (nothing may be wired to D6 and D7), and `test/motors/board.py` che
 The board is an [ncmesh](https://github.com/norma-core/ncmesh) node on UDP port 7443, like a Station with mesh: mesh port 1 is NormFS, port 2 the viewer.
 Press `i` in the serial console and it prints its invite; give that to a client. **The invite is a secret: who has it can read and write
 everything.** At home the way is direct, from outside it goes through the project's public relay `mesh.normacore.dev`, and moves to a direct
-way when there is one. The relay sees ids, internet addresses and who talks to whom, but no content. `MESH_RELAY_HOST NULL` in
-`main/mesh.h` turns it off. The secret key lies unencrypted in the flash, the known peers in `/mesh.bin` on the card.
+way when there is one. The relay sees ids, internet addresses and who talks to whom, but no content. To turn it off, take it out of `station.yaml`.
+When a direct way breaks and only the relay is left, a client that the board calls needs about 30 s to come back. The secret key lies unencrypted in the flash, the known peers in `/mesh.bin` on the card.
 
 ## Not yet
 
-Camera settings from the viewer, mesh port 3 (Viewer sessions), servos on USB adapters.
+Mesh port 3 (Viewer sessions in the cloud), motor mirroring, training data, servos on USB adapters.
 
 `bash test/test_messages.sh` reads the messages back with `protoc` and compares them with values written by hand.
 `test/test_sector_cache.c` checks the sector cache against a pretended card that also fails (its first lines say how to run it).

@@ -1,6 +1,7 @@
 #include "s3.h"
 #include <string.h>
 #include "camera.h"
+#include "config.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -21,6 +22,8 @@ static SemaphoreHandle_t lock;           // for the three below
 static struct saved *now;
 static struct s3_view *view;
 static bool changed;
+static const struct config_s3 *file;                     // station.yaml has the settings
+static const char *fileProblem;
 static TaskHandle_t task;
 
 static void take(void) { xSemaphoreTake(lock, portMAX_DELAY); }
@@ -120,18 +123,37 @@ static bool run(void)
     return xTaskCreatePinnedToCoreWithCaps(s3_task, "s3", 10240, NULL, 2, &task, 0, MALLOC_CAP_SPIRAM) == pdPASS;
 }
 
-void s3_start(struct nl_store *s)
+static bool excluded(const char *queue) { return config_excluded(file->exclude, queue); }
+static void from_file(void)
+{
+    struct nl_s3_config *c = &now->cfg;
+    if (!file->on) { ESP_LOGI(TAG, "station.yaml: no bucket, so nothing is sent"); return; }
+    snprintf(c->endpoint, sizeof c->endpoint, "%s", file->endpoint);
+    snprintf(c->region, sizeof c->region, "%s", file->region);
+    snprintf(c->bucket, sizeof c->bucket, "%s", file->bucket);
+    snprintf(c->access, sizeof c->access, "%s", file->access);
+    snprintf(c->secret, sizeof c->secret, "%s", file->secret);
+    fileProblem = store->disk ? nl_s3_wrong(c) : "there is no card, so there are no files to send";
+    if (fileProblem) { ESP_LOGE(TAG, "station.yaml: %s", fileProblem); return; }
+    if (file->exclude) store->disk->skip = excluded;
+    now->on = true;
+}
+
+void s3_start(struct nl_store *s, const struct config_s3 *y)
 {
     store = s;
+    file = y->given ? y : NULL;
     lock = xSemaphoreCreateMutex();
     now = heap_caps_calloc(1, sizeof *now, MALLOC_CAP_SPIRAM);
     view = heap_caps_calloc(1, sizeof *view, MALLOC_CAP_SPIRAM);
     if (!lock || !now || !view) { now = NULL; return; }
     nvs_handle_t h;
     size_t n = sizeof *now;
+    if (file) { from_file(); goto start; }
     if (nvs_open("s3", NVS_READONLY, &h) != ESP_OK) return;
     if (nvs_get_blob(h, "cfg", now, &n) != ESP_OK || n != sizeof *now || now->version != 1) memset(now, 0, sizeof *now);
     nvs_close(h);
+start:
     changed = now->on;
     if (now->on && !run()) ESP_LOGE(TAG, "not enough memory");
 }
@@ -144,6 +166,8 @@ void s3_look(struct s3_view *v)
     *v = *view;
     v->cfg = now->cfg;
     v->on = now->on;
+    v->file = file != NULL;
+    if (fileProblem) snprintf(v->problem, sizeof v->problem, "%s", fileProblem);
     give();
     memset(v->cfg.secret, 0, sizeof v->cfg.secret);
     v->left = v->on ? nl_disk_upload_left(store) : 0;
@@ -152,6 +176,7 @@ void s3_look(struct s3_view *v)
 const char *s3_set(struct nl_s3_config *c, bool on, bool forget)
 {
     if (!now) return "not enough memory";
+    if (file) return "the settings are in station.yaml on the card: change them there";
     if (!store->disk) return "there is no card, so there are no files to send";
     nvs_handle_t h;
     take();

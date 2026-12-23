@@ -13,34 +13,42 @@ static void stamp(struct w *w, uint32_t field, const struct st_stamp *t)
     bytes(w, field, b, s.n);
 }
 
-size_t st_camera_frame(uint8_t *out, size_t cap, const struct st_camera *cam, const struct st_stamp *t, uint32_t width, uint32_t height,
-                       float fps, const uint64_t *last_state, const uint8_t *jpeg, size_t jpeg_len)
+static void camera(struct w *w, const struct st_camera *cam)
+{
+    size_t a = begin(w, 5);
+    num(w, 1, cam->vendor_id);
+    num(w, 2, cam->product_id);
+    text(w, 3, cam->serial);
+    text(w, 4, cam->manufacturer);
+    text(w, 5, cam->product);
+    text(w, 8, cam->unique_id);
+    finish(w, a);
+}
+static void format(struct w *w, const struct st_format *f)
+{
+    size_t a = begin(w, 6);
+    num(w, 1, ST_MJPG);
+    num(w, 2, f->index);
+    num(w, 5, f->width);
+    num(w, 6, f->height);
+    real(w, 7, f->fps);
+    finish(w, a);
+}
+
+size_t st_camera_frame(uint8_t *out, size_t cap, const struct st_camera *cam, const struct st_stamp *t, const struct st_format *fmt,
+                       const uint64_t *last_state, const uint8_t *jpeg, size_t jpeg_len)
 {
     uint8_t b[256];
     struct w w = {out, cap, 0, false}, s = {b, sizeof b, 0, false};
-    num(&s, 1, cam->vendor_id);
-    num(&s, 2, cam->product_id);
-    text(&s, 3, cam->serial);
-    text(&s, 4, cam->manufacturer);
-    text(&s, 5, cam->product);
-    text(&s, 8, cam->unique_id);
-    if (s.full) return 0;
-    bytes(&w, 5, b, s.n);
-
-    s = (struct w){b, sizeof b, 0, false};
-    num(&s, 1, 0x47504A4D);                              // "MJPG"
-    num(&s, 5, width);
-    num(&s, 6, height);
-    varint(&s, 7 << 3 | 5);
-    raw(&s, &fps, 4);
-    bytes(&w, 6, b, s.n);
+    camera(&w, cam);
+    format(&w, fmt);
     if (last_state) id(&w, 8, *last_state);
 
-    s = (struct w){b, sizeof b, 0, false};               // frames: everything but the picture
+    // frames: everything but the picture
     uint8_t f[16];
     struct w g = {f, sizeof f, 0, false};
-    num(&g, 1, width);
-    num(&g, 2, height);
+    num(&g, 1, fmt->width);
+    num(&g, 2, fmt->height);
     num(&g, 10, 1);                                      // FF_JPEG
     bytes(&s, 1, f, g.n);
     stamp(&s, 10, t);
@@ -50,6 +58,98 @@ size_t st_camera_frame(uint8_t *out, size_t cap, const struct st_camera *cam, co
     varint(&w, s.n + jpeg_len);
     raw(&w, b, s.n);
     raw(&w, jpeg, jpeg_len);
+    return end(&w);
+}
+
+size_t st_camera_event(uint8_t *out, size_t cap, const struct st_stamp *t, const struct st_event *e)
+{
+    struct w w = {out, cap, 0, false};
+    num(&w, 1, e->type);
+    stamp(&w, 2, t);
+    if (e->cam) camera(&w, e->cam);
+    for (size_t i = 0; i < e->count; i++) format(&w, &e->formats[i]);
+    text(&w, 7, e->error);
+    if (e->last_state) id(&w, 8, *e->last_state);
+    text(&w, 11, e->queue);
+    if (e->command) bytes(&w, 20, e->command, e->command_len);
+    return end(&w);
+}
+
+bool st_camera_ask(const uint8_t *body, size_t len, struct st_ask *a)
+{
+    memset(a, 0, sizeof *a);
+    struct in c = in_of(body, len);
+    while (next(&c)) {
+        if (c.field == 1) {
+            if (!c.is_bytes || c.n >= sizeof a->target || !utf8(c.b, c.n) || memchr(c.b, 0, c.n)) return false;
+            memcpy(a->target, c.b, c.n);
+            a->target[c.n] = 0;
+        }
+        if (c.field != 10) continue;
+        if (!c.is_bytes) return false;
+        a->set_format = true;
+        struct in s = in_of(c.b, c.n);
+        while (next(&s)) {
+            if (s.field == 1) a->mode = (int)s.v;
+            if (s.field == 3) a->frame_skip = (uint32_t)s.v;
+            if (s.field == 4) a->resize_target = (uint32_t)s.v;
+            if (s.field != 2) continue;
+            if (!s.is_bytes) return false;
+            a->format = true;
+            struct in f = in_of(s.b, s.n);
+            while (next(&f)) {
+                if (f.field == 1) a->fourcc = (uint32_t)f.v;
+                if (f.field == 2) a->index = (uint32_t)f.v;
+                if (f.field == 5) a->width = (uint32_t)f.v;
+                if (f.field == 6) a->height = (uint32_t)f.v;
+                if (f.field == 7 && !f.is_bytes && f.n == 4) memcpy(&a->fps, f.b, 4);
+                if (f.field == 8 && f.is_bytes) a->guid = f.n;
+                if (f.field == 9) a->frame_index = (uint32_t)f.v;
+            }
+            if (f.bad) return false;
+        }
+        if (s.bad) return false;
+    }
+    return !c.bad;
+}
+
+size_t st_camera_taken(uint8_t *out, size_t cap, const struct st_stamp *t, const uint8_t *cid, size_t cid_len, const char *target, const uint8_t *body, size_t len)
+{
+    struct w w = {out, cap, 0, false};
+    num(&w, 1, t->mono_ns);
+    num(&w, 2, t->wall_ns);
+    num(&w, 3, t->app_start_id);
+    if (cid_len) bytes(&w, 4, cid, cid_len);
+    text(&w, 5, target);
+    bytes(&w, 10, body, len);
+    return end(&w);
+}
+
+size_t st_connection(uint8_t *out, size_t cap, const struct st_stamp *t, const struct st_link *l)
+{
+    struct w w = {out, cap, 0, false};
+    num(&w, 1, t->mono_ns);
+    num(&w, 2, t->wall_ns);
+    num(&w, 3, t->app_start_id);
+    num(&w, 10, l->kind);
+    if (l->id) {
+        bytes(&w, 11, l->id, 16);
+        num(&w, 12, l->duration_ns);
+        num(&w, 13, (uint64_t)l->service);
+        num(&w, 14, l->stream);
+        num(&w, 15, l->port);
+        size_t a = begin(&w, 16);
+        num(&w, 1, (uint64_t)l->transport);
+        text(&w, 2, l->remote);
+        text(&w, 3, l->local);
+        if (l->peer) bytes(&w, 4, l->peer, 48);
+        if (l->self) bytes(&w, 5, l->self, 48);
+        finish(&w, a);
+        num(&w, 18, (uint64_t)l->reason);
+        num(&w, 19, l->code);
+        num(&w, 20, l->active);
+    }
+    id(&w, 21, l->start_offset);
     return end(&w);
 }
 

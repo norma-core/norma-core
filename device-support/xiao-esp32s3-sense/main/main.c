@@ -27,6 +27,7 @@
 #include "cloud.h"
 #include "config_file.h"
 #include "journal.h"
+#include "links.h"
 #include "web.h"
 #include "wifi.h"
 #ifdef LAMP
@@ -48,6 +49,8 @@ static const char *TAG = "station";
 // Whatever these say: when the card has less than 256 MB left, the largest queue (the video) loses its oldest file.
 #define MB (1024 * 1024)
 static const struct nl_rule rules[] = {
+    {"usbvideo/rx", 8 * 1024, 2, 2 * MB, 64 * MB, true},              // what the camera does, and the answers to commands: before the next line, the first one that fits counts
+    {"usbvideo/tx", 8 * 1024, 2, 2 * MB, 64 * MB, true},
     {"usbvideo/", 128 * 1024, 14, 4 * MB, 4096ull * MB, false},       // memory: 4-7 s of pictures. Card: about 3 hours. Pictures do not get smaller
     {"inference-states", 32 * 1024, 4, 2 * MB, 512 * MB, true},      // a file takes about 0.1 MB when packed
     {"st3215/rx", 32 * 1024, 4, 2 * MB, 1024 * MB, true},             // every read of every motor
@@ -56,6 +59,8 @@ static const struct nl_rule rules[] = {
     {"system/", 32 * 1024, 2, 2 * MB, 128 * MB, true},
     {"dmesg/", 16 * 1024, 2, 2 * MB, 64 * MB, true},                  // this board's log: about 100 B per second
     {"inference-tags/", 8 * 1024, 2, 2 * MB, 64 * MB, true},
+    {"normfs/", 8 * 1024, 2, 2 * MB, 64 * MB, true},                  // clients that come and go, 0.3 kB each
+    {"startups", 8 * 1024, 2, 2 * MB, 64 * MB, true},
     {"kinematics/", 16 * 1024, 2, 2 * MB, 64 * MB, true},             // the model is one record of 12 kB
     {"", 32 * 1024, 2, 2 * MB, 64 * MB, true},
 };
@@ -100,13 +105,14 @@ void app_main(void)
     mbedtls_sha256((const uint8_t *)seed, (size_t)n, id, 0);
 
     static const struct nl_net_config cfg = {.tcp_port = 8888, .web_port = 8889, .rx_cap = 64 * 1024, .tx_cap = 128 * 1024 + 64,
-                                             .web_root = "/sd/viewer", .page = web_page, .api = &cloud_api, .clock = &clock_};
+                                             .web_root = "/sd/viewer", .page = web_page, .api = &cloud_api, .clock = &clock_, .link = links_net};
     store = heap_caps_calloc(1, sizeof *store, MALLOC_CAP_SPIRAM);
     uint8_t *arena = heap_caps_malloc(ARENA, MALLOC_CAP_SPIRAM);
     void *netMem = heap_caps_aligned_alloc(16, nl_net_size(&cfg), MALLOC_CAP_SPIRAM);
     if (!store || !arena || !netMem) { ESP_LOGE(TAG, "not enough PSRAM"); return; }
     card_open(id);
     config_load();                                       // before the camera, and only here
+    const struct config *y = config_now();
     nl_store_init(store, arena, ARENA, rules, sizeof rules / sizeof *rules, id);
     store->lock = take;
     store->unlock = give;
@@ -124,20 +130,24 @@ void app_main(void)
     uint64_t first;
     nl_append(store, nl_queue_open(store, "startups", 8), &r, 1, &first);
 
+    if (!links_start(store)) ESP_LOGE(TAG, "no connection log");
     net = nl_net_start(netMem, &cfg, store);
     if (!net || xTaskCreatePinnedToCore(net_task, "net", 10240, NULL, 5, NULL, 1) != pdPASS) { ESP_LOGE(TAG, "no network service"); return; }
-    if (!journal_start(store)) ESP_LOGE(TAG, "no log and no tags");
-    sysinfo_start(store, net, serial);
-    camera_start(store, serial, config_now());
+    if (!journal_start(store, y->dmesg)) ESP_LOGE(TAG, "no log and no tags");
+    sysinfo_start(store, net, serial, y->system_info);
+    camera_start(store, serial, y);
 #ifdef LAMP
     if (!lamp_start(store)) ESP_LOGE(TAG, "no lamp");
     if (!kinematics_start(store)) ESP_LOGE(TAG, "no arm calculation");
 #endif
-    if (!servo_start(store, serial)) ESP_LOGE(TAG, "no servo bus");
-    s3_start(store);
+    if (!y->motors) ESP_LOGW(TAG, "motors: off in station.yaml");
+    else if (!servo_start(store, serial)) ESP_LOGE(TAG, "no servo bus");
+    s3_start(store, &y->s3);
+    if (y->cloud) ESP_LOGW(TAG, "station.yaml: the cloud part has no effect here, the pairing lies in its own file");
     bool web = web_start(cfg.web_port);
     if (!web) ESP_LOGE(TAG, "nothing on port 80");
-    if (!mesh_start(7443, cfg.tcp_port, cfg.web_port)) ESP_LOGE(TAG, "no mesh");
+    if (!y->mesh.on) ESP_LOGW(TAG, "mesh: off in station.yaml");
+    else if (!mesh_start(&y->mesh, cfg.tcp_port, cfg.web_port)) ESP_LOGE(TAG, "no mesh");
     ESP_LOGI(TAG, "queues opened in %u ms", (unsigned)((clock_mono_ns() - opened) / 1000000));
 
     size_t lowest = SIZE_MAX;

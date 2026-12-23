@@ -11,9 +11,9 @@ cat > $T/m.c <<'C'
 static void put(const char *d, const char *n, const uint8_t *b, size_t l) { char p[200]; sprintf(p, "%s/%s", d, n); FILE *f = fopen(p, "wb"); fwrite(b, 1, l, f); fclose(f); }
 int main(int c, char **v) {
     static uint8_t b[2000]; uint8_t jpeg[300]; memset(jpeg, 'J', 300); uint8_t id[32]; memset(id, 'I', 32);
-    struct st_camera cam = {"Maker", "Prod", "SER", "uid-1", 0, 7}; struct st_stamp t = {11, 1800000000000000000u, 33, 300}; uint64_t last = 513;
-    size_t n = st_camera_frame(b, sizeof b, &cam, &t, 800, 600, 22, &last, jpeg, 300); put(v[1], "frame", b, n);
-    for (size_t k = 0; k < n; k++) if (st_camera_frame(b, k, &cam, &t, 800, 600, 22, &last, jpeg, 300) != 0) return 1;
+    struct st_camera cam = {"Maker", "Prod", "SER", "uid-1", 0, 7}; struct st_stamp t = {11, 1800000000000000000u, 33, 300}; uint64_t last = 513; const struct st_format fmt = {1, 800, 600, 22}, two[2] = {{0, 640, 480, 27}, {1, 320, 240, 27}};
+    size_t n = st_camera_frame(b, sizeof b, &cam, &t, &fmt, &last, jpeg, 300); put(v[1], "frame", b, n);
+    for (size_t k = 0; k < n; k++) if (st_camera_frame(b, k, &cam, &t, &fmt, &last, jpeg, 300) != 0) return 1;
     struct st_entry e[2] = {{"/ab/usbvideo/x", 256, 21}, {"/ab/q", 0, 13}};
     put(v[1], "states", b, st_states(b, sizeof b, &t, e, 2)); put(v[1], "startup", b, st_startup(b, sizeof b, &t, id, "v9"));
     struct st_cpu cpu[2] = {{"core0", 240, 12.5f}, {"core1", 240, 0}}; struct st_disk d = {"SD", "vfat", "card", "/sd", 32000000000u, 31000000000u, 5000000000u};
@@ -34,6 +34,19 @@ int main(int c, char **v) {
     struct st_log g1 = {ST_LOG_LINES, lines, 5, true, 6}, g2 = {ST_LOG_GAP, NULL, 0, false, 0};
     n = st_log(b, sizeof b, &t, &g1); put(v[1], "log", b, n); for (size_t j = 0; j < n; j++) if (st_log(z, j, &t, &g1) != 0) return 1;
     put(v[1], "gap", b, st_log(b, sizeof b, &t, &g2));
+    // camera commands and events
+    static const uint8_t ask[] = "\x0a\x05" "uid-1" "\x52\x19\x08\x01\x12\x11\x08\xc7\xa0\xa9\xea\x04\x10\x01\x28\xc0\x02\x30\xf0\x01\x3d\x00\x00\xd8\x41\x18\x03\x20";
+    uint8_t cmd[sizeof ask]; memcpy(cmd, ask, sizeof ask - 1); cmd[sizeof ask - 1] = 9; size_t an = sizeof ask; struct st_ask a;
+    cmd[8] = (uint8_t)(an - 9); cmd[12] = (uint8_t)(an - 9 - 4 - 4);
+    if (!st_camera_ask(cmd, an, &a) || strcmp(a.target, "uid-1") || a.mode != 1 || !a.format || a.fourcc != ST_MJPG || a.index != 1 || a.width != 320 || a.height != 240 || a.fps != 27 || a.frame_skip != 3 || a.resize_target != 9 || a.guid || a.frame_index) return 3;
+    for (size_t j = 0; j <= an; j++) for (int k = 0; k < 256; k++) { uint8_t *y1 = malloc(j ? j : 1); memcpy(y1, cmd, j); if (j) y1[(size_t)k * 7 % j] = (uint8_t)k; st_camera_ask(y1, j, &a); free(y1); }
+    uint8_t tx[300]; size_t tn = st_camera_taken(tx, sizeof tx, &t, (const uint8_t *)"CMD", 3, "uid-1", cmd, an); put(v[1], "taken", tx, tn); for (size_t j = 0; j < tn; j++) if (st_camera_taken(z, j, &t, (const uint8_t *)"CMD", 3, "uid-1", cmd, an) != 0) return 1;
+    struct st_event ev[] = {{ST_CAM_CONNECTED, &cam, two, 2, NULL, "/ab/usbvideo/x", &last, NULL, 0}, {ST_CAM_REJECTED, NULL, NULL, 0, "no", NULL, NULL, tx, tn}};
+    for (int k = 0; k < 2; k++) { n = st_camera_event(b, sizeof b, &t, &ev[k]); put(v[1], k ? "refused" : "there", b, n); for (size_t j = 0; j < n; j++) if (st_camera_event(z, j, &t, &ev[k]) != 0) return 1; }
+    uint8_t peer[48], self[48]; memset(peer, 'P', 48); memset(self, 'S', 48);
+    struct st_link li[] = {{.kind = ST_LINK_STARTED, .start_offset = 0}, {.kind = ST_LINK_DISCONNECTED, .id = id, .duration_ns = 5, .stream = 7, .start_offset = 256, .service = 4, .transport = 3, .reason = 1, .port = 2, .code = 9, .active = 3, .remote = "1.2.3.4:5", .local = "0.0.0.0:7443", .peer = peer, .self = self},
+                           {.kind = ST_LINK_CONNECTED, .id = id, .service = 2, .transport = 1, .active = 1, .remote = "1.2.3.4:5", .local = "10.0.0.9:8888"}};
+    for (int k = 0; k < 3; k++) { char nm[] = "link0"; nm[4] = (char)('0' + k); n = st_connection(b, sizeof b, &t, &li[k]); put(v[1], nm, b, n); for (size_t j = 0; j < n; j++) if (st_connection(z, j, &t, &li[k]) != 0) return 1; }
     return c == 9; }
 C
 gcc -std=gnu17 -Wall -Wextra -fsanitize=address,undefined -Imain -I$L/lib $T/m.c main/st_messages.c $L/lib/nl_math.c -o $T/m && $T/m $T
@@ -43,6 +56,9 @@ echo ---- >> $T/out; protoc -I$P/station --decode=startups.StationStartup startu
 echo ---- >> $T/out; protoc -I$P/drivers/sysinfo --decode=sysinfo.Envelope sysinfo.proto < $T/sysinfo >> $T/out
 echo ---- >> $T/out; protoc -I$P/station --decode=inference_tags.RxEnvelope inference_tags.proto < $T/tag >> $T/out
 for m in log gap; do echo ---- >> $T/out; protoc -I$P/drivers/dmesg --decode=dmesg.RxEnvelope dmesg.proto < $T/$m >> $T/out; done
+echo ---- >> $T/out; protoc -I$P/drivers/usbvideo --decode=usbvideo.TxEnvelope usbvideo.proto < $T/taken >> $T/out
+for m in there refused; do echo ---- >> $T/out; protoc -I$P/drivers/usbvideo --decode=usbvideo.RxEnvelope usbvideo.proto < $T/$m >> $T/out; done
+for m in 0 1 2; do echo ---- >> $T/out; protoc -I$P/normfs --decode=normfs.connections.Event normfs_connections.proto < $T/link$m >> $T/out; done
 diff $T/out - <<'X' && echo "messages ok"
 camera {
   product_id: 7
@@ -52,7 +68,8 @@ camera {
   unique_id: "uid-1"
 }
 formats {
-  fourcc: 1196444237
+  fourcc: 1296715847
+  index: 1
   width: 800
   height: 600
   frames_per_second: 22
@@ -179,5 +196,128 @@ monotonic_stamp_ns: 11
 local_stamp_ns: 1800000000000000000
 app_start_id: 33
 signal_type: DMESG_GAP
+----
+monotonic_stamp_ns: 11
+local_stamp_ns: 1800000000000000000
+app_start_id: 33
+command_id: "CMD"
+target_camera_unique_id: "uid-1"
+command {
+  target_camera_unique_id: "uid-1"
+  set_format {
+    mode: SET_FORMAT_MODE_MANUAL
+    format {
+      fourcc: 1296715847
+      index: 1
+      width: 320
+      height: 240
+      frames_per_second: 27
+    }
+    frame_skip: 3
+    resize_target: 9
+  }
+}
+----
+type: ET_DEVICE_CONNECTED
+stamp {
+  monotonic_stamp_ns: 11
+  local_stamp_ns: 1800000000000000000
+  app_start_id: 33
+  index: 300
+}
+camera {
+  product_id: 7
+  serial_number: "SER"
+  manufacturer: "Maker"
+  product: "Prod"
+  unique_id: "uid-1"
+}
+formats {
+  fourcc: 1296715847
+  width: 640
+  height: 480
+  frames_per_second: 27
+}
+formats {
+  fourcc: 1296715847
+  index: 1
+  width: 320
+  height: 240
+  frames_per_second: 27
+}
+last_inference_queue_ptr: "\001\002"
+queue_id: "/ab/usbvideo/x"
+----
+type: ET_COMMAND_REJECTED
+stamp {
+  monotonic_stamp_ns: 11
+  local_stamp_ns: 1800000000000000000
+  app_start_id: 33
+  index: 300
+}
+error: "no"
+command {
+  monotonic_stamp_ns: 11
+  local_stamp_ns: 1800000000000000000
+  app_start_id: 33
+  command_id: "CMD"
+  target_camera_unique_id: "uid-1"
+  command {
+    target_camera_unique_id: "uid-1"
+    set_format {
+      mode: SET_FORMAT_MODE_MANUAL
+      format {
+        fourcc: 1296715847
+        index: 1
+        width: 320
+        height: 240
+        frames_per_second: 27
+      }
+      frame_skip: 3
+      resize_target: 9
+    }
+  }
+}
+----
+monotonic_stamp_ns: 11
+local_stamp_ns: 1800000000000000000
+app_start_id: 33
+kind: CK_STARTED
+startup_offset: "\000"
+----
+monotonic_stamp_ns: 11
+local_stamp_ns: 1800000000000000000
+app_start_id: 33
+kind: CK_DISCONNECTED
+connection_id: "IIIIIIIIIIIIIIII"
+duration_ns: 5
+service: CS_WEBSOCKET
+stream_id: 7
+virtual_port: 2
+path {
+  transport: CT_RELAY_UDP
+  remote: "1.2.3.4:5"
+  local: "0.0.0.0:7443"
+  peer_id: "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
+  local_id: "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+}
+close_reason: CR_PEER_CLOSED
+peer_code: 9
+active_count: 3
+startup_offset: "\000\001"
+----
+monotonic_stamp_ns: 11
+local_stamp_ns: 1800000000000000000
+app_start_id: 33
+kind: CK_CONNECTED
+connection_id: "IIIIIIIIIIIIIIII"
+service: CS_NORMFS
+path {
+  transport: CT_TCP
+  remote: "1.2.3.4:5"
+  local: "10.0.0.9:8888"
+}
+active_count: 1
+startup_offset: "\000"
 X
 rm -r $T

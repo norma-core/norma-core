@@ -14,6 +14,7 @@
 #ifdef LAMP
 #include "kinematics.h"
 #endif
+#include "links.h"
 #include "pb.h"
 #include "st_messages.h"
 #include "state.h"
@@ -69,7 +70,7 @@ size_t journal_last(char *out, size_t cap)
 // ---- the log queue
 
 static struct nl_store *store;
-static int logs, tags, commands;
+static int logs, tags, commands;                         // logs -1: off in station.yaml
 static uint64_t commandsNext;
 static uint32_t from, sequence, lost;
 static EXT_RAM_BSS_ATTR uint8_t msg[8 * 1024], in[8 * 1024];             // for this task only: a record to write; lines, or a command that came
@@ -127,7 +128,7 @@ static void take_commands(void)
     while (nl_last_id(store, commands, &last) && commandsNext <= last) {
         if (nl_first_id(store, commands, &first) && first > commandsNext) commandsNext = first;
         int64_t n = nl_read_copy(store, commands, commandsNext++, in, sizeof in);
-        if (n > (int64_t)sizeof in) ESP_LOGW(TAG, "%u B of commands at once: tags and arm calculations in it are left out", (unsigned)n);
+        if (n > (int64_t)sizeof in) ESP_LOGW(TAG, "%u B of commands at once: tags, camera commands and arm calculations in it are left out", (unsigned)n);
         if (n < 0 || n > (int64_t)sizeof in) continue;
         struct in r = in_of(in, (size_t)n);
         while (next(&r)) {}
@@ -137,7 +138,7 @@ static void take_commands(void)
             struct in cid = {0}, body = {0}, s = in_of(r.b, r.n);
             uint64_t type = 0;
             while (next(&s)) { if (s.field == 1 && s.is_bytes) cid = s; if (s.field == 2 && !s.is_bytes) type = s.v; if (s.field == 3 && s.is_bytes) body = s; }
-            (void)cid;
+            if (!s.bad && type == 7) camera_command(cid.b, cid.n, body.b, body.n);        // STC_USB_VIDEO_COMMAND
 #ifdef LAMP
             if (!s.bad && type == 9) kin_accept(cid.b, cid.n, body.b, body.n);           // STC_KINEMATICS_COMMAND
 #endif
@@ -152,23 +153,24 @@ static void take_commands(void)
 
 static void journal_task(void *a)
 {
-    send_log(&(struct st_log){.signal = ST_LOG_STARTED});
-    for (int i = 0; i < 100 && (int32_t)(written() - from) > 0; i++) if (!send_lines(true)) { if (i > 20) break; vTaskDelay(pdMS_TO_TICKS(50)); }
-    send_log(&(struct st_log){.signal = ST_LOG_UP_TO_DATE});
+    if (logs >= 0) send_log(&(struct st_log){.signal = ST_LOG_STARTED});
+    for (int i = 0; logs >= 0 && i < 100 && (int32_t)(written() - from) > 0; i++) if (!send_lines(true)) { if (i > 20) break; vTaskDelay(pdMS_TO_TICKS(50)); }
+    if (logs >= 0) send_log(&(struct st_log){.signal = ST_LOG_UP_TO_DATE});
     for (int i = 0;; i++) {
         take_commands();
-        if (i % 4 == 0) send_lines(false);
+        links_write();
+        if (i % 4 == 0 && logs >= 0) send_lines(false);
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 }
 
-bool journal_start(struct nl_store *s)
+bool journal_start(struct nl_store *s, bool log)
 {
     store = s;
-    logs = state_add("dmesg/rx", 57);
+    logs = log ? state_add("dmesg/rx", 57) : -1;
     tags = state_add("inference-tags/rx", 3);
-    commands = nl_queue_open(store, "commands", 8);
-    if (logs < 0 || tags < 0 || commands < 0) return false;
+    commands = state_add("commands", 1);
+    if ((log && logs < 0) || tags < 0 || commands < 0) return false;
     uint64_t last;
     commandsNext = nl_last_id(store, commands, &last) ? last + 1 : 0;        // old commands are never done again
     return xTaskCreatePinnedToCoreWithCaps(journal_task, "journal", 5120, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM) == pdPASS;

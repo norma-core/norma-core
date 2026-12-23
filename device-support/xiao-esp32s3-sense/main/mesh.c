@@ -18,6 +18,8 @@
 #include "lwip/netdb.h"
 #include "nvs.h"
 #include "camera.h"
+#include "config.h"
+#include "links.h"
 #include "state.h"
 
 static const char *TAG = "mesh";
@@ -26,6 +28,7 @@ static volatile bool running;
 static TaskHandle_t task;
 #define STACK 49152                      // a signature needs 22 kB, pairing through the relay more than 32 kB in all
 static uint16_t udpPort;
+static const struct config_mesh *conf;
 
 // ---- saved peers, in one file on the card. Another task writes it, so that a slow card does not stop the mesh.
 // Every slot has 8 places and goes round them: a power cut during a write leaves the copy before it.
@@ -138,7 +141,12 @@ static void mesh_task(void *a)
     if (!ok) { ESP_LOGE(TAG, "no start"); vTaskSuspend(NULL); }
     ESP_LOGI(TAG, "ready on UDP port %u after %u ms. Press i in this console for the invite", udpPort, (unsigned)((esp_timer_get_time() - t) / 1000));
     running = true;
-    for (;;) nl_mesh_net_poll(net, now_ms, 10);
+    for (uint64_t next = 0;;) {
+        nl_mesh_net_poll(net, now_ms, 10);
+        if (now_ms() < next) continue;
+        next = now_ms() + 100;
+        links_mesh(nl_mesh_net_mesh(net));
+    }
 }
 
 static bool identity(uint8_t seed[32])
@@ -157,11 +165,28 @@ static bool identity(uint8_t seed[32])
     return e == ESP_OK && n == 32;
 }
 
-bool mesh_start(uint16_t udp_port, uint16_t normfs_port, uint16_t web_port)
+static void opened(uint16_t local_port, uint16_t port, const uint8_t id[48], uint64_t stream) { links_stream(nl_mesh_net_mesh(net), local_port, port, id, stream); }
+
+static bool allowed(const uint8_t id[48])                // asked before each stream
 {
+    links_mesh(nl_mesh_net_mesh(net));
+    if (!conf->only) return true;
+    for (int i = 0; i < conf->allowed_count; i++) if (!memcmp(conf->allowed[i], id, 48)) return true;
+    static uint64_t next;
+    if (now_ms() >= next) { next = now_ms() + 60000; ESP_LOGW(TAG, "a paired peer that is not in allow-peers was refused"); }
+    return false;
+}
+
+uint16_t mesh_port(void) { return udpPort; }
+
+bool mesh_start(const struct config_mesh *y, uint16_t normfs_port, uint16_t web_port)
+{
+    conf = y;
+    if (y->relays > 1 || y->tcp_relays) ESP_LOGW(TAG, "only the first of the relays is used, over UDP");
+    if (y->self_relay) ESP_LOGW(TAG, "no self-relay here");
     static struct nl_mesh_net_config c;
-    udpPort = udp_port;
-    c = (struct nl_mesh_net_config){.mesh = {.port = udp_port, .save = save, .load = load}, .normfs_port = normfs_port, .web_port = web_port};
+    udpPort = y->port;
+    c = (struct nl_mesh_net_config){.mesh = {.port = udpPort, .save = save, .load = load, .allowed = allowed}, .opened = opened, .normfs_port = normfs_port, .web_port = web_port};
     uint64_t s = clock_wall_ns() / 1000000000u;
     if (s > 1700000000u) c.mesh.wall_s = s;
     if (!identity(c.mesh.root_seed)) { ESP_LOGE(TAG, "no identity"); return false; }
@@ -196,18 +221,17 @@ void mesh_tick(void)
     if (!running) return;
     esp_netif_ip_info_t ip = {0};
     esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip);
-    const char *host = MESH_RELAY_HOST;
-    if (host && ip.ip.addr && now_ms() >= next) {
+    if (*conf->relay && ip.ip.addr && now_ms() >= next) {
         const struct addrinfo want = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM};
         struct addrinfo *a = NULL;
-        if (getaddrinfo(host, NULL, &want, &a) == 0 && a) {
+        if (getaddrinfo(conf->relay, NULL, &want, &a) == 0 && a) {
             relays = 0;
             for (struct addrinfo *b = a; b && relays < NL_MESH_RELAYS; b = b->ai_next) relay[relays++] = ((struct sockaddr_in *)b->ai_addr)->sin_addr.s_addr;
         }
         next = now_ms() + (a ? 600000 : 30000);                  // the old address stays when there is no answer
         if (a) freeaddrinfo(a);
     }
-    if (ip.ip.addr) nl_mesh_net_addresses(net, ip.ip.addr, relay, relays, MESH_RELAY_PORT);
+    if (ip.ip.addr) nl_mesh_net_addresses(net, ip.ip.addr, relay, relays, conf->relay_port);
 }
 
 void mesh_print_invite(void)
@@ -216,9 +240,8 @@ void mesh_print_invite(void)
     esp_netif_ip_info_t ip = {0};
     esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip);
     if (!running || !nl_mesh_invite(nl_mesh_net_mesh(net), text, sizeof text)) { printf("no mesh yet\n"); return; }
-    const char *host = MESH_RELAY_HOST;
-    char relay[160] = "";
-    if (host) snprintf(relay, sizeof relay, "&relay=%s:%u&tcp=%s:%u", host, MESH_RELAY_PORT, host, MESH_RELAY_PORT);
+    char relay[200] = "";
+    if (*conf->relay) snprintf(relay, sizeof relay, "&relay=%s:%u&tcp=%s:%u", conf->relay, conf->relay_port, conf->relay, conf->relay_port);
     printf("%s?direct=" IPSTR ":%u%s\n", text, IP2STR(&ip.ip), udpPort, relay);
     printf("Keep it secret: who has this line can open the station. Slowest save %u ms.\n", (unsigned)slowest);
     memset(text, 0, sizeof text);

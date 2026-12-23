@@ -7,7 +7,7 @@ endif()
 if(S3_CA)                                # only for a test: idf.py -DS3_CA=<folder with s3_ca.pem> build trusts that certificate and no other
     set(S3_CERT "${S3_CA}/s3_ca.pem")
 endif()
-idf_component_register(SRCS "main.c" "camera.c" "config.c" "config_file.c" "card.c" "sector_cache.c" "state.c" "sysinfo.c" "mesh.c" "cloud.c" "cloud_core.c" "s3.c" "journal.c" "st_messages.c" "st3215.c" "st3215_calibrate.c" "servo_bus.c" "wifi.c" "web.c" ${LAMP_SRCS} ${SIM}
+idf_component_register(SRCS "main.c" "camera.c" "config.c" "config_file.c" "card.c" "sector_cache.c" "state.c" "sysinfo.c" "mesh.c" "cloud.c" "cloud_core.c" "s3.c" "journal.c" "links.c" "st_messages.c" "st3215.c" "st3215_calibrate.c" "servo_bus.c" "wifi.c" "web.c" ${LAMP_SRCS} ${SIM}
     INCLUDE_DIRS "."
     EMBED_TXTFILES ${S3_CERT}
     REQUIRES normfs-lite mesh-lite kinematics bootloader_support esp_partition esp_driver_gpio esp_driver_uart esp_driver_spi esp_driver_sdspi esp_driver_tsens sdmmc esp_wifi esp_netif nvs_flash esp_timer fatfs vfs mbedtls esp_http_server app_update json esp_http_client)

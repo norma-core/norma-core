@@ -67,6 +67,7 @@ static void sysinfo_task(void *arg)
         struct st_sensor g = {"temp_0", "chip", 0};
         if (sensor) temperature_sensor_get_celsius(sensor, &g.value);
         temp = g.value;
+        if (queue < 0) continue;
         size_t total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL) + heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
         size_t unused = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) + heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
         const struct st_system y = {.os = "ESP-IDF", .os_release = esp_get_idf_version(), .board = "XIAO ESP32-S3 Sense", .board_vendor = "Seeed",
@@ -80,11 +81,11 @@ static void sysinfo_task(void *arg)
     }
 }
 
-void sysinfo_start(struct nl_store *s, const struct nl_net *n, const char *serial)
+void sysinfo_start(struct nl_store *s, const struct nl_net *n, const char *serial, bool write)
 {
     store = s;
     net = n;
     snprintf(uniqueId, sizeof uniqueId, "xiao-%s", serial);
-    int q = state_add("system/rx", ST_TYPE_SYSTEM);
-    if (q >= 0) xTaskCreatePinnedToCore(sysinfo_task, "sysinfo", 5120, (void *)(intptr_t)q, 2, NULL, 0);
+    int q = write ? state_add("system/rx", ST_TYPE_SYSTEM) : -1;
+    if (q >= 0 || !write) xTaskCreatePinnedToCore(sysinfo_task, "sysinfo", 5120, (void *)(intptr_t)q, 2, NULL, 0);
 }
