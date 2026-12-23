@@ -1,14 +1,17 @@
 from __future__ import annotations
 import asyncio
-import socket
+import base64
+import re
 import struct
+import tempfile
 import threading
 import time
-from asyncio import StreamReader, StreamWriter
-from typing import Optional, Dict, List
 import uuid
 from dataclasses import dataclass
-from typing import Optional
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
+
+if TYPE_CHECKING:
+    from ncmesh import MeshClient, PeerStatus
 
 from .errors import ErrNotConnected, ErrRequestTimeout, \
     ErrConnectionClosed, ErrInvalidResponse, ErrServerSide, ErrQueueNotFound, ErrReadStreamClosed, ErrEntryNotFound
@@ -37,16 +40,41 @@ class QueueRead:
         self.err = error
 
 
+DEFAULT_MESH_RELAY = "mesh.normacore.dev:443"
+
+
 class Client:
-    def __init__(self, addr: str, logger):
+    def __init__(
+        self, addr: str, logger, *, mesh: MeshClient | None = None,
+        direct_addrs: Sequence[str] = (),
+    ):
         self.addr = addr
         self.logger = logger
-        self.conn: Optional[socket.socket] = None
-        self.reader: Optional[StreamReader] = None
-        self.writer: Optional[StreamWriter] = None
+        self.reader = None
+        self.writer = None
         self.connected = False
         self.setup_done = False
-        self.lock = threading.Lock()
+        self.mesh_peer_id: str | None = None
+        self._ready = asyncio.Event()
+        self._mesh = mesh
+        self._direct_addrs = tuple(direct_addrs)
+        self._target: str | None = None
+        self._invite: str | None = None
+        if addr.startswith("ncmesh://"):
+            try:
+                import ncmesh
+            except ImportError as exc:
+                raise ImportError("ncmesh:// requires the ncmesh Python package") from exc
+            if re.fullmatch(r"ncmesh://[A-Za-z0-9_-]{4196}", addr):
+                # open_stream validates the contact and gives us the authenticated ID.
+                self._invite = addr
+                self.addr = ""
+            else:
+                self._target = ncmesh.parse_address(addr)
+                if mesh is None:
+                    raise ValueError("a new Mesh identity needs a permanent invite from Station Viewer")
+        elif "://" in addr or mesh is not None or direct_addrs:
+            raise ValueError("expected a Mesh ID or permanent invite for Mesh, or host:port for TCP")
 
         self.c2s = asyncio.Queue(maxsize=1024)
         self.s2c = asyncio.Queue(maxsize=1024)
@@ -62,77 +90,115 @@ class Client:
         self.last_msg_sent_time = 0
         self.ping_sequence = 0
 
-        # Start connection management as a task in the provided loop
-        asyncio.create_task(self.manage_connection())
+        self._manager = asyncio.create_task(self.manage_connection())
+
+    @property
+    def local_mesh_id(self) -> str | None:
+        return self._mesh.mesh_id if self._mesh is not None else None
+
+    async def mesh_status(self) -> PeerStatus | None:
+        """Return the active Mesh route, or None for TCP or a disconnected client."""
+        if self._mesh is None or self.mesh_peer_id is None or not self.connected or not self.setup_done:
+            return None
+        return await self._mesh.peer_status(self.mesh_peer_id)
 
     async def wait_ready(self, timeout: Optional[float] = None):
-        """
-        Waits until the client is connected and setup is done.
-        """
-        if timeout:
-            start = asyncio.get_event_loop().time()
-            while not self.setup_done:
-                if asyncio.get_event_loop().time() - start > timeout:
-                    raise TimeoutError("Client setup timed out")
-                await asyncio.sleep(0.1)
-        else:
-            while not self.setup_done:
-                await asyncio.sleep(0.1)
+        """Wait for a live transport and a verified NormFS setup response."""
+        await asyncio.wait_for(self._ready.wait(), timeout)
+        if not self.setup_done:
+            await self._manager
+            raise ErrConnectionClosed
 
     async def manage_connection(self):
-        while True:
-            if not self.connected:
-                try:
-                    self.reader, self.writer = await asyncio.open_connection(self.addr.split(':')[0], int(self.addr.split(':')[1]))
-                    self.connected = True
-                    self.setup_done = False
-                    self.logger.info("Connection established")
-                    if not await self.perform_initial_setup():
-                        self.connected = False
-                        self.writer.close()
-                        await self.writer.wait_closed()
-                except Exception as e:
-                    self.logger.error(f"Connection failed: {e}")
-                    await asyncio.sleep(5)
-                    continue
+        try:
+            if self._invite is not None and self._mesh is None:
+                from ncmesh import MeshClient
 
-            tasks = [
-                asyncio.ensure_future(self.read_loop()),
-                asyncio.ensure_future(self.write_loop()),
-                asyncio.ensure_future(self.keep_alive_loop()),
-                asyncio.ensure_future(self.process_responses()),
-            ]
+                # Keep the same identity across reconnects. An injected client
+                # owns its state directory and may be shared by multiple Stations.
+                with tempfile.TemporaryDirectory(prefix="station-py-") as directory:
+                    defaults = () if self._direct_addrs else (DEFAULT_MESH_RELAY,)
+                    async with await MeshClient.start(
+                        directory, relays=defaults, tcp_relays=defaults,
+                    ) as self._mesh:
+                        await self._reconnect()
+            else:
+                await self._reconnect()
+        finally:
+            self._ready.set()
+
+    async def _connect(self):
+        if self._mesh is not None:
+            from ncmesh import PORT_NORMFS
+
+            stream = await self._mesh.open_stream(
+                self._invite or self.addr, PORT_NORMFS, direct_addrs=self._direct_addrs,
+            )
+            if self._target is not None and self._target != stream.peer_id:
+                stream.close()
+                raise ErrInvalidResponse("authenticated Mesh peer differs from the requested peer")
+            self._target = stream.peer_id
+            self.addr = "ncmesh://" + stream.peer_id
+            self._invite = None
+            self.reader = self.writer = stream
+        else:
+            host, port = self.addr.rsplit(":", 1)
+            self.reader, self.writer = await asyncio.open_connection(host.strip("[]"), int(port))
+        self.connected = True
+        await self.perform_initial_setup()
+        self.setup_done = True
+        self._ready.set()
+
+    async def _reconnect(self):
+        while True:
+            tasks = []
             try:
+                await self._connect()
+                tasks = [
+                    asyncio.create_task(self.read_loop()),
+                    asyncio.create_task(self.write_loop()),
+                    asyncio.create_task(self.keep_alive_loop()),
+                    asyncio.create_task(self.process_responses()),
+                ]
                 await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            except (OSError, EOFError, ErrConnectionClosed) as exc:
+                self.logger.warning(f"Station connection failed: {exc}")
             finally:
+                self.close_connection()
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-            self.logger.info("Connection loops terminated, attempting to reconnect...")
-            self.connected = False
-            self.setup_done = False
             await asyncio.sleep(5)
+
+    async def aclose(self):
+        """Stop reconnects and close this connection. Injected Mesh clients stay open."""
+        self._manager.cancel()
+        await asyncio.gather(self._manager, return_exceptions=True)
+        self._ready.set()
+
+    async def __aenter__(self) -> Client:
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.aclose()
 
     async def perform_initial_setup(self) -> bool:
         setup_req = normfs_pb2.ClientRequest()
         setup_req.setup = normfs_pb2.SetupRequest(version=1)
-        try:
-            await self.send_message(setup_req)
-            response = await asyncio.wait_for(self.read_message(), timeout=10)
-            if response and response.get_setup():
-                if response.get_setup().get_version() == 1:
-                    self.setup_done = True
-                    self.logger.info("Initial setup successful")
-                    return True
-                else:
-                    self.logger.error("Version mismatch during setup")
-                    return False
-            else:
-                self.logger.error("Invalid response during setup")
-                return False
-        except Exception as e:
-            self.logger.error(f"Initial setup failed: {e}")
-            return False
+        await self.send_message(setup_req)
+        response = await asyncio.wait_for(self.read_message(), timeout=10)
+        if response is None:
+            raise ErrConnectionClosed
+        setup = response.get_setup()
+        if not setup or setup.get_version() != 1:
+            raise ErrInvalidResponse("invalid NormFS setup response")
+        raw = setup.get_mesh_peer_id()
+        if raw and len(raw) != 48:
+            raise ErrInvalidResponse("invalid Mesh ID in NormFS setup")
+        self.mesh_peer_id = base64.urlsafe_b64encode(raw).decode() if raw else None
+        if self._target is not None and self._target != self.mesh_peer_id:
+            raise ErrInvalidResponse("NormFS setup Mesh ID differs from the requested peer")
+        self.logger.info("Initial setup successful")
 
     async def read_loop(self):
         while self.connected:
@@ -145,7 +211,6 @@ class Client:
             except Exception as e:
                 self.logger.error(f"Read loop error: {e}")
                 self.connected = False
-        self.close_connection()
 
     async def write_loop(self):
         while self.connected:
@@ -156,7 +221,6 @@ class Client:
             except Exception as e:
                 self.logger.error(f"Write loop error: {e}")
                 self.connected = False
-        self.close_connection()
 
     async def keep_alive_loop(self):
         while self.connected:
@@ -186,16 +250,17 @@ class Client:
             except Exception as e:
                 self.logger.error(f"Process responses error: {e}")
                 self.connected = False
-        self.close_connection()
 
     async def send_message(self, msg):
         if not self.writer:
             raise ErrNotConnected
         payload = msg.encode()
-        size = len(payload)
-        self.writer.write(struct.pack('<Q', size))
-        self.writer.write(payload)
-        await self.writer.drain()
+        header = struct.pack("<Q", len(payload))
+        if self._target is not None:
+            await self.writer.write_all(header + payload)
+        else:
+            self.writer.writelines((header, payload))
+            await self.writer.drain()
         self.last_msg_sent_time = time.time()
 
     async def read_message(self):
@@ -204,6 +269,8 @@ class Client:
         try:
             size_bytes = await self.reader.readexactly(8)
             size = struct.unpack('<Q', size_bytes)[0]
+            if size > 64 * 1024 * 1024:
+                raise ErrInvalidResponse("NormFS frame exceeds 64 MiB")
             if size > 0:
                 payload = await self.reader.readexactly(size)
                 response = normfs_pb2.ServerResponseReader(payload)
@@ -215,11 +282,17 @@ class Client:
             return None
 
     def close_connection(self):
-        if self.writer:
+        if self.writer is not None:
             self.writer.close()
-        self.connected = False
-        self.setup_done = False
-        self.logger.info("Connection closed")
+        self.reader = self.writer = None
+        self.connected = self.setup_done = False
+        self._ready.clear()
+        # A new stream must never replay queued commands from a failed session.
+        self.c2s = asyncio.Queue(maxsize=1024)
+        self.s2c = asyncio.Queue(maxsize=1024)
+        for pending in (*self.pending_writes.values(), *self.pending_reads.values()):
+            if not pending.full():
+                pending.put_nowait(None)
 
     async def enqueue(self, queue_id: str, data: bytes) -> bytes:
         return await self._enqueue(queue_id, data)
@@ -456,24 +529,25 @@ class Client:
 StationClient = Client
 
 
-async def new_station_client(server: str, logger) -> StationClient:
+async def new_station_client(
+    server: str, logger, *, mesh: MeshClient | None = None,
+    direct_addrs: Sequence[str] = (), timeout: float | None = None,
+) -> StationClient:
+    """Connect to TCP (default port 8888), a permanent invite, or a saved Mesh ID.
+
+    A supplied MeshClient stays owned by the caller. Otherwise a temporary
+    identity uses the public relay pool unless direct addresses were supplied.
     """
-    Create a new StationClient with default port 8888 if not specified.
-
-    Args:
-        server: Server address (e.g., "localhost" or "localhost:8888")
-        logger: Logger instance
-
-    Returns:
-        StationClient instance
-    """
-    addr = server
-    if ':' not in server:
-        addr = f"{server}:8888"
-
-    client = Client(addr, logger)
-    await client.wait_ready(timeout=10.0)
-    return client
+    addr = server if ":" in server else f"{server}:8888"
+    client = Client(addr, logger, mesh=mesh, direct_addrs=direct_addrs)
+    if timeout is None:
+        timeout = 30.0 if server.startswith("ncmesh://") else 10.0
+    try:
+        await client.wait_ready(timeout)
+        return client
+    except BaseException:
+        await client.aclose()
+        raise
 
 
 async def send_commands(client: Client, command_list: List) -> None:

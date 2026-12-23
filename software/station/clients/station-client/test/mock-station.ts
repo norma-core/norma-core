@@ -190,7 +190,7 @@ export class MockStation {
       return [reply({ result: RESULT.RR_START }), reply({ result: RESULT.RR_END })];
     }
     // A follow starts at the first entry where an offset reaches past the oldest one.
-    if (start > last && limit !== 0n) {
+    if ((start > last && limit !== 0n) || (start <= last && !queue.has(start))) {
       return [reply({ result: RESULT.RR_NOT_FOUND })];
     }
     const first = start > last ? 0n : start;

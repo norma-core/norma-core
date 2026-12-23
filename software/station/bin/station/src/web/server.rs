@@ -6,73 +6,20 @@ use hyper::{Request, Response, body::Incoming};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
 use normfs::NormFS;
+use normfs::connections::{CloseReason, Connection, Service};
 use rust_embed::RustEmbed;
 use std::error::Error;
+use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tokio::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use tokio::net::{TcpListener, TcpStream};
 
 #[derive(RustEmbed)]
 #[folder = "../../clients/station-viewer/dist"]
 struct Asset;
 
-pub(crate) async fn send_embedded_asset<S>(
-    mut socket: fastwebsockets::WebSocket<S>,
-    path: &str,
-    accept_gzip: bool,
-) -> anyhow::Result<()>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-{
-    let path = path.trim_start_matches('/');
-    let asset = match path {
-        "index.html" => Asset::get("index.html"),
-        path if !path.ends_with(".gz")
-            && ["assets/", "devices/", "libav/"]
-                .iter()
-                .any(|prefix| path.starts_with(prefix))
-            && path
-                .split('/')
-                .all(|segment| !segment.is_empty() && segment != "." && segment != "..") =>
-        {
-            Asset::get(path)
-        }
-        path if [
-            "favicon.svg",
-            "favicon.ico",
-            "logo.svg",
-            "logo_with_text.svg",
-        ]
-        .contains(&path) =>
-        {
-            Asset::get(path)
-        }
-        _ => None,
-    };
-    let gzip = match asset {
-        Some(_) if accept_gzip => Asset::get(&format!("{path}.gz")),
-        _ => None,
-    };
-    let (found, data) = match (&gzip, &asset) {
-        (Some(gzip), _) => (2, gzip.data.as_ref()),
-        (None, Some(asset)) => (1, asset.data.as_ref()),
-        (None, None) => (0, [].as_slice()),
-    };
-    let mut payload = Vec::with_capacity(data.len() + 1);
-    payload.push(found);
-    payload.extend_from_slice(data);
-    tokio::time::timeout(std::time::Duration::from_secs(60), async {
-        socket
-            .write_frame(fastwebsockets::Frame::binary(payload.into()))
-            .await?;
-        socket.flush().await
-    })
-    .await??;
-    Ok(())
-}
-
-fn empty() -> BoxBody<Bytes, hyper::Error> {
+pub(super) fn empty() -> BoxBody<Bytes, hyper::Error> {
     Empty::<Bytes>::new()
         .map_err(|never| match never {})
         .boxed()
@@ -88,12 +35,14 @@ struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
+    invite: Option<ncmesh::MeshAddress>,
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
-const SPA_ROUTE_ALLOWLIST: [&str; 6] = [
+const SPA_ROUTE_ALLOWLIST: [&str; 7] = [
     "/",
     "/history",
+    "/connections",
     "/cloud",
     "/cloud-setup",
     "/st3215-bus-calibration",
@@ -133,21 +82,77 @@ impl WebServer {
         }
     }
 
+    async fn serve_socket(
+        self: Arc<Self>,
+        stream: TcpStream,
+        peer: SocketAddr,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let tracking = self
+            .normfs
+            .track_socket(Service::Http, Some(peer), stream.local_addr().ok())
+            .await?;
+        // Keep one ID across keep-alive requests and transfer ownership exactly
+        // once if the socket upgrades to a NormFS WebSocket.
+        let owner = Arc::new(Mutex::new(Some(tracking)));
+        let connection = owner.clone();
+        let service = hyper::service::service_fn(move |req| {
+            self.clone().handle_client(req, connection.clone())
+        });
+        let result = auto::Builder::new(TokioExecutor::new())
+            .serve_connection_with_upgrades(TokioIo::new(stream), service)
+            .await;
+        if let Some(socket) = owner.lock().unwrap().take() {
+            let reason = match &result {
+                Ok(()) => CloseReason::EndOfStream,
+                Err(err)
+                    if err
+                        .downcast_ref::<hyper::Error>()
+                        .is_some_and(hyper::Error::is_parse) =>
+                {
+                    CloseReason::ProtocolError
+                }
+                Err(err)
+                    if err
+                        .downcast_ref::<hyper::Error>()
+                        .is_some_and(hyper::Error::is_timeout) =>
+                {
+                    CloseReason::TimedOut
+                }
+                Err(_) => CloseReason::IoError,
+            };
+            socket.finish(reason);
+        }
+        result
+    }
+
     async fn handle_client(
         self: Arc<Self>,
         mut req: Request<Incoming>,
+        connection: Arc<Mutex<Option<Connection>>>,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
         if req.uri().path() == "/api/cloud-setup" {
-            return Ok(super::enrollment::handle(&self.enrollment, req).await);
+            return Ok(super::enrollment::handle(
+                &self.enrollment,
+                self.normfs.mesh_status(self.normfs.get_mesh_peer_id())
+                    == normfs::proto::MeshStatus::Enabled,
+                req,
+            )
+            .await);
         }
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
             let normfs = self.normfs.clone();
-
+            let invite = self.invite.clone();
+            let tracking = connection
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or_else(|| std::io::Error::other("HTTP connection already upgraded"))?;
             tokio::spawn(async move {
                 let upgraded = match fut.await {
                     Ok(upgraded) => upgraded,
                     Err(e) => {
+                        tracking.finish(CloseReason::IoError);
                         log::error!("WebSocket upgrade error: {e:#}");
                         return;
                     }
@@ -155,8 +160,10 @@ impl WebServer {
 
                 static CLIENT_COUNTER: AtomicU64 = AtomicU64::new(1);
                 let client_id = format!("ws-{}", CLIENT_COUNTER.fetch_add(1, Ordering::Relaxed));
-                if let Err(e) =
-                    normfs::server::websocket::handle_websocket(upgraded, normfs, client_id).await
+                if let Err(e) = normfs::server::websocket::handle_tracked_websocket_with_invite(
+                    upgraded, normfs, client_id, tracking, invite,
+                )
+                .await
                 {
                     log::error!("NormFS WebSocket error: {e:#}");
                 }
@@ -203,103 +210,125 @@ impl WebServer {
             }
         }
 
-        let gz_path = format!("{}.gz", asset_path);
-
-        // Determine which encodings are available for this asset
-        let mut available_encodings = Vec::new();
-        if Asset::get(&gz_path).is_some() {
-            available_encodings.push(content_encoding::Encoding::Gzip);
-        }
-        if Asset::get(asset_path).is_some() {
-            available_encodings.push(content_encoding::Encoding::Identity);
-        }
-
-        // Negotiate the best encoding based on client preferences
-        let chosen_encoding = if !available_encodings.is_empty() {
-            content_encoding::negotiate_encoding(req.headers(), &available_encodings)
-        } else {
-            content_encoding::Encoding::Identity
-        };
-
-        // Select the appropriate file based on negotiated encoding
-        let (asset_result, encoding_used) = match chosen_encoding {
-            content_encoding::Encoding::Gzip => (Asset::get(&gz_path), Some("gzip")),
-            content_encoding::Encoding::Identity => (Asset::get(asset_path), None),
-        };
-
-        if let Some(content) = asset_result {
-            let mime = mime_guess::from_path(asset_path).first_or_octet_stream();
-            let mut response = Response::new(full(content.data.to_vec()));
-            response.headers_mut().insert(
-                hyper::header::CONTENT_TYPE,
-                hyper::header::HeaderValue::from_str(mime.as_ref())?,
-            );
-
-            // Add Content-Encoding header if serving compressed content
-            if let Some(encoding) = encoding_used {
-                response.headers_mut().insert(
-                    hyper::header::CONTENT_ENCODING,
-                    hyper::header::HeaderValue::from_static(encoding),
-                );
-            }
-
-            // Add Vary header for proper cache behavior
-            response.headers_mut().insert(
-                hyper::header::VARY,
-                hyper::header::HeaderValue::from_static("Accept-Encoding"),
-            );
-
-            let has_js_hash = asset_path
-                .matches(r"-[a-zA-Z0-9]{8,}\.js(\.gz)?$")
-                .next()
-                .is_some();
-
-            let is_static_asset = asset_path.ends_with(".stl")
-                || asset_path.ends_with(".stl.gz")
-                || asset_path.ends_with(".urdf")
-                || asset_path.ends_with(".urdf.gz")
-                || asset_path == "logo.svg";
-
-            // libav.js files carry their version in the name; its loader does not.
-            let is_versioned_libav = asset_path
-                .strip_prefix("libav/libav-")
-                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
-
-            let cache_header = if has_js_hash || is_static_asset || is_versioned_libav {
-                "public, max-age=31536000, immutable"
-            } else {
-                "no-store, no-cache, must-revalidate"
-            };
-            response.headers_mut().insert(
-                hyper::header::CACHE_CONTROL,
-                hyper::header::HeaderValue::from_static(cache_header),
-            );
-            return Ok(response);
-        }
-
-        let is_get_or_head =
-            req.method() == hyper::Method::GET || req.method() == hyper::Method::HEAD;
-        if is_get_or_head
-            && Self::is_spa_route(uri_path)
-            && let Some(content) = Asset::get("index.html")
-        {
-            let mime = mime_guess::from_path("index.html").first_or_octet_stream();
-            let mut response = Response::new(full(content.data.to_vec()));
-            response.headers_mut().insert(
-                hyper::header::CONTENT_TYPE,
-                hyper::header::HeaderValue::from_str(mime.as_ref())?,
-            );
-            response.headers_mut().insert(
-                hyper::header::CACHE_CONTROL,
-                hyper::header::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
-            );
-            return Ok(response);
-        }
-
-        let mut response = Response::new(empty());
-        *response.status_mut() = hyper::StatusCode::NOT_FOUND;
-        Ok(response)
+        Ok(embedded_response(&req, asset_path)?)
     }
+}
+
+pub(super) fn embedded_response<B>(
+    req: &Request<B>,
+    asset_path: &str,
+) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::header::InvalidHeaderValue> {
+    let gz_path = format!("{}.gz", asset_path);
+
+    // Determine which encodings are available for this asset
+    let mut available_encodings = Vec::new();
+    if Asset::get(&gz_path).is_some() {
+        available_encodings.push(content_encoding::Encoding::Gzip);
+    }
+    if Asset::get(asset_path).is_some() {
+        available_encodings.push(content_encoding::Encoding::Identity);
+    }
+
+    // Negotiate the best encoding based on client preferences
+    let chosen_encoding = if !available_encodings.is_empty() {
+        content_encoding::negotiate_encoding(req.headers(), &available_encodings)
+    } else {
+        content_encoding::Encoding::Identity
+    };
+
+    // Select the appropriate file based on negotiated encoding
+    let (asset_result, encoding_used) = match chosen_encoding {
+        content_encoding::Encoding::Gzip => (Asset::get(&gz_path), Some("gzip")),
+        content_encoding::Encoding::Identity => (Asset::get(asset_path), None),
+    };
+
+    if let Some(content) = asset_result {
+        let mime = mime_guess::from_path(asset_path).first_or_octet_stream();
+        let mut response = Response::new(full(content.data.to_vec()));
+        response.headers_mut().insert(
+            hyper::header::CONTENT_TYPE,
+            hyper::header::HeaderValue::from_str(mime.as_ref())?,
+        );
+
+        // Add Content-Encoding header if serving compressed content
+        if let Some(encoding) = encoding_used {
+            response.headers_mut().insert(
+                hyper::header::CONTENT_ENCODING,
+                hyper::header::HeaderValue::from_static(encoding),
+            );
+        }
+
+        // Add Vary header for proper cache behavior
+        response.headers_mut().insert(
+            hyper::header::VARY,
+            hyper::header::HeaderValue::from_static("Accept-Encoding"),
+        );
+
+        let has_js_hash = asset_path
+            .matches(r"-[a-zA-Z0-9]{8,}\.js(\.gz)?$")
+            .next()
+            .is_some();
+
+        let is_static_asset = asset_path.ends_with(".stl")
+            || asset_path.ends_with(".stl.gz")
+            || asset_path.ends_with(".urdf")
+            || asset_path.ends_with(".urdf.gz")
+            || asset_path == "logo.svg";
+
+        // libav.js files carry their version in the name; its loader does not.
+        let is_versioned_libav = asset_path
+            .strip_prefix("libav/libav-")
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+
+        let cache_header = if has_js_hash || is_static_asset || is_versioned_libav {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-store, no-cache, must-revalidate"
+        };
+        response.headers_mut().insert(
+            hyper::header::CACHE_CONTROL,
+            hyper::header::HeaderValue::from_static(cache_header),
+        );
+        return Ok(response);
+    }
+
+    let is_get_or_head = req.method() == hyper::Method::GET || req.method() == hyper::Method::HEAD;
+    if is_get_or_head
+        && WebServer::is_spa_route(req.uri().path())
+        && let Some(content) = Asset::get("index.html")
+    {
+        // The Viewer also runs under Cloud grant paths and in Electron, so
+        // its bundle URLs are relative. A local /cloud/ reload would otherwise
+        // request /cloud/assets/ instead of /assets/.
+        let route = WebServer::normalize_route_path(req.uri().path());
+        if route != req.uri().path() {
+            let location = match req.uri().query() {
+                Some(query) => format!("{route}?{query}"),
+                None => route.to_owned(),
+            };
+            let mut response = Response::new(empty());
+            *response.status_mut() = hyper::StatusCode::TEMPORARY_REDIRECT;
+            response
+                .headers_mut()
+                .insert(hyper::header::LOCATION, location.parse()?);
+            return Ok(response);
+        }
+        let mime = mime_guess::from_path("index.html").first_or_octet_stream();
+        let mut response = Response::new(full(content.data.to_vec()));
+        response.headers_mut().insert(
+            hyper::header::CONTENT_TYPE,
+            hyper::header::HeaderValue::from_str(mime.as_ref())?,
+        );
+        response.headers_mut().insert(
+            hyper::header::CACHE_CONTROL,
+            hyper::header::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+        );
+        return Ok(response);
+    }
+
+    let mut response = Response::new(empty());
+    *response.status_mut() = hyper::StatusCode::NOT_FOUND;
+    Ok(response)
 }
 
 pub async fn start_server(
@@ -308,12 +337,14 @@ pub async fn start_server(
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
+    invite: Option<ncmesh::MeshAddress>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
         normfs,
         static_path_override,
         enrollment,
+        invite,
     });
 
     let worker = server.clone();
@@ -343,21 +374,15 @@ pub async fn start_server(
                 break;
             }
             res = listener.accept() => {
-                if let Ok((stream, _)) = res {
+                if let Ok((stream, peer)) = res {
                     // Replies are small and back to back; Nagle would hold each one
                     // until the previous one is ACKed.
                     if let Err(e) = stream.set_nodelay(true) {
                         log::warn!("failed to set TCP_NODELAY: {e}");
                     }
                     let server = server.clone();
-                    let hyper_service =
-                        hyper::service::service_fn(move |req: Request<Incoming>| server.clone().handle_client(req));
-
                     tokio::spawn(async move {
-                        if let Err(e) = auto::Builder::new(TokioExecutor::new())
-                            .serve_connection_with_upgrades(TokioIo::new(stream), hyper_service)
-                            .await
-                        {
+                        if let Err(e) = server.serve_socket(stream, peer).await {
                             log::error!("failed to serve connection: {e:#}");
                         }
                     });
@@ -373,56 +398,145 @@ pub async fn start_server(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastwebsockets::{OpCode, Role, WebSocket};
+
+    use crate::web::test_support::{
+        PRIVATE_CLOSE, connection_events, fs_request, fs_response, upgrade_request,
+    };
+    use fastwebsockets::{Frame, OpCode, Role, WebSocket};
+    use normfs::{
+        NormFsSettings,
+        proto::{
+            self,
+            connections::{Kind, Transport},
+        },
+    };
+    use std::time::Duration;
 
     #[tokio::test]
-    async fn embedded_asset_reaches_the_cloud_through_a_buffered_transport() {
-        let (station, cloud) = tokio::io::duplex(1 << 20);
-        let station = tokio::io::BufWriter::with_capacity(1 << 20, station);
-        send_embedded_asset(
-            WebSocket::after_handshake(station, Role::Client),
-            "index.html",
-            false,
-        )
+    async fn local_http_upgrade_preserves_the_socket_id_and_count() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let dir = tempfile::tempdir().unwrap();
+            let fs = Arc::new(
+                NormFS::new(dir.path().join("data"), NormFsSettings::all_active())
+                    .await
+                    .unwrap(),
+            );
+            fs.start_connection_log().await.unwrap();
+            let config = dir.path().join("station.yaml");
+            std::fs::write(&config, "{}\n").unwrap();
+            let server = Arc::new(WebServer {
+                normfs: fs.clone(),
+                enrollment: Enrollment::new(config, "https://cloud.example.test", &fs).unwrap(),
+                invite: None,
+                static_path_override: None,
+            });
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let local = listener.local_addr().unwrap();
+            let client = TcpStream::connect(local).await.unwrap();
+            let remote = client.local_addr().unwrap();
+            let (socket, peer) = listener.accept().await.unwrap();
+            let task = tokio::spawn(server.serve_socket(socket, peer));
+            let (mut http, driver) = hyper::client::conn::http1::handshake(TokioIo::new(client))
+                .await
+                .unwrap();
+            tokio::spawn(driver.with_upgrades());
+
+            // HTTP keep-alive and the subsequent upgrade share one TCP socket.
+            for path in ["/connections", "/connections?inspect=1"] {
+                let request = Request::get(path)
+                    .header("host", "station")
+                    .body(Empty::new())
+                    .unwrap();
+                let page = http.send_request(request).await.unwrap();
+                assert_eq!(page.status(), hyper::StatusCode::OK);
+                page.collect().await.unwrap();
+            }
+            let response = http.send_request(upgrade_request("/api")).await.unwrap();
+            assert_eq!(response.status(), hyper::StatusCode::SWITCHING_PROTOCOLS);
+            let stream = hyper::upgrade::on(response).await.unwrap();
+            let mut ws = WebSocket::after_handshake(TokioIo::new(stream), Role::Client);
+            ws.write_frame(fs_request(proto::Request::Setup {
+                version: 1,
+                mesh_share: proto::MeshShare::Invite,
+            }))
+            .await
+            .unwrap();
+            let setup = fs_response(&mut ws).await;
+            assert_eq!(
+                setup.setup().unwrap().mesh_status(),
+                proto::MeshStatus::Disabled
+            );
+            ws.write_frame(Frame::close(1000, PRIVATE_CLOSE))
+                .await
+                .unwrap();
+            assert_eq!(ws.read_frame().await.unwrap().opcode, OpCode::Close);
+            task.await.unwrap().unwrap();
+            while fs
+                .get_last_id(&fs.resolve(normfs::CONNECTIONS_QUEUE))
+                .unwrap()
+                .to_u64()
+                .unwrap()
+                < 3
+            {
+                tokio::task::yield_now().await;
+            }
+            let events = connection_events(&fs).await;
+            let [started, http, upgraded, closed] = &events[..] else {
+                panic!("expected exactly four events");
+            };
+            assert_eq!(started.active_count(), 0);
+            assert_eq!(http.kind(), Kind::Connected);
+            assert_eq!(http.service(), Service::Http);
+            assert_eq!(http.active_count(), 1);
+            assert_eq!(upgraded.kind(), Kind::Upgraded);
+            assert_eq!(upgraded.service(), Service::WebSocket);
+            assert_eq!(upgraded.active_count(), 1);
+            assert_eq!(closed.kind(), Kind::Disconnected);
+            assert_eq!(closed.service(), Service::WebSocket);
+            assert_eq!(closed.close_reason(), CloseReason::WebSocketClose);
+            assert_eq!(closed.active_count(), 0);
+            assert_eq!(started.app_start_id(), normfs_time::app_start_id());
+            for event in [http, upgraded, closed] {
+                assert_eq!(event.startup_offset(), started.startup_offset());
+                assert_eq!(event.app_start_id(), started.app_start_id());
+                assert!(event.monotonic_stamp_ns() >= started.monotonic_stamp_ns());
+                assert_eq!(event.connection_id(), http.connection_id());
+                assert_eq!(event.transport(), Transport::Tcp);
+                assert_eq!(event.remote(), remote.to_string());
+                assert_eq!(event.local(), local.to_string());
+                assert!(event.peer_id().is_empty());
+            }
+            fs.close().await.unwrap();
+        })
         .await
         .unwrap();
-
-        let mut cloud = WebSocket::after_handshake(cloud, Role::Server);
-        let frame = cloud.read_frame().await.unwrap();
-        let asset = Asset::get("index.html").unwrap();
-        assert_eq!(frame.opcode, OpCode::Binary);
-        assert!(frame.fin);
-        assert_eq!(frame.payload[0], 1);
-        assert_eq!(&frame.payload[1..], asset.data.as_ref());
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_cloud_reader_slower_than_ten_seconds_still_receives_the_whole_asset() {
-        use tokio::io::AsyncReadExt;
-        let asset = Asset::get("index.html").unwrap();
-        let chunk = asset.data.len() / 20 + 1;
-        let (station, mut cloud) = tokio::io::duplex(chunk);
-        let sent = tokio::spawn(async move {
-            send_embedded_asset(
-                WebSocket::after_handshake(station, Role::Client),
-                "index.html",
-                false,
-            )
-            .await
-        });
-        let mut received = Vec::new();
-        let mut buffer = vec![0; chunk];
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            match cloud.read(&mut buffer).await.unwrap() {
-                0 => break,
-                n => received.extend_from_slice(&buffer[..n]),
-            }
+    #[test]
+    fn deep_links_keep_the_viewer_assets_at_the_site_root() {
+        for (requested, expected) in [
+            ("/connections/", "/connections"),
+            ("/connections/?inspect=1", "/connections?inspect=1"),
+            ("/cloud/", "/cloud"),
+            ("/cloud/?resume=1", "/cloud?resume=1"),
+            ("/cloud-setup/", "/cloud-setup"),
+            ("/cloud-setup/?resume=1", "/cloud-setup?resume=1"),
+        ] {
+            let request = Request::get(requested).body(()).unwrap();
+            let response = embedded_response(&request, &request.uri().path()[1..]).unwrap();
+            assert_eq!(response.status(), hyper::StatusCode::TEMPORARY_REDIRECT);
+            let location = response.headers()[hyper::header::LOCATION]
+                .to_str()
+                .unwrap();
+            assert_eq!(location, expected);
+
+            let request = Request::get(location).body(()).unwrap();
+            let response = embedded_response(&request, &request.uri().path()[1..]).unwrap();
+            assert_eq!(response.status(), hyper::StatusCode::OK);
+            assert_eq!(response.headers()[hyper::header::CONTENT_TYPE], "text/html");
         }
-        sent.await.unwrap().unwrap();
-        let mut cloud = WebSocket::after_handshake(std::io::Cursor::new(received), Role::Server);
-        let frame = cloud.read_frame().await.unwrap();
-        assert_eq!(frame.payload[0], 1);
-        assert_eq!(&frame.payload[1..], asset.data.as_ref());
+        let request = Request::get("//external.example/").body(()).unwrap();
+        let response = embedded_response(&request, "external.example/").unwrap();
+        assert_eq!(response.status(), hyper::StatusCode::NOT_FOUND);
     }
 }

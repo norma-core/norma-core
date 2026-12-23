@@ -16,12 +16,22 @@ enum StationKeyType {
 	SKT_ML_DSA_65   = 2;
 }
 
+// Register Station through POST /exec. The raw 48-byte Mesh ID must equal
+// ncmesh::PublicKey::node_id() for the supplied ML-DSA-65 public key.
+// The Mesh key signs the following bytes in order, without length prefixes.
+//   "norm-cloud.station.register.v4\0" (including the trailing NUL)
+//   key_type (one byte), trx (16 bytes), SHA-256(decoded bearer token),
+//   id (48 bytes), SHA-256(UTF-8 name), SHA-256(encapsulation_key).
+// Over HTTPS, a Mesh-enabled Station supplies its ML-KEM-768 public key.
+// Together with public_key this forms the permanent private invite. The
+// empty key disables Mesh access without affecting HTTPS uploads.
 message RegisterRequest {
-	bytes          id         = 1;
-	string         name       = 2;
-	bytes          public_key = 3;
-	bytes          signature  = 4;
-	StationKeyType key_type   = 5;
+	bytes          id                = 1;
+	string         name              = 2;
+	bytes          public_key        = 3;
+	bytes          signature         = 4;
+	StationKeyType key_type          = 5;
+	bytes          encapsulation_key = 6;
 }
 
 message ServerResponse {
@@ -30,26 +40,20 @@ message ServerResponse {
 	StationResponse station = 11;
 }
 
+// On successful registration viewer_peer_id pins the Cloud Mesh peer
+// authorized to issue Viewer leases to this Station.
 message StationResponse {
-	StationResult result     = 1;
-	StationEntry  registered = 4;
+	StationResult result         = 1;
+	StationEntry  registered     = 4;
+	bytes         viewer_peer_id = 8;
 }
 
+// Registration echoes the Mesh ID and returns /stations/<mesh-id> with
+// the case-sensitive, unpadded base64url ID used in the ncmesh address.
 message StationEntry {
 	bytes  id       = 1;
 	bytes  team_id  = 2;
 	string api_path = 4;
-}
-
-message CloudMessage {
-	OpenConnection open = 1;
-}
-
-message OpenConnection {
-	bytes  id          = 1;
-	bool   read_only   = 2;
-	string asset_path  = 3;
-	bool   accept_gzip = 4;
 }
 
 enum ResponseStatus {

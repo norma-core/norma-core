@@ -158,8 +158,22 @@ async fn stored_models(
         anyhow::Ok(models)
     };
     let (read, models) = tokio::join!(read, replay);
-    read?;
-    models
+    let models = models?;
+    // A volatile run preserves the next queue ID across restarts, even
+    // when no catalogue entries reached a bucket. Republish the built-in
+    // catalogue if there is no history to replay.
+    let persist = normfs.default_persistence();
+    match read {
+        Err(normfs::Error::QueueNotFound | normfs::Error::NotFound)
+            if !persist.wal && !persist.store && models.is_empty() =>
+        {
+            Ok(BTreeMap::new())
+        }
+        result => {
+            result?;
+            Ok(models)
+        }
+    }
 }
 
 /// Called from a subscriber callback; must not block.
@@ -431,6 +445,32 @@ mod tests {
             )
             .unwrap();
         receiver
+    }
+
+    #[tokio::test]
+    async fn republish_after_a_restart_with_only_the_queue_position() {
+        for persist in [Persist::MEMORY, Persist::CLOUD] {
+            let dir = tempfile::tempdir().unwrap();
+            let model = proto::Model {
+                id: "local".into(),
+                ..Default::default()
+            };
+            for run in 0..2 {
+                let settings = NormFsSettings {
+                    live_offload: persist.cloud,
+                    queue_settings: QueueSettings::default().with_default_persist(persist),
+                    ..Default::default()
+                };
+                let fs = NormFS::new(dir.path().to_owned(), settings).await.unwrap();
+                let queue = fs.resolve(MODELS_QUEUE_ID);
+                fs.ensure_queue_exists_for_write(&queue).await.unwrap();
+                record_catalogue(&fs, vec![model.clone()], &queue)
+                    .await
+                    .unwrap();
+                assert_eq!(fs.get_last_id(&queue).unwrap().to_u64(), Ok(run));
+                fs.close().await.unwrap();
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

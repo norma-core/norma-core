@@ -114,11 +114,12 @@ hardware URDFs.
 | `so101-leader` | `base` | `gripperframe` |
 | `so101-pgripper-follower` | `base` | `gripperframe` |
 
-- **Models:** replay `kinematics/models` from its first entry to get the current
-  catalogue. `MET_ADD` adds a model or replaces the one with the same `id`;
-  `MET_REMOVE` removes it. A `Model` holds the selected frames, the ordered joint
-  names, types and limits, and the URDF used to prepare it. At start, Station adds
-  entries only for models that changed, appeared or disappeared since the last run.
+- Replay `kinematics/models` from its first available entry to get the current
+  catalogue. `MET_ADD` adds or replaces a model by `id`. `MET_REMOVE` removes it.
+  Each model includes its frames, joint order, types, limits and URDF. At startup
+  Station records only changes when the catalogue is available. If just the
+  queue position survived a volatile run, Station republishes all models.
+  In that case the first available ID can be greater than zero.
 - **Commands:** a `Command` names a `model_id` and gives `position_m` as three metres
   for the selected tip in the model's base frame. Add a unit `quaternion_xyzw` for
   orientation, or leave it empty for position-only IK. An optional `seed` has one value
@@ -424,13 +425,27 @@ Options:
       --normfs-base-folder <NORMFS_BASE_FOLDER>
           Base folder for normfs storage [default: ./station_data]
       --normfs-persistence-mode <NORMFS_PERSISTENCE_MODE>
-          NormFS persistence mode: durable writes WAL/store files (video and thermal store only); cloud-only sends every queue's pages straight to the configured bucket, or keeps them in memory without one; memory-only keeps every queue in memory (NormFS's own normfs/system aside) and ignores cloud-offload [default: durable] [possible values: durable, cloud-only, memory-only]
+          Durable stores data locally. Cloud-only sends application queues to the bucket when configured and keeps system and connection logs on disk. Memory-only keeps queues in RAM and disables offload [default: durable] [possible values: durable, cloud-only, memory-only]
   -c, --config <CONFIG>
           Path to configuration file [default: station.yaml]
   -t, --tcp [<TCP>]
           Addr to listen for normfs TCP server. If provided without a value, it will listen on 0.0.0.0:8888
       --web [<WEB>]
           Addr to listen for websocket server. If provided without a value, it will listen on 0.0.0.0:8889
+      --mesh [<IP:PORT|PORT>]
+          Serve NormFS queues and the embedded Viewer over Mesh. Defaults to 0.0.0.0:0 and mesh.normacore.dev:443 over UDP and TCP
+      --mesh-listen <IP:PORT>
+          Serve Mesh on this UDP socket without adding default relays
+      --mesh-allow-peer <MESH_ID|*>
+          Restrict Mesh queue and Viewer access to these Mesh IDs (repeatable). By default or with '*', all authenticated peers can read all queues and write application queues
+      --mesh-relay <HOST:PORT>
+          Add a UDP relay for discovery and fallback (repeatable)
+      --mesh-tcp-relay <HOST:PORT>
+          Add a TCP fallback relay (repeatable)
+      --mesh-self-relay <IP:PORT>
+          Run an open UDP relay on a separate socket
+      --no-mesh
+          Disable Mesh for this run, even if configured in station.yaml
       --static-path <STATIC_PATH>
           Local filesystem directory whose contents are served in place of the matching path embedded into this binary at build time (e.g. an override at `<DIR>/devices/elrobot/elrobot_follower.urdf` replaces the baked-in ElRobot URDF). Useful for iterating on any robot's assets (URDFs, meshes, ...) without rebuilding station-viewer and station
   -h, --help
@@ -460,6 +475,138 @@ station \
   --tcp 0.0.0.0:8888 \
   --web 0.0.0.0:8889
 ```
+
+### Direct queue access over Mesh
+
+Mesh is off by default. Pass `--mesh` to serve queues and the embedded Viewer
+using `mesh.normacore.dev:443` for UDP discovery and TCP fallback. Once
+connected, peers exchange addresses over the encrypted session and test
+direct UDP. They switch when the direct path scores better on round-trip
+time and probe loss. The `--web` and `--tcp` listeners are independent.
+
+Station uses ncmesh 0.3.2. When upgrading from 0.2.x, update Station, Cloud,
+clients and relays in the same maintenance window. Older clients may expect
+a peer address in relay discovery replies. Since 0.3.0, peers exchange direct
+addresses inside the encrypted session. Mesh IDs and private invites stay valid.
+
+**By default every authenticated Mesh peer can read all queues and write
+application queues, including commands.** To restrict access to Cockpit,
+choose **Show my Mesh ID** in Cockpit, set `COCKPIT_MESH_ID` to that value
+and start Station.
+
+```sh
+station --mesh --mesh-allow-peer "$COCKPIT_MESH_ID"
+```
+
+For a new device, open Station Viewer and choose **Connections → Invite →
+Copy permanent invite**. Paste the private `ncmesh://` link into Cockpit's
+**Station address** field. Anyone with a copy can pair while Mesh is on,
+including after a restart. The peer allowlist still applies. Any connected
+Viewer, including one opened through Cloud, can request the invite.
+
+Use the shorter `ncmesh://<mesh-id>` from Viewer or the Station log to
+reconnect a paired device. It contains the public 48-byte `mesh_peer_id`
+in base64url and stays stable with the same data directory. NormFS returns
+the ID even when Mesh is off. Viewer then shows the WebSocket endpoint.
+Only a Viewer WebSocket setup with `mesh_share = MSH_INVITE` returns the
+permanent link. Routine setup and connection events omit it.
+
+The same peer policy covers two virtual ports on one encrypted Mesh session.
+Neither port requires a local TCP listener.
+
+| Virtual port | Protocol | Use |
+| --- | --- | --- |
+| 1 (`PORT_NORMFS`) | Framed NormFS | Direct queue access from Cockpit and native clients |
+| 2 (`PORT_WEB`) | HTTP/1.1 | Embedded Viewer files and WebSocket upgrade on `/api` |
+
+On port 2, use `GET` or `HEAD` for `/`, the Viewer routes, logos, and files
+under `/assets/`, `/devices/` and `/libav/`. Send `Accept-Encoding: gzip`
+to request precompressed files. Upgrade `GET /api` to a WebSocket for binary
+NormFS messages. Station accepts up to 16 concurrent web streams, including
+upgraded sockets. Cloud setup routes and `--static-path` overrides are
+available only on the separate `--web` listener.
+
+### Inspect connections
+
+Open **Connections** in Viewer or visit `/connections/`. The counter includes
+Mesh sessions, their service streams, TCP queue clients, HTTP sockets and
+WebSockets. An HTTP upgrade keeps the same connection ID and counts once.
+Expand a row to copy the full peer ID or socket address and inspect the
+inbound path, round-trip time and probe loss when available. Station
+verifies the peer ID. Relays report their own short IDs, so the list can
+be incomplete or inaccurate. Traffic in the other direction can follow a
+different path. During a Mesh key refresh, the active list can show the
+last measured RTT and loss for up to eight seconds while a new probe
+arrives on the same path. A timeout or a known route change clears them.
+
+**Recently disconnected peers** shows the last observed path, time and
+reason when known. Closing one stream leaves its peer online. **Event log**
+shows starts, connections, upgrades, path changes, measurements and
+disconnects. Use **Load older events** to search further back. If a record
+cannot be decoded, Viewer counts it as unreadable and continues through
+the log. This leaves the stored records untouched.
+
+**History** shows the `normfs/connections` event referenced by the selected
+inference frame, starting with the Station startup marker. Frames store a
+queue offset, so several events between frames can share one History
+interval. Use **Event log** to see every event. Frames recorded before
+Station tracked this queue have no connection reference.
+
+Cloud checks reachability with NormFS ping and pong on a single Mesh
+stream on port 1. Viewer assets and WebSockets use port 2.
+
+All authorized queue readers, including Mesh and Cloud clients, can read
+the full IDs and socket addresses in `normfs/connections`. Viewer reads
+`active_count` from the last event for the counter. Opening the list starts
+a subscription at that event's `startup_offset`. Each `CK_STARTED` clears the
+active and recent lists. In durable and cloud-only modes, Station keeps
+the connection log on disk. A clean shutdown flushes pending entries.
+Station writes full pages and flushes the open page every two seconds.
+After a crash the latest events may have been visible in Viewer before
+reaching disk. Reconnect from the new tail to get the recovered startup
+offset. With `--normfs-persistence-mode memory-only`, history ends when
+Station exits.
+
+Use `app_start_id` to line up connection events with other Station queues.
+`local_stamp_ns` gives Unix time. `monotonic_stamp_ns` measures elapsed time
+within the run, even if the wall clock changes. The process start ID counts
+whole seconds, so compare `startup_offset` to distinguish two runs in the
+same connection log that start during the same second.
+
+### Configure Mesh listeners and relays
+
+Use `--mesh 47621` or `--mesh 0.0.0.0:47621` to bind a fixed UDP port.
+Bare `--mesh` uses `mesh.listen` from `station.yaml` if present, otherwise
+`0.0.0.0:0`. For discovery, Cockpit and Station need a reachable relay
+in common or relays that peer with each other. Set `COCKPIT_MESH_RELAY`
+to a private relay's `host:port` to override Cockpit's default. To enable
+Mesh on Station without the public defaults, use
+`--mesh-listen IP:PORT` or a YAML block like this one. Replace the example
+value with the client's Mesh ID.
+
+```yaml
+mesh:
+  listen: "0.0.0.0:47621"
+  allow-peers: ["<client-mesh-id>"]
+  # relays: ["relay.example.org:47610"]
+  # tcp-relays: ["relay.example.org:443"]
+  # self-relay: "127.0.0.1:47620"
+```
+
+- CLI relay flags append to the YAML lists. Specifying any UDP, TCP or
+  self-relay in either place replaces both public defaults for `--mesh`.
+  The self-relay is an open UDP forwarding service on a separate socket.
+  Its clients are independent of queue permissions.
+- A relay hostname can resolve to multiple IPs. Station keeps all answers in
+  memory and checks DNS every 60 seconds. UDP uses the listener's IP family.
+  TCP can use IPv4 and IPv6. Successful lookups retire removed IPs unless
+  another name or a literal still supplies them. A failed or empty lookup
+  keeps the previous set. Direct connections work while DNS is unavailable.
+- CLI listener addresses and the CLI peer list replace the corresponding
+  YAML values. Repeat `--mesh-allow-peer` for multiple clients. An empty YAML
+  list denies everyone. Use `["*"]` alone to allow all authenticated peers.
+- Restart Station to change the configured names or access rules. DNS changes
+  take effect automatically. `--no-mesh` disables the endpoint for one run.
 
 ## 📝 Configuration
 
@@ -562,8 +709,8 @@ time. Each file still opens on a keyframe.
 # Without an available destination, durable mode keeps writing locally and
 # cloud-only mode keeps new records in memory. Cloud-only mode flushes open
 # pages every minute so a sparse queue can upload without filling a 4 MiB page.
-# In cloud-only and memory-only, --max-queue-disk-size applies to NormFS's own
-# normfs/system, the one queue those modes keep on disk.
+# In cloud-only mode, --max-queue-disk-size still limits the system and
+# connection logs. Memory-only keeps both logs in RAM.
 # Memory-only ignores the storage section, including exclusions.
 cloud-offload:
   bucket: "my-robot-data"  # leave empty to use env: AWS_S3_BUCKET
@@ -719,23 +866,41 @@ MIT - See [LICENSE](LICENSE)
 
 ## NormaCore Cloud connection
 
-Open `/cloud/` on Station, enter its name, choose whether to enable workspace
-storage and select **Get pairing code**. On the linked NormaCore Cloud page,
-sign in using any enabled method and enter the ten-character code within ten
-minutes. Review the station ID, requested access and selected workspace, then
-choose **Approve station**. Station checks for approval every five seconds and
-saves its station-scoped credential, including after a Station restart.
-The setup tab can be closed once the code is available. **Cancel and get a new code** drops a code that was denied or can no longer be approved. To release the device, a workspace owner chooses **Unlink station** in its Cloud details. After reconnecting to Cloud and confirming the release, Station clears the old Cloud setting and offers pairing again. The relay starts as soon as setup saves the
-settings. In durable and cloud-only modes, setup also activates the validated
-upload destination for queues that are already running.
+**Requires a matching Cloud backend.** Station uses its Mesh ID for
+registration, pairing, token scope, unlink checks and URLs. Cloud must support
+the registration proof below, migrate or reissue grants for the new IDs
+and open Mesh streams to Station. The previous outbound WebSocket proxy has
+been removed.
 
-For setup using the alternative **Use an email code** option, if Station loses the token response, use **Resume setup**. The station saves the
-original request next to its configuration with private file permissions and
-recovers for up to 23 hours. If recovery expires, check and revoke any token
-issued for that setup in Cloud, then select **Start setup again**.
+### Connect a Station
 
-Station maintains an outbound WebSocket to NormaCore Cloud. Existing installations
-can also configure the same settings directly in YAML:
+Pairing, registration and optional uploads work over HTTPS with Mesh off.
+Station shows a warning in Cloud setup and the registration menu when remote
+access is disabled. Start Station with `--mesh` or set `mesh.listen` in YAML
+for remote Viewer and queue access. If you restrict peers, include the Cloud proxy's
+Mesh ID in the list. For example, to allow both Cloud and Cockpit, run
+
+```sh
+station --mesh --mesh-allow-peer "$CLOUD_MESH_ID" --mesh-allow-peer "$COCKPIT_MESH_ID" --web 127.0.0.1:8889
+```
+
+Open `/cloud` on the local web listener, for example
+[http://127.0.0.1:8889/cloud](http://127.0.0.1:8889/cloud) on the Station itself.
+Enter the Station name, choose whether to enable workspace storage and
+select **Get pairing code**.
+Choose **Review in Cloud** to open the approval page with the code filled in.
+On another device, open the displayed address and enter the ten-character
+code within ten minutes. Verify the Mesh ID, workspace and permissions before choosing
+**Approve station**. Station checks for approval every five seconds while
+the local web server runs. You can close the tab. Pending pairing survives
+a restart with the same configuration, Mesh ID and Cloud origin.
+
+Use **Cancel pairing** to return to setup and request a new code. For email code setup,
+**Resume setup** retries a lost token response using the original request,
+saved privately beside the configuration for up to 23 hours. If recovery
+expires, revoke any token issued for that setup before starting again.
+
+Alternatively, supply a workspace token in YAML.
 
 ```yaml
 cloud:
@@ -746,10 +911,8 @@ cloud:
   exclude: []
 ```
 
-The token needs **Station read-write** permission and must be bound to this
-station’s relay ID. Registration assigns the station
-to the token's team and proves ownership with the station's ML-DSA-65 key;
-keep the station data directory when restarting. Optional `upload: true` also
+The token needs **Station read-write** permission scoped to Station's
+Mesh ID. Keep the Station data directory across restarts. Optional `upload: true` also
 requires the token's **Storage** permission. It uploads through
 `/s/storage/v1/` using that same token, without S3 gateway credentials. Protect
 the local YAML file as a credential. The token is omitted from diagnostic output.
@@ -761,17 +924,24 @@ station uses its configured S3 backend. Cloud and S3 endpoints require HTTPS.
 A trailing slash is added to the S3 base URL when needed.
 Existing local TCP/WebSocket access and legacy S3 configurations keep working.
 
-Saving or releasing the Cloud setting rewrites the YAML file: comments and
-formatting are not kept, and the file becomes readable by its owner only.
-After a release, durable queues that uploaded keep their pending files on disk
+A workspace owner can choose **Unlink station** in Cloud. Station checks
+the issuing Cloud origin every 30 seconds. When Cloud confirms a release
+or a deleted, revoked or expired token for this Mesh ID, Station stops
+registration and uploads using that token. It removes the saved `cloud`
+section so you can pair again. Network failures and permission errors
+preserve the pairing. Local queues, Mesh peers and separately configured
+S3 credentials are independent.
+To revoke a proxy's direct Mesh access, restrict the list and restart Station.
+Saving or releasing Cloud settings rewrites the YAML file with owner-only
+permissions and removes comments and formatting.
+After disconnection, durable queues that uploaded keep their pending files on disk
 beyond the disk target until an upload destination is configured again.
 
 Station checks saved YAML changes every few seconds. Rejected settings are
-checked again after six seconds, then at doubling intervals up to a minute; an
-edit is checked at once. A new
-destination must support create-only writes, reads and listings. Station tests
+checked again after six seconds, then at doubling intervals up to a minute.
+An edit is checked at once. A new destination must support create-only writes, reads and listings. Station tests
 those operations using one empty object per instance and destination. Failed
-checks leave the active upload destination and relay usable. Already attempted
+checks leave the previous upload destination and registration in place. Already attempted
 uploads finish on their original destination, and later files go to the
 replacement. Earlier files may remain at the old destination. Local disk cleanup
 keeps pending files until their remote copies are verified and retains the latest
@@ -784,29 +954,45 @@ finish when their destination is available. Queue exclusions also reload. An
 excluded queue keeps new entries in memory in cloud-only mode and on local disk
 in durable mode. Durable queues that previously allowed uploads can exceed
 their disk target while files are pending. With memory-only persistence, saved
-relay credentials can change live while storage stays in memory.
+Cloud credentials can change live while storage stays in memory.
 
-Other applications connect to `wss://cloud.normacore.dev/stations/<station-id>`
-with `Authorization: Bearer <their saved API token>`. The relay ID is derived from the station’s ML-DSA public key and appears as 64
-lowercase hexadecimal characters in the cloud station list. NormFS still uses
-its existing instance ID for local queues and stored files.
-Client tokens must belong to the same team and have Station read-only or
-read-write permission. These sockets carry the normal binary NormFS protocol;
-cloud rejects write messages on read-only connections. The browser station
-viewer, whose WebSocket API cannot set that header, is opened from the
-station's page in Cloud instead.
+### Cloud registration and remote Viewer
 
-Station reconnects after transport failures with backoff from one to thirty
-seconds. Registration retries reuse the exact signed request and transaction UUID
-for up to 23 hours. After that, Station signs a fresh request and continues retrying.
-Complete registration errors or revoked control access stop
-cloud connection attempts. A valid replacement credential saved in YAML starts a
-new relay connection, and a rejected credential leaves the current connection
-running.
-Losing the control connection closes its data channels. Reconnection does not
-replay NormFS commands, and local station operation continues while cloud is down.
-Use HTTPS outside a trusted local test network; certificate validation is enabled.
+Station sends a protobuf registration to HTTPS `POST /exec`. The ID is the
+raw 48-byte `mesh_peer_id`. Cloud must derive that ID from the supplied
+ML-DSA-65 public key using `ncmesh::PublicKey::node_id()` and verify the
+signature over the exact bytes in [station.proto](../../../../protobufs/cloud/station.proto).
+With Mesh enabled, Station signs the digest of its ML-KEM-768 encapsulation
+key as part of the v4 registration. Cloud uses the registered keys for
+first contact. With Mesh disabled, the digest covers empty input and Cloud
+clears the contact. Pairing and uploads continue over HTTPS.
 
-The cloud client schema in `protobufs/cloud/station.proto` is the consumed subset
-of NormaCore Cloud's public registration and relay contracts. Its field IDs and
-result values come from those contracts; it does not define a second server API.
+Station signs with its Mesh key. NormFS derives separate keys from the same
+root seed for local storage and keeps its instance ID for queues and files.
+
+Cloud must return the same ID and `/stations/<mesh-id>`, using the 64
+case-sensitive base64url characters from the `ncmesh://` address, without
+padding. [onboarding.proto](../../../../protobufs/cloud/onboarding.proto)
+uses the same raw Mesh ID for pairing, release and token grants.
+Transport failures retry with a delay of one to thirty seconds. Retries
+reuse the signed request and transaction UUID for up to 23 hours before
+Station signs a fresh request. The **Registered** status confirms that
+Cloud accepted the registration. Reachability depends on Mesh.
+
+Cloud returns its Mesh ID in `viewer_peer_id` as part of the authenticated
+registration. Station accepts [Viewer leases](../../../../protobufs/cloud/viewer.proto)
+on Mesh port 3 only from that peer, subject to the configured Mesh allowlist.
+Each lease gives one browser a temporary Station address. Revocation, a
+registration change or ten seconds without renewal closes its streams.
+The lease ends after at most 30 minutes.
+
+The browser reaches a Mesh relay over WebRTC or secure WebSockets (WSS).
+Station serves the embedded Viewer on port 2 of the temporary address.
+Live data, camera feeds and commands use NormFS streams on port 1. Cloud
+authenticates workspace members and supplies the connection bootstrap.
+It never forwards Viewer files or queue traffic. Local Viewer and the
+native WebSocket API keep using the regular listeners.
+
+The Connections page shows the permanent Station ID. The **Invite** action
+explicitly requests a permanent pairing link. A peer with that link and
+allowlist access can connect independently of a Cloud session.

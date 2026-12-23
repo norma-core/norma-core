@@ -25,12 +25,28 @@ client, err := station.NewStationClient("192.168.1.100")
 if err != nil {
     return fmt.Errorf("failed to create station client: %w", err)
 }
+defer client.Close()
 ```
 
-The function accepts:
-- **IP address or hostname**: `"192.168.1.100"` or `"localhost"`
-- **IP with port**: `"192.168.1.100:8888"`
-- **Defaults to port 8888** if not specified
+Pass a TCP host with an optional port (default 8888) or the permanent
+`ncmesh://` invite from **Connections → Invite** in Station Viewer.
+Treat the invite as private. `NewStationClient` creates a fresh Mesh identity
+for each call, so each call needs the invite. It discovers Station through
+`mesh.normacore.dev:443` over UDP or TCP and can switch to direct UDP.
+Configure routing outside the address.
+
+For a Station with a peer allow list, pass a persistent
+`*ncmesh.Endpoint` from `github.com/norma-core/ncmesh/src/shared/meshgo` to
+`station.NewMeshClient(ctx, endpoint, address)`. Configure relays on the
+endpoint and allow its Mesh ID on Station. Closing the queue client leaves
+that endpoint open. Supply the permanent invite once, then use
+`client.MeshPeerID().Address()` to reconnect with the same endpoint state.
+For a direct-only connection with a temporary identity, use
+`station.NewMeshClient(ctx, nil, invite, "192.168.1.100:47621")`.
+
+Set `STATION_GO_BINARY` to a built Station executable to run the local TCP,
+direct Mesh, relay and Viewer integration tests with
+`go test ./software/station/shared/station`.
 
 ## Usage Examples
 
