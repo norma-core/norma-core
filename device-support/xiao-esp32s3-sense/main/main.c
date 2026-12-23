@@ -32,13 +32,14 @@
 #include "light.h"
 #endif
 #include "esp_ota_ops.h"
+#include "s3.h"
 #include "secrets.h"
 #ifndef CLOCK_TZ
 #define CLOCK_TZ "UTC0"                  // POSIX: for the clock on the ring
 #endif
 
 static const char *TAG = "station";
-#define ARENA (2816 * 1024)              // the video, the queues of this firmware, and room for 5 more small ones
+#define ARENA (2752 * 1024)              // the video, the queues of this firmware, and room for 4 more small ones
 
 // Memory and card space per queue. A record can be about as large as a page. At a start the last file is read through: 0.6 s per MB.
 // Whatever these say: when the card has less than 256 MB left, the largest queue (the video) loses its oldest file.
@@ -124,6 +125,7 @@ void app_main(void)
     if (!lamp_start(store)) ESP_LOGE(TAG, "no lamp");
 #endif
     if (!servo_start(store, serial)) ESP_LOGE(TAG, "no servo bus");
+    s3_start(store);
     bool web = web_start(cfg.web_port);
     if (!web) ESP_LOGE(TAG, "nothing on port 80");
     if (!mesh_start(7443, cfg.tcp_port, cfg.web_port)) ESP_LOGE(TAG, "no mesh");

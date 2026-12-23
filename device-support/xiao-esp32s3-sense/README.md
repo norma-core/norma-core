@@ -75,11 +75,30 @@ The viewer's Cloud page links the station to a workspace, as in Station: it show
 station registers itself, signed with its mesh key. The token lies in `/cloud.bin` on the card. **The registration gives the cloud the station's
 mesh contact, which is the same as an invite: the cloud can then connect to this station.** That contact cannot be changed yet. Differences:
 
-- No cloud storage: recordings stay on the card. No sign-in by email code, only the pairing code.
+- No cloud storage at NormaCore: recordings stay on the card, or go to your own S3 bucket (below). No sign-in by email code, only the pairing code.
 - Whether the link was removed in the cloud is asked every 5 minutes, not every 30 seconds: each HTTPS request takes 1.5 seconds here.
 - Not yet: the viewer inside the cloud (mesh port 3). From outside, use the invite.
 
 `test/cloud/run.sh` checks it on a PC against a stand-in cloud, `test/cloud/mock.py` and `board.py` do so with a board.
+
+## S3 bucket
+
+`http://<board>/s3` sets it up: endpoint, region, bucket, a folder, access key and secret key. Off until then. Each finished store file is copied once
+(one PUT, one HEAD that checks the size), under the name the real NormFS uses, so a real NormFS with the same key file can read old records from the bucket, and
+`<queue>/001.store` put back as `<queue>/store/001.store` restores a folder. Any S3 service with path-style addresses and signature version 4 should do;
+**tried against a stand-in only (`normfs-lite/test/s3mock.py`), not yet against a real service.**
+
+- **The pictures are not sent.** They are 30 times more data than all the rest together, and the card has no time to read them again.
+- The files are encrypted with `/normfs/.crypto_seed`. **Without a copy of that file nobody can read the bucket.**
+- The keys lie unencrypted in the flash, as the Wi-Fi password does; `GET /api/s3` never shows the secret one. The page itself is plain HTTP: set it up at home.
+  Use a key that may only put and read objects in this one bucket.
+- While the storage does not answer, queues grow over their limits instead of losing files that were not sent. When the card gets full, the largest queue still
+  loses its oldest file.
+- `/normfs/.sent` remembers how far each queue is. After a power cut the last minute is asked for again, not sent again.
+- The recording goes first: sending waits while the pictures are behind. About 75 kB/s with HTTPS; a lamp makes about 15. Needs 45 kB of PSRAM.
+- Nothing is read back from the bucket by the board, and nothing is ever deleted there.
+
+`normfs-lite/test/s3.py` checks it on a PC, with the real NormFS as the reader; `test/s3/board.py` on a board.
 
 ## Wi-Fi
 

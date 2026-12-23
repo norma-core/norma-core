@@ -25,6 +25,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/base64.h"
+#include "s3.h"
 #include "sysinfo.h"
 #ifdef LAMP
 #include "lamp.h"
@@ -160,6 +161,16 @@ static void wifi_json(cJSON *o)
     cJSON_AddStringToObject(w, "ip", s);
     cJSON_AddNumberToObject(w, "rssi", ap.rssi);
 }
+static void s3_numbers(cJSON *u, const struct s3_view *v)
+{
+    cJSON_AddNumberToObject(u, "sent", v->files);
+    cJSON_AddNumberToObject(u, "sentKB", (double)(v->bytes / 1024));
+    cJSON_AddNumberToObject(u, "alreadyThere", v->already);
+    cJSON_AddNumberToObject(u, "waiting", (double)v->left);
+    cJSON_AddNumberToObject(u, "errors", v->errors);
+    cJSON_AddNumberToObject(u, "stackFree", v->stack);
+    cJSON_AddStringToObject(u, "problem", v->problem);
+}
 static void cam_json(cJSON *o)
 {
     struct camera_view v = camera_view();
@@ -208,6 +219,11 @@ static esp_err_t h_status(httpd_req_t *r)
     cJSON_AddNumberToObject(c, "manyKB", (double)(ci.sectors / 2));
     cJSON_AddNumberToObject(c, "manyMs", (double)(ci.many_us / 1000));
     cJSON_AddNumberToObject(c, "slowestMs", ci.slowest_ms);
+    static struct s3_view sv;
+    s3_look(&sv);
+    cJSON *u = cJSON_AddObjectToObject(o, "s3");
+    cJSON_AddBoolToObject(u, "on", sv.on);
+    if (sv.on) s3_numbers(u, &sv);
     cJSON *b = cJSON_AddObjectToObject(o, "boot");
     cJSON_AddStringToObject(b, "reason", web_reset_reason());
     cJSON *a = cJSON_AddObjectToObject(o, "app");
@@ -346,9 +362,6 @@ static esp_err_t h_update(httpd_req_t *r)
     return ESP_OK;
 }
 
-#ifdef LAMP
-// ---- the lamp's REST interface: names and numbers as in hardware/lamp/firmware/esp32-s3, web.cpp
-
 static cJSON *body(httpd_req_t *r)                       // NULL: none, too long or not JSON
 {
     poolAt = 0;
@@ -360,6 +373,90 @@ static cJSON *body(httpd_req_t *r)                       // NULL: none, too long
     }
     return cJSON_ParseWithLength(out, r->content_len);
 }
+// ---- the bucket for the recordings
+static const char s3_page[] =
+    "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>S3 upload</title>"
+    "<style>body{font:16px sans-serif;max-width:560px;margin:2em auto;padding:0 1em}input{width:100%;padding:6px;margin:2px 0 12px;box-sizing:border-box}button{padding:8px 14px;margin:0 6px 6px 0}</style>"
+    "<h1>S3 upload</h1><p>Copies the finished recordings to a bucket: motors, commands, states and system data. The video is not sent.</p>"
+    "<p><b>The files are encrypted. Keep a copy of <code>/normfs/.crypto_seed</code> from the card in a safe place: without it nobody can read them, also you.</b></p>"
+    "<form id=f><label>Endpoint<input name=endpoint placeholder='https://s3.eu-central-1.amazonaws.com' required></label><label>Region<input name=region placeholder='eu-central-1' required></label>"
+    "<label>Bucket<input name=bucket required></label><label>Folder in the bucket (may be empty)<input name=prefix></label>"
+    "<label>Access key<input name=key autocomplete=off required></label><label>Secret key<input name=secret type=password autocomplete=new-password></label>"
+    "<button>Save and switch on</button><button type=button id=o>Switch off</button><button type=button id=d>Forget the keys</button></form><pre id=s></pre><script>"
+    "const q=s=>document.getElementById(s),f=q('f');let first=1;"
+    "async function l(){const j=await(await fetch('/api/s3')).json();if(first){for(const k of['endpoint','region','bucket','prefix','key'])f[k].value=j[k]||'';"
+    "f.secret.placeholder=j.hasSecret?'saved, leave empty to keep it':'';first=0}"
+    "q('s').textContent=j.on?`On. ${j.sent} files sent (${j.sentKB} kB), ${j.waiting} waiting, ${j.errors} errors\\n${j.problem||''}`:'Off'}"
+    "async function p(b){const r=await fetch('/api/s3',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}),j=await r.json();f.secret.value='';if(j.error){q('s').textContent='Not saved: '+j.error;return}first=1;l()}"
+    "f.onsubmit=e=>{e.preventDefault();p({...Object.fromEntries(new FormData(f)),on:true})};q('o').onclick=()=>p({...Object.fromEntries(new FormData(f)),on:false});"
+    "q('d').onclick=()=>p({forget:true});l();setInterval(()=>first||l(),5000)</script>";
+static esp_err_t h_s3_page(httpd_req_t *r) { httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "X-Frame-Options", "DENY"); return httpd_resp_send(r, s3_page, sizeof s3_page - 1); }
+
+static esp_err_t send_own(httpd_req_t *r, const cJSON *o)                // for this board's own pages only, not for every page in the browser
+{
+    if (!cJSON_PrintPreallocated((cJSON *)o, out, TEXT, false)) return httpd_resp_send_500(r);
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_send(r, out, HTTPD_RESP_USE_STRLEN);
+}
+static esp_err_t h_s3(httpd_req_t *r)
+{
+    static struct s3_view v;
+    poolAt = 0;
+    s3_look(&v);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "on", v.on);
+    cJSON_AddStringToObject(o, "endpoint", v.cfg.endpoint);
+    cJSON_AddStringToObject(o, "region", v.cfg.region);
+    cJSON_AddStringToObject(o, "bucket", v.cfg.bucket);
+    cJSON_AddStringToObject(o, "prefix", v.cfg.prefix);
+    cJSON_AddStringToObject(o, "key", v.cfg.access);
+    cJSON_AddBoolToObject(o, "hasSecret", v.cfg.access[0] != 0);
+    s3_numbers(o, &v);
+    return send_own(r, o);
+}
+static bool field(const cJSON *d, const char *name, char *to, size_t cap)
+{
+    const cJSON *v = cJSON_GetObjectItem(d, name);
+    const char *s = cJSON_IsString(v) ? v->valuestring : "";
+    while (*s == ' ') s++;
+    size_t n = strlen(s);
+    while (n > 0 && s[n - 1] == ' ') n--;
+    if (n >= cap) return false;
+    memcpy(to, s, n);
+    to[n] = 0;
+    return true;
+}
+static esp_err_t h_s3_set(httpd_req_t *r)
+{
+    // Another web page in the same browser must not send the recordings elsewhere.
+    char type[40] = "", origin[80] = "", host[64] = "";
+    httpd_req_get_hdr_value_str(r, "Content-Type", type, sizeof type);
+    httpd_req_get_hdr_value_str(r, "Host", host, sizeof host);
+    bool has = httpd_req_get_hdr_value_len(r, "Origin") > 0;
+    if (has) httpd_req_get_hdr_value_str(r, "Origin", origin, sizeof origin);
+    if (strncmp(type, "application/json", 16) != 0 || (has && (strncmp(origin, "http://", 7) != 0 || strcmp(origin + 7, host) != 0))) return httpd_resp_send_err(r, HTTPD_403_FORBIDDEN, "only from this board's own page");
+    static struct nl_s3_config c;
+    cJSON *d = body(r);
+    const char *wrong = !d ? "not JSON" : !field(d, "endpoint", c.endpoint, sizeof c.endpoint) || !field(d, "region", c.region, sizeof c.region) || !field(d, "bucket", c.bucket, sizeof c.bucket) ||
+                        !field(d, "prefix", c.prefix, sizeof c.prefix - 1) || !field(d, "key", c.access, sizeof c.access) || !field(d, "secret", c.secret, sizeof c.secret) ? "one of the fields is too long" : NULL;
+    size_t n = strlen(c.endpoint);
+    if (!wrong && n > 0 && c.endpoint[n - 1] == '/') c.endpoint[n - 1] = 0;
+    if (!wrong) wrong = s3_set(&c, cJSON_IsTrue(cJSON_GetObjectItem(d, "on")), cJSON_IsTrue(cJSON_GetObjectItem(d, "forget")));
+    memset(&c, 0, sizeof c);                             // no copy of the secret stays in the buffers
+    memset(out, 0, r->content_len < TEXT ? r->content_len : TEXT);
+    memset(pool, 0, poolAt);
+    if (!wrong) return h_s3(r);
+    poolAt = 0;
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "error", wrong);
+    httpd_resp_set_status(r, "400 Bad Request");
+    return send_own(r, o);
+}
+
+#ifdef LAMP
+// ---- the lamp's REST interface: names and numbers as in hardware/lamp/firmware/esp32-s3, web.cpp
+
 static void add_colour(cJSON *o, const char *name, struct rgb c)
 {
     char s[8];
@@ -800,6 +897,7 @@ bool web_start(uint16_t station_port)
     if (httpd_start(&s, &c) != ESP_OK) return false;
     const httpd_uri_t u[] = {
         {"/", HTTP_GET, h_root, NULL}, {"/api/status", HTTP_GET, h_status, NULL}, {"/jpg", HTTP_GET, h_jpg, NULL}, {"/api/cam", HTTP_GET, h_cam, NULL}, {"/api/log", HTTP_GET, h_log, NULL},
+        {"/s3", HTTP_GET, h_s3_page, NULL}, {"/api/s3", HTTP_GET, h_s3, NULL}, {"/api/s3", HTTP_POST, h_s3_set, NULL},
         {"/api/cam", HTTP_POST, h_cam, NULL}, {"/files/*", HTTP_PUT, h_put, NULL}, {"/update", HTTP_POST, h_update, NULL},
 #ifdef LAMP
         {"/api/lamp", HTTP_GET, h_lamp, NULL}, {"/api/led", HTTP_POST, h_led, NULL}, {"/api/pose", HTTP_POST, h_pose, NULL}, {"/api/action", HTTP_POST, h_action, NULL},
