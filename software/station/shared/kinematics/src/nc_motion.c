@@ -155,6 +155,35 @@ static int moves(const pair_motion *pair, const double *start, const double *goa
     return 0;
 }
 
+/* The joints between the two links readable and bounded: one predicate, so that the
+ * precondition at the call matches the caller's restatement of it as a whole. */
+/*@ predicate travel_joints{L}(nc_model *m, integer low, integer high) =
+      \forall integer j; low < j <= high ==>
+        \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
+        translation_bounded(&m->joints[j].origin,1e6);
+*/
+/* The first n joints of the model readable and bounded, from its quality and
+ * initialization. It names no link and reads no count, so check_pair carries it from the
+ * iteration head to the call with n fixed there. */
+/*@ predicate joints_ready{L}(nc_model *m, integer n) =
+      \forall integer j; 0 <= j < n ==>
+        \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
+        translation_bounded(&m->joints[j].origin,1e6);
+    lemma joints_ready_from{L}: \forall nc_model *m, integer n;
+      model_quality(m) && \initialized(m->joints+(0..m->count-1)) && n == m->count ==>
+      joints_ready(m,n);
+    lemma travel_joints_within{L}: \forall nc_model *m, integer n, low, high;
+      joints_ready(m,n) && -1 <= low && high < n ==> travel_joints(m,low,high);
+*/
+/* joints_ready in a context of its own, so that the call matches the caller's facts as
+ * written. */
+/*@ ghost
+  /@ requires joints_in: model_quality(m) && \initialized(m->joints+(0..m->count-1));
+     assigns \nothing;
+     ensures joints_out: joints_ready(m,m->count); @/
+  void joints_from(nc_model *m) {
+  }
+*/
 /*@ requires travel_in_1: \valid(pair) && \valid_read(pair->low) && \valid_read(pair->high);
     requires travel_in_2: \initialized(&pair->low) && \initialized(&pair->high) && \initialized(&pair->radius);
     requires travel_in_3: \initialized(&pair->low->link) && \initialized(&pair->high->link);
@@ -163,9 +192,7 @@ static int moves(const pair_motion *pair, const double *start, const double *goa
     requires travel_in_6: -1 <= pair->low->link < pair->high->link < m->count;
     requires travel_in_7: \is_finite(pair->radius) && 0 <= pair->radius <= 5e6;
     requires travel_in_8: translation_bounded(&pair->high->local,1e6);
-    requires travel_in_9: \forall integer j; pair->low->link < j <= pair->high->link ==>
-      \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
-      translation_bounded(&m->joints[j].origin,1e6);
+    requires travel_in_9: travel_joints((nc_model*)m,pair->low->link,pair->high->link);
     requires travel_in_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15));
     requires travel_in_11: \forall integer j; pair->low->link < j <= pair->high->link ==>
       \initialized(start+j) && \initialized(goal+j) && \is_finite(start[j]) &&
@@ -186,6 +213,9 @@ static int moves(const pair_motion *pair, const double *start, const double *goa
 */
 static void bound_travel(const nc_model *m, const double *start, const double *goal,
                          pair_motion *pair) {
+    /*@ assert travel_open_9: \forall integer j; pair->low->link < j <= pair->high->link ==>
+          \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
+          translation_bounded(&m->joints[j].origin,1e6); */
     double origin = 0.0, reach = 0.0, rate = 0.0, drift = 0.0;
     origin = nc_upper_norm(pair->high->local.p);
     reach = nc_upper_add(pair->radius, origin);
@@ -1163,6 +1193,8 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
     requires gap_in_8: \separated(sum,d+(0..2)) && \separated(radius,d+(0..2));
     requires gap_in_9: motion_slot((placed_shape*)low,sum) && motion_slot((placed_shape*)high,sum);
     requires gap_in_10: motion_slot((placed_shape*)low,radius) && motion_slot((placed_shape*)high,radius);
+    requires gap_in_11: keep != 0 ==> joints_ready(m,n) && n <= 16 && \separated(sum,m) &&
+      \separated(radius,m);
     terminates \true; exits \false;
     assigns *sum, *radius;
     ensures pair_gap_status: \result == 0 || \result == 1;
@@ -1180,9 +1212,10 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
     ensures pair_gap_second: motion_placed((placed_shape*)high);
     ensures pair_gap_ready_low: motion_ready((placed_shape*)low);
     ensures pair_gap_ready_high: motion_ready((placed_shape*)high);
+    ensures pair_gap_joints: keep != 0 ==> joints_ready(m,n);
 */
 static int pair_gap(const placed_shape *low, const placed_shape *high, const double d[3],
-                    double *sum, double *radius) {
+                    double *sum, double *radius) /*@ ghost (nc_model *m, unsigned n, int keep) */ {
     int measured = 0;
     measured = nc_pair_projection(low->shape, &low->world, low->allowance, high->shape,
                                   &high->world, high->allowance, d, sum, radius);
@@ -1371,7 +1404,7 @@ static void overlap_turn(overlap_state *s, const placed_shape *from, double leng
 */
 static int overlap_try(const placed_shape *low, const placed_shape *high, overlap_state *s)
 /*@ ghost (double *d) */ {
-    return pair_gap(low, high, s->t, &s->value, &s->radius);
+    return pair_gap(low, high, s->t, &s->value, &s->radius) /*@ ghost (NULL, 0, 0) */;
 }
 
 /*@ requires \valid_read(s) && motion_direction((double*)&s->t[0],4);
@@ -3133,6 +3166,8 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
     requires direction_in_6: motion_output(&walk->low,&walk->direction[0]) &&
       motion_output(&walk->high,&walk->direction[0]);
     requires direction_in_7: motion_apart(&walk->low,d) && motion_apart(&walk->high,d);
+    requires direction_in_8: joints_ready(m,n) && n <= 16 && \separated(walk,m) &&
+      \separated(d+(0..2),m);
     terminates \true; exits \false;
     assigns walk->direction[0..2], d[0..2];
     ensures direction_kept: motion_direction(&walk->direction[0],64);
@@ -3144,8 +3179,10 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
     ensures direction_second: motion_placed(&walk->high);
     ensures direction_ready_low: motion_ready(&walk->low);
     ensures direction_ready_high: motion_ready(&walk->high);
+    ensures direction_joints: joints_ready(m,n);
 */
-static void walk_direction(pair_walk *walk, const double *base, int first, double d[3]) {
+static void walk_direction(pair_walk *walk, const double *base, int first, double d[3])
+/*@ ghost (nc_model *m, unsigned n) */ {
     if (first)
         walk_side(&walk->low, &walk->high, walk->direction);
     if (!walk->contact)
@@ -3453,6 +3490,75 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
   }
 */
 
+/* The cells that joints_ready reads, each apart from a pose or a pair of values that
+ * walk_place writes. Address facts only, so they hold across every write; each is set up in
+ * a context of its own, where the offset arithmetic is the whole goal. */
+/*@ predicate joints_pose_apart(nc_model *m, integer n, nc_pose *q) =
+      (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,q)) &&
+      \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==> \separated(&m->joints[j].origin.p[k],q);
+    predicate joints_pair_apart(nc_model *m, integer n, double *a) =
+      (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,a+(0..1))) &&
+      \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==>
+        \separated(&m->joints[j].origin.p[k],a+(0..1));
+    predicate joints_value_apart(nc_model *m, integer n, double *a) =
+      (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,a)) &&
+      \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==> \separated(&m->joints[j].origin.p[k],a);
+    predicate joints_links_apart(nc_model *m, integer n, nc_pose *q) =
+      (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,q+(0..15))) &&
+      \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==>
+        \separated(&m->joints[j].origin.p[k],q+(0..15));
+    predicate joints_path_apart(nc_model *m, integer n, double *a) =
+      (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,a+(0..15))) &&
+      \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==>
+        \separated(&m->joints[j].origin.p[k],a+(0..15));
+    predicate joints_cells_apart(nc_model *m, integer n, double *a) =
+      (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,a+(0..47))) &&
+      \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==>
+        \separated(&m->joints[j].origin.p[k],a+(0..47));
+*/
+/*@ ghost
+  /@ requires pose_apart_in: \separated(m,q) && n <= 16;
+     assigns \nothing;
+     ensures pose_apart_out: joints_pose_apart(m,n,q); @/
+  void joints_pose_apart_of(nc_model *m, unsigned n, nc_pose *q) {
+  }
+*/
+/*@ ghost
+  /@ requires pair_apart_in: \separated(m,a+(0..1)) && n <= 16;
+     assigns \nothing;
+     ensures pair_apart_out: joints_pair_apart(m,n,a); @/
+  void joints_pair_apart_of(nc_model *m, unsigned n, double *a) {
+  }
+*/
+/*@ ghost
+  /@ requires value_apart_in: \separated(m,a) && n <= 16;
+     assigns \nothing;
+     ensures value_apart_out: joints_value_apart(m,n,a); @/
+  void joints_value_apart_of(nc_model *m, unsigned n, double *a) {
+  }
+*/
+/*@ ghost
+  /@ requires links_apart_in: \separated(m,q+(0..15)) && n <= 16;
+     assigns \nothing;
+     ensures links_apart_out: joints_links_apart(m,n,q); @/
+  void joints_links_apart_of(nc_model *m, unsigned n, nc_pose *q) {
+  }
+*/
+/*@ ghost
+  /@ requires path_apart_in: \separated(m,a+(0..15)) && n <= 16;
+     assigns \nothing;
+     ensures path_apart_out: joints_path_apart(m,n,a); @/
+  void joints_path_apart_of(nc_model *m, unsigned n, double *a) {
+  }
+*/
+/*@ ghost
+  /@ requires cells_apart_in: \separated(m,a+(0..47)) && n <= 16;
+     assigns \nothing;
+     ensures cells_apart_out: joints_cells_apart(m,n,a); @/
+  void joints_cells_apart_of(nc_model *m, unsigned n, double *a) {
+  }
+*/
+
 /* One sample of check_pair's walk: the configuration at walk->s, its link poses and both
  * shapes placed there, with the pose checks that nc_pair_projection needs. Returns 0 when a
  * step fails, which check_pair reports as NC_MOTION_BLOCKED. A helper so that the shapes,
@@ -3494,11 +3600,13 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
     requires place_result: \initialized(&out->samples) && out->samples <= NC_MOTION_MAX_SAMPLES;
     requires place_out_init: \initialized(&out->contacts) && \initialized(&out->release);
     requires place_out_state: walk_out_state(out,s0,c0,rel0,r);
+    requires place_joints_in: joints_ready((nc_model*)m,n) && n <= 16;
     terminates \true; exits \false;
     assigns out->fraction, out->samples, w->links[0..15], w->end,
       ((double *)w->axes)[0..47], ((double *)w->origins)[0..47],
       walk->low.world, walk->low.allowance[0..1], walk->high.world, walk->high.allowance[0..1];
     ensures place_status: \result == 0 || \result == 1;
+    ensures place_joints: joints_ready((nc_model*)m,n);
     ensures place_count: out->samples == \old(out->samples) + (\result == 1 ? 1 : 0) ||
       (\result == 0 && out->samples <= \old(out->samples) + 1);
     ensures place_fraction: \initialized(&out->fraction) && out->fraction == \old(walk->s);
@@ -3533,14 +3641,23 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
 */
 static int walk_place(const nc_model *m, const double *start, const double *goal,
                       nc_ik_workspace *w, pair_walk *walk, nc_motion_result *out)
-/*@ ghost (int first, uint32_t s0, uint32_t c0, double rel0, double r) */ {
+/*@ ghost (int first, uint32_t s0, uint32_t c0, double rel0, double r, unsigned n) */ {
     double q[NC_IK_MAX_DOF];
+    /*@ ghost joints_pose_apart_of((nc_model*)m, n, &walk->low.world);
+        joints_pose_apart_of((nc_model*)m, n, &walk->high.world);
+        joints_pair_apart_of((nc_model*)m, n, walk->low.allowance);
+        joints_pair_apart_of((nc_model*)m, n, walk->high.allowance);
+        joints_links_apart_of((nc_model*)m, n, w->links);
+        joints_pose_apart_of((nc_model*)m, n, &w->end);
+        joints_cells_apart_of((nc_model*)m, n, (double *)w->axes);
+        joints_cells_apart_of((nc_model*)m, n, (double *)w->origins); */
     /*@ assert place_q_apart: \separated(q+(0..15),&walk->low.world) &&
           \separated(q+(0..15),walk->low.allowance+(0..1)) &&
           \separated(q+(0..15),&walk->high.world) &&
           \separated(q+(0..15),walk->high.allowance+(0..1)) &&
           \separated(q+(0..15),walk) && \separated(q+(0..15),out) &&
           \separated(q+(0..15),w) && \separated(q+(0..15),m); */
+    /*@ ghost joints_path_apart_of((nc_model*)m, n, q); */
     /*@ assert place_walk_cells_apart:
           \separated(&walk->contact,&out->fraction) &&
           \separated(&walk->contact,&out->samples) && \separated(&walk->contact,q+(0..15)) &&
@@ -4068,6 +4185,9 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               (\forall integer j; 0 <= j < m->count ==> \initialized(m->joints[j].axis+(0..2))) &&
               motion_model_ready((nc_model*)m) && motion_model_cells((nc_model*)m); */
         /*@ assert call_path: walk_path((nc_model*)m,(double*)start,(double*)goal); */
+        /*@ ghost unsigned jn = m->count; */
+        /*@ ghost joints_from((nc_model*)m); */
+        /*@ assert iter_joints: joints_ready((nc_model*)m,jn) && 1 <= jn <= 16; */
         /*@ assert call_operands: \valid(w) && \valid(out) &&
               \separated(m,w) && \separated(m+(..),&__fc_errno) && \separated(w+(..),&__fc_errno) &&
               \separated(start+(0..15),w) && \separated(goal+(0..15),w) &&
@@ -4105,10 +4225,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               \initialized(&out->release); */
         /*@ assert step_out_iter: walk_out_state(out,s0,c0,rel0,r); */
         /*@ ghost Iter: ; */
-        if (!walk_place(m, start, goal, w, &walk, out) /*@ ghost (first, s0, c0, rel0, r) */)
+        if (!walk_place(m, start, goal, w, &walk, out) /*@ ghost (first, s0, c0, rel0, r, jn) */)
             return NC_MOTION_BLOCKED;
         /*@ assert step_out_place: walk_out_state(out,s0,c0,rel0,r); */
         /*@ assert step_s_place: walk_s_state(&walk); */
+        /*@ assert joints_place: joints_ready((nc_model*)m,jn); */
         /*@ assert place_shape_a: shape_cells((nc_shape*)a,va); */
         /*@ assert place_shape_b: shape_cells((nc_shape*)b,vb); */
         /*@ assert pair_link: (swapped == 0 ==> walk.low.shape == a && walk.high.shape == b &&
@@ -4160,26 +4281,33 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert call_gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
         /*@ assert call_direction_d: \valid(d+(0..2)) && \separated(d+(0..2),&walk) &&
               \separated(d+(0..2),base+(0..8)) && \separated(d+(0..2),&__fc_errno); */
-        walk_direction(&walk, base, first, d);
+        walk_direction(&walk, base, first, d) /*@ ghost ((nc_model*)m, jn) */;
         /*@ ghost direction_flat(d); */
+        /*@ assert joints_direction: joints_ready((nc_model*)m,jn); */
         /*@ assert gap_d: \valid_read(d+(0..2)) && \initialized(d+(0..2)) &&
               \separated(d+(0..2),&__fc_errno) &&
               \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]); */
         /*@ assert gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
         /*@ assert gap_slots: motion_slot(&walk.low,&sum) && motion_slot(&walk.high,&sum) &&
               motion_slot(&walk.low,&radius) && motion_slot(&walk.high,&radius); */
-        if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius))
+        if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius) /*@ ghost ((nc_model*)m, jn, 1) */)
             return NC_MOTION_BLOCKED;
         /*@ assert step_out_gap: walk_out_state(out,s0,c0,rel0,r); */
         /*@ assert step_s_gap: walk_s_state(&walk); */
+        /*@ assert joints_gap: joints_ready((nc_model*)m,jn); */
         if (first) {
+            /*@ ghost joints_value_apart_of((nc_model *)m, jn, &walk.pair.radius); */
             walk.pair.radius = radius;
+            /*@ assert call_travel_joints: joints_ready((nc_model*)m,jn); */
             /*@ assert call_travel_1: \valid(&walk.pair) && \valid_read(walk.pair.low) &&
                   \valid_read(walk.pair.high); */
             /*@ assert call_travel_2: \initialized(&walk.pair.low) &&
                   \initialized(&walk.pair.high) && \initialized(&walk.pair.radius); */
             /*@ assert call_travel_6:
                   -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */
+            /*@ assert call_travel_count: m->count == jn; */
+            /*@ assert call_travel_9: travel_joints((nc_model*)m,walk.pair.low->link,
+                  walk.pair.high->link); */
             /*@ assert call_travel_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15)); */
             /*@ assert call_travel_12: \separated(&walk.pair,m) &&
                   \separated(&walk.pair,walk.pair.low) && \separated(&walk.pair,walk.pair.high) &&
@@ -4191,7 +4319,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
                  * that pair_gap certifies. The inputs are those of the call that gave
                  * least_overlap its value, so the result is the same. The radius depends
                  * only on the shape, so it equals the first measurement. */
-                if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius) ||
+                if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius) /*@ ghost (NULL, 0, 0) */ ||
                     !walk_contact(&walk, base, d, sum, out))
                     return NC_MOTION_BLOCKED;
             }
