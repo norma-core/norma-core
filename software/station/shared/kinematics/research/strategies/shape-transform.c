@@ -1,6 +1,10 @@
 /*@ strategy shape_pose_leaf:
       \prover("alt-ergo","z3",5);
 */
+/* The world-frame copy leaves EqS1 of two loads that a hypothesis already
+ * equates. Unfolded to its fields it is immediate; left whole, the search
+ * runs past five seconds once later lemmas in other files join every goal's
+ * context. */
 /*@ strategy shape_pose_core:
       \prover("alt-ergo",1),
       \tactic("Wp.unfold", \ingoal(IsInit_S1((..))), \children(shape_pose_core)),
@@ -20,6 +24,7 @@
         \param("lemma","pose_translation_slots_initialized"),
         \param("P1",init), \param("P2",alloc), \param("P3",p), \param("P4",slot-9),
         \children(shape_pose_leaf)),
+      \tactic("Wp.unfold", \ingoal(EqS1((..))), \children(shape_pose_leaf)),
       \tactic("Wp.filter", \children(shape_pose_leaf)),
       \prover("alt-ergo","z3",5);
 */

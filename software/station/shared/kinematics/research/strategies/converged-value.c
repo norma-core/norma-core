@@ -313,3 +313,30 @@
         \child("Clause",value_leaf), \child("Assume",value_leaf)),
       value_leaf;
 */
+
+/* A result back at an earlier state of the solver's frame: the frame lemma,
+ * each of its premises from the kept state. */
+/*@ strategy kept_back:
+      \tactic("Wp.lemma", \goal(P_solve_converged_result(fb,sb,ub,m,t,o,r)),
+        \when(P_solve_converged_result(fa,sa,ua,m,t,o,r)),
+        \param("lemma","solve_converged_result_framed"), \param("P1",fb), \param("P2",sb),
+        \param("P3",ub), \param("P4",fa), \param("P5",sa), \param("P6",ua), \param("P7",m),
+        \param("P8",t), \param("P9",o), \param("P10",r),
+        \children(kept_back_premise)),
+      value_leaf;
+*/
+/*@ strategy kept_back_premise:
+      \tactic("Wp.split", \goal(g), \children(kept_back_premise)),
+      \prover("alt-ergo","cvc5","z3",10),
+      \tactic("Wp.unfold", \incontext(h:P_solve_kept((..))), \select(h),
+        \children(kept_back_premise)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_int_frame((..))), \select(h),
+        \children(kept_back_premise)),
+      \tactic("Wp.unfold", \goal(g:P_solve_model_frame((..))), \select(g),
+        \children(kept_back_premise)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_model_frame((..))), \select(h),
+        \children(kept_back_premise)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_options_frame((..))), \select(h),
+        \children(value_leaf)),
+      value_leaf;
+*/
