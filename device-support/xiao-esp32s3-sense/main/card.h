@@ -4,5 +4,5 @@
 // Mounts the card and reads its secret key, or makes one. id: the old instance id, replaced by the one that belongs to the key.
 bool card_open(uint8_t id[32]);
 bool card_start(struct nl_store *store);                 // after card_open and nl_store_init, before the first queue is opened. False: memory only
-struct card_info { bool ok; char name[8]; uint64_t total, available, written, lost; uint32_t errors, slowest_ms, file_ms, find_ms, pack_ms, packed, hits, misses; uint64_t packed_from, packed_to; };
+struct card_info { bool ok; char name[8]; uint64_t total, available, written, lost; uint32_t errors, slowest_ms, file_ms, find_ms, pack_ms, packed, dropped, cleared, hits, misses; uint64_t packed_from, packed_to; };
 struct card_info card_info(void);

@@ -1,28 +1,5 @@
 #include "st_messages.h"
-#include <stdbool.h>
-#include <string.h>
-#include "nl_math.h"
-
-struct w { uint8_t *p; size_t cap, n; bool full; };
-
-static void raw(struct w *w, const void *d, size_t n)
-{
-    if (w->full || n > w->cap - w->n) { w->full = true; return; }
-    memcpy(w->p + w->n, d, n);
-    w->n += n;
-}
-static void varint(struct w *w, uint64_t v)
-{
-    uint8_t b[10];
-    size_t n = 0;
-    do { b[n] = (uint8_t)(v & 127) | (v > 127 ? 128 : 0); v >>= 7; n++; } while (v);
-    raw(w, b, n);
-}
-static void num(struct w *w, uint32_t field, uint64_t v) { if (v) { varint(w, field << 3); varint(w, v); } }
-static void bytes(struct w *w, uint32_t field, const void *d, size_t n) { varint(w, field << 3 | 2); varint(w, n); raw(w, d, n); }
-static void text(struct w *w, uint32_t field, const char *s) { if (s && *s) bytes(w, field, s, strlen(s)); }
-static void id(struct w *w, uint32_t field, uint64_t v) { uint8_t b[8]; nl_id_bytes(v, b); bytes(w, field, b, nl_id_size(v)); }
-static size_t end(const struct w *w) { return w->full ? 0 : w->n; }
+#include "pb.h"
 
 static void stamp(struct w *w, uint32_t field, const struct st_stamp *t)
 {
@@ -102,27 +79,6 @@ size_t st_startup(uint8_t *out, size_t cap, const struct st_stamp *t, const uint
     bytes(&w, 10, uuid, 32);
     text(&w, 11, version);
     return end(&w);
-}
-
-static void real(struct w *w, uint32_t field, float v)
-{
-    if (v == 0) return;
-    varint(w, field << 3 | 5);
-    raw(w, &v, 4);
-}
-// A message inside a message: its length is put in front when it is complete.
-static size_t begin(struct w *w, uint32_t field) { varint(w, field << 3 | 2); return w->n; }
-static void finish(struct w *w, size_t from)
-{
-    if (w->full) return;
-    uint8_t b[10];
-    struct w l = {b, sizeof b, 0, false};
-    size_t len = w->n - from;
-    varint(&l, len);
-    if (l.n > w->cap - w->n) { w->full = true; return; }
-    memmove(w->p + from + l.n, w->p + from, len);
-    memcpy(w->p + from, b, l.n);
-    w->n += l.n;
 }
 
 size_t st_sysinfo(uint8_t *out, size_t cap, const struct st_stamp *t, const struct st_system *y)

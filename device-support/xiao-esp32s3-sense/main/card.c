@@ -14,6 +14,8 @@
 #include "esp_random.h"
 #include "esp_rom_sys.h"
 #include "esp_vfs_fat.h"
+#include "esp_timer.h"
+#include "ff.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
@@ -41,12 +43,35 @@ static bool try_take(void *a) { return xSemaphoreTake(busy, 0); }
 static void give(void *a) { xSemaphoreGive(busy); }
 static uint64_t mono_ms(void) { return clock_mono_ns() / 1000000; }
 
+// The names and sizes in a folder, straight from FAT: through stat every file would cost another way through the folder.
+static int drive = -1;
+static void list(const char *path, void (*seen)(void *arg, const char *name, uint64_t size), void *arg)
+{
+    char p[NL_NAME_MAX + 160];
+    FF_DIR dir;
+    FILINFO f;
+    snprintf(p, sizeof p, "%d:%s", drive, path + 3);     // without "/sd"
+    if (f_opendir(&dir, p) != FR_OK) return;
+    while (f_readdir(&dir, &f) == FR_OK && f.fname[0]) seen(arg, f.fname, f.fsize);
+    f_closedir(&dir);
+}
+
+#define KEEP_FREE (256ull << 20)                         // for the user's own files, and because a full FAT gets slow
+static uint64_t space(void)
+{
+    uint64_t total, available;
+    return esp_vfs_fat_info("/sd", &total, &available) == ESP_OK ? available : UINT64_MAX;
+}
+
 static void card_task(void *arg)
 {
     for (;;) {
-        while (nl_disk_step(arg)) {}
-        uint32_t again = nl_disk_pack(arg);
-        vTaskDelay(pdMS_TO_TICKS(again ? again : 100));       // several pictures per write are quicker than one by one
+        // Not "until nothing is left": with motors there is always something, and nothing would ever be packed.
+        for (int i = 0; i < 8 && nl_disk_step(arg) && disk->behind; i++) {}
+        int64_t since = esp_timer_get_time();
+        uint32_t again;
+        do again = nl_disk_pack(arg); while (again == 5 && esp_timer_get_time() - since < 60000);         // 5: more to do, and nobody reads
+        vTaskDelay(pdMS_TO_TICKS(again ? again : 100));  // several pictures per write are quicker than one by one
     }
 }
 
@@ -71,8 +96,10 @@ static DRESULT disk_ioctl_(BYTE d, BYTE cmd, void *b)
 // Takes the place of ESP-IDF's functions for this card. Without memory for it, those stay: only slower.
 static void cache_start(sdmmc_card_t *card)
 {
-    BYTE drive = ff_diskio_get_pdrv_card(card);
-    if (drive == 0xff || card->csd.sector_size != 512) return;
+    BYTE at = ff_diskio_get_pdrv_card(card);
+    if (at == 0xff) return;
+    drive = at;
+    if (card->csd.sector_size != 512) return;
     cache = (struct sector_cache){.sets = SETS, .read = card_read, .write = card_write, .card = card};
     cache.data = heap_caps_aligned_alloc(64, SETS * SC_WAYS * 512, MALLOC_CAP_SPIRAM);
     cache.line = heap_caps_calloc(SETS * SC_WAYS, sizeof *cache.line, MALLOC_CAP_SPIRAM);
@@ -158,6 +185,8 @@ struct card_info card_info(void)
         info.find_ms = disk->find_ms;
         info.pack_ms = disk->pack_ms;
         info.packed = disk->packed;
+        info.dropped = disk->dropped;
+        info.cleared = disk->cleared;
         info.hits = cache.hits;
         info.misses = cache.misses;
         info.packed_from = disk->packed_from;
@@ -286,8 +315,8 @@ bool card_start(struct nl_store *store)
     if (!io || !disk || !busy) { ESP_LOGE(TAG, "not enough memory"); disk = NULL; return false; }
     struct nl_vault *vault = haveSeed ? vault_start() : NULL;
     if (haveSeed && !vault) ESP_LOGE(TAG, "not enough memory for store files");
-    const struct nl_disk_config c = {.root = ROOT, .io = io, .io_cap = IO, .step_ms = 15, .sync_ms = 1000, .mono_ms = mono_ms, .lock = take,
-                                     .try_lock = try_take, .unlock = give, .vault = vault};
+    const struct nl_disk_config c = {.root = ROOT, .io = io, .io_cap = IO, .step_ms = 15, .sync_ms = 600, .gather_ms = 400, .mono_ms = mono_ms, .lock = take,
+                                     .try_lock = try_take, .unlock = give, .list = drive >= 0 ? list : NULL, .space = space, .keep_free = KEEP_FREE, .vault = vault};
     nl_disk_init(disk, &c, store);
     card_info();                                         // the first count of free space can take seconds: do it now
     ESP_LOGI(TAG, "%s, %llu of %llu MB free", info.name, info.available >> 20, info.total >> 20);

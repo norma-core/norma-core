@@ -22,20 +22,24 @@
 #include "nl_net.h"
 #include "nvs_flash.h"
 #include "secrets.h"
+#include "servo_bus.h"
 #include "st_messages.h"
 #include "state.h"
 #include "sysinfo.h"
 
 static const char *TAG = "station";
-#define ARENA (3072 * 1024)              // the video, and room for 14 more small queues
+#define ARENA (2816 * 1024)              // the video, the queues of this firmware, and room for 5 more small ones
 
 // Memory and card space per queue. A record can be about as large as a page. At a start the last file is read through: 0.6 s per MB.
+// Whatever these say: when the card has less than 256 MB left, the largest queue (the video) loses its oldest file.
 #define MB (1024 * 1024)
 static const struct nl_rule rules[] = {
-    {"usbvideo/", 128 * 1024, 16, 4 * MB, 5800, false},       // memory: 4-6 s of pictures. Card: 23 GB, 13 hours or more. Pictures do not get smaller
-    {"inference-states", 32 * 1024, 4, 2 * MB, 1500, true},     // about 0.1 MB each when packed
-    {"system/", 32 * 1024, 2, 2 * MB, 600, true},
-    {"", 32 * 1024, 2, 2 * MB, 30, true},
+    {"usbvideo/", 128 * 1024, 14, 4 * MB, 32768ull * MB, false},      // memory: 3-5 s of pictures. Card: NormFS's own limit. Pictures do not get smaller
+    {"inference-states", 32 * 1024, 4, 2 * MB, 512 * MB, true},      // a file takes about 0.1 MB when packed
+    {"st3215/rx", 32 * 1024, 4, 2 * MB, 1024 * MB, true},             // every read of every motor
+    {"st3215/inference", 32 * 1024, 4, 2 * MB, 512 * MB, true},      // all motors together, once per round
+    {"system/", 32 * 1024, 2, 2 * MB, 128 * MB, true},
+    {"", 32 * 1024, 2, 2 * MB, 64 * MB, true},
 };
 static struct nl_store *store;
 static struct nl_net *net;
@@ -114,7 +118,7 @@ void app_main(void)
 
     wifi_start();
     if (clock_wall_ns() / 1000000000u < 1700000000u && esp_netif_sntp_sync_wait(pdMS_TO_TICKS(20000)) != ESP_OK) ESP_LOGW(TAG, "no time from the internet yet");
-    app_start_id = clock_wall_ns();
+    app_start_id = clock_wall_ns() / 1000000000u;        // seconds, as in the real station
 
     uint64_t opened = clock_mono_ns();
     state_init(store);
@@ -128,6 +132,7 @@ void app_main(void)
     if (!net || xTaskCreatePinnedToCore(net_task, "net", 10240, NULL, 5, NULL, 1) != pdPASS) { ESP_LOGE(TAG, "no network service"); return; }
     sysinfo_start(store, net, serial);
     camera_start(store, serial);
+    if (!servo_start(store, serial)) ESP_LOGE(TAG, "no servo bus");
     if (!mesh_start(7443, cfg.tcp_port, cfg.web_port)) ESP_LOGE(TAG, "no mesh");
     ESP_LOGI(TAG, "queues opened in %u ms", (unsigned)((clock_mono_ns() - opened) / 1000000));
 
@@ -148,9 +153,12 @@ void app_main(void)
                  (unsigned)c.frames, (unsigned)c.failed, (unsigned)c.last_len, nl_net_peers(net), mesh_state(), ap.rssi,
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024, (unsigned)(lowest / 1024),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+        struct servo_info v = servo_info();
+        if (v.motors) ESP_LOGI(TAG, "servo: %d motors%s, %u requests, %u timeouts, %u errors, %u commands, longest round %u us, stacks %u and %u B free", v.motors, v.echo ? ", echo" : "",
+                               (unsigned)v.requests, (unsigned)v.timeouts, (unsigned)v.errors, (unsigned)v.commands, (unsigned)v.lap_us, (unsigned)v.stack, (unsigned)v.cal_stack);
         struct card_info d = card_info();
-        if (d.ok) ESP_LOGI(TAG, "card: %llu kB written, %llu records lost, %u errors, slowest write %u ms, new file %u ms, search step %u ms, packing step %u ms; %u files packed, %llu -> %llu kB; folders: %u sectors from memory, %u from the card", d.written / 1024, d.lost, (unsigned)d.errors, (unsigned)d.slowest_ms,
+        if (d.ok) ESP_LOGI(TAG, "card: %llu kB written, %llu records lost, %u errors, slowest write %u ms, new file %u ms, search step %u ms, packing step %u ms; %u files packed, %llu -> %llu kB; %u old files deleted, %u of them for free space; folders: %u sectors from memory, %u from the card", d.written / 1024, d.lost, (unsigned)d.errors, (unsigned)d.slowest_ms,
                            (unsigned)d.file_ms, (unsigned)d.find_ms, (unsigned)d.pack_ms,
-                           (unsigned)d.packed, d.packed_from / 1024, d.packed_to / 1024, (unsigned)d.hits, (unsigned)d.misses);
+                           (unsigned)d.packed, d.packed_from / 1024, d.packed_to / 1024, (unsigned)d.dropped, (unsigned)d.cleared, (unsigned)d.hits, (unsigned)d.misses);
     }
 }
