@@ -45,7 +45,7 @@ back, and settings (torque, white balance, look at power-on) stay.
 - LEDs, their first position and direction: `main/light.h`. `CLOCK_TZ` in `secrets.h` sets the clock effect.
 
 `test/lamp/run.sh` checks the motion on a PC, `compare_light.sh` compares the effects with the lamp's own code, and `test/lamp/board.py` checks a board
-with simulated motors (`-DLAMP=1 -DMOTOR_SIM=1`). It runs on a real lamp: camera, card, light, viewer and reading the motors are tried there. The poses "desk" and "far", the gesture "yes" and motors off were tried on the real arm; the yaw, shoulder and roll joints have not moved there yet.
+with simulated motors (`-DLAMP=1 -DMOTOR_SIM=1`). It runs on a real lamp: camera, card, light, viewer and reading the motors are tried there. All five joints were tried on the real arm: the poses "desk", "far" and "rest", the gestures "yes", "no" and "scan", and motors off in "desk".
 
 ## Card
 
