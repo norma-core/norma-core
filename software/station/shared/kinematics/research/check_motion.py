@@ -8,7 +8,7 @@ and motion_interval_parts derives it from the parts) and the contracts of the nc
 nc_collision.c wrappers listed in FUNCTIONS. It relies on the contract of nc_fk,
 whose proof is recorded in fk-proof-scope.json and is not replayed here.
 nc_motion_check itself is not proved, nor are check_pair and walk_place: --check-pair-sampling
-replays the property groups of those two and lists the open ones.
+replays the property groups of those two; none of the stated properties is open.
 """
 
 import argparse
@@ -103,6 +103,7 @@ FUNCTIONS = {
     "joints_pair_apart_of": MOTION,
     "joints_value_apart_of": MOTION,
     "path_cells_apart_of": MOTION,
+    "shape_init_of": MOTION,
     "joints_links_apart_of": MOTION,
     "joints_path_apart_of": MOTION,
     "joints_cells_apart_of": MOTION,
@@ -117,13 +118,13 @@ LEMMA_BLOCK = "/*@ axiomatic SampleValue {"
 # check_pair is not proved as a whole, and neither is walk_place, the phase helper that
 # takes one sample and places the pair: these runs, each on its own property list, are the
 # evidence for the properties they name, and OPEN lists the ones that are stated but not
-# proved. check_pair_head and check_pair_frame hold the facts of check_pair before and
+# proved, none at present. check_pair_head and check_pair_frame hold the facts of check_pair before and
 # around the walk_place call, check_pair_shape_a and check_pair_shape_b the frame of each
 # shape's cells across that call (about 20 minutes each; one run of both held twice the proof
 # tree and reached the 6 GB cap when the machine was shared). The walk_place groups hold the asserts of the
 # sample and the placements, split so that each run stays under about 4.5 GB, the walk group
 # carries the walk state across the same calls, and walk_place_ensures its postconditions,
-# which rest on its preconditions, some of which are open at the call in check_pair.
+# which rest on its preconditions, proved at the call in check_pair by check_pair_calls.
 CHECK_PAIR_SAMPLING = {
     "check_pair_head": (
         "check_pair",
@@ -439,6 +440,22 @@ CHECK_PAIR_SAMPLING.update(
                 "travel_in_8",
             ),
         ),
+        "check_pair_quality": (
+            "check_pair",
+            ("call_model_quality",),
+        ),
+        "check_pair_cells": (
+            "check_pair",
+            ("iter_shape_init", "shape_cells_in", "call_shapes"),
+        ),
+        "check_pair_operand_a": (
+            "check_pair",
+            ("call_shape_a",),
+        ),
+        "check_pair_operand_b": (
+            "check_pair",
+            ("call_shape_b",),
+        ),
         "check_pair_path": (
             "check_pair",
             (
@@ -476,36 +493,73 @@ DEPTH = {
     "check_pair_joints": 400,
     "check_pair_path": 400,
     "check_pair_shape": 400,
+    "check_pair_quality": 400,
+    "check_pair_cells": 400,
+    "check_pair_operand_a": 400,
+    "check_pair_operand_b": 400,
 }
 # The run time limit of a group whose replay takes longer than the hour the others are allowed.
-GROUP_LIMITS = {"check_pair_path": 7200}
-# Stated in check_pair and not proved. The walk_place call preconditions are restated as
-# asserts at the iteration head (call_*), and the check_pair_calls group proves the call
-# preconditions from them, so the following are proved only assuming the open ones:
-# place_model rests on call_model_quality, place_shapes on call_shape_a, call_shape_b and
-# call_shapes. The result fields are carried as walk_out_state from step to step of an
-# iteration (check_pair_result). Of bound_travel's call preconditions, check_pair_travel
-# proves those that hold by addresses and values and the pair's initialization, which
-# walk_shape_init carries; the ones on initialization and bounds of the model, the shapes and
-# the path are open.
-OPEN = {
-    "check_pair": (
-        "call_model_quality",
-        "call_shape_a",
-        "call_shape_b",
-        "call_shapes",
-    ),
+GROUP_LIMITS = {
+    "check_pair_path": 7200,
+    "check_pair_operand_a": 7200,
+    "check_pair_operand_b": 7200,
 }
+# Stated in check_pair and not proved: nothing. The walk_place call preconditions are
+# restated as asserts at the iteration head (call_*), and the check_pair_calls group proves
+# the call preconditions from them. The head asserts on the model and the shapes are proved
+# by check_pair_quality (the model's quality, by motion_model_quality_kept),
+# check_pair_cells (the shapes' cells initialized, read down to the function's entry, and
+# the pair's shapes from a and b) and check_pair_operand_a and check_pair_operand_b (each
+# shape's operand facts; about an hour each). The result fields are carried as
+# walk_out_state from step to step of an iteration (check_pair_result). bound_travel's call
+# preconditions are proved by check_pair_travel, check_pair_joints, check_pair_path and
+# check_pair_shape.
+OPEN = {}
 # The proved properties of the groups that rest on an open one, by the open property.
-ASSUMING_OPEN = {
-    "call_model_quality": ("place_model",),
-    "call_shape_a": ("place_shapes",),
-    "call_shape_b": ("place_shapes",),
-    "call_shapes": ("place_shapes",),
-}
+ASSUMING_OPEN = {}
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
 CONTROLS = {
+    "shape_whole_from_kind": (
+        MOTION_SOURCE,
+        MOTION,
+        "shape_init_of",
+        "shape_whole_out",
+        "  /@ requires shape_cells_in: shape_fields_init(s);\n",
+        "  /@ requires shape_cells_in: \\initialized(&s->kind);\n",
+    ),
+    "shape_whole_uncalled": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_shape_a",
+        "        /*@ ghost shape_init_of((nc_shape *)a); */\n",
+        "",
+    ),
+    "shape_cells_next_shape": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "iter_shape_init",
+        "              shape_fields_init((nc_shape*)b); */\n",
+        "              shape_fields_init((nc_shape*)b+1); */\n",
+    ),
+    "shapes_link_gap": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_shapes",
+        "        /*@ assert call_shapes: walk.low.shape->link < walk.high.shape->link &&\n",
+        "        /*@ assert call_shapes: walk.low.shape->link + 1 < walk.high.shape->link &&\n",
+    ),
+    "quality_count_tighter": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_model_quality",
+        "        /*@ assert call_model_quality: 1 <= m->count <= 16 && model_quality((nc_model*)m); */\n",
+        "        /*@ assert call_model_quality: 1 <= m->count <= 15 && model_quality((nc_model*)m); */\n",
+    ),
     "model_quality_without_tip": (
         MOTION_SOURCE,
         PAIR,
@@ -1429,6 +1483,19 @@ def run(
             f"lemma_{name}" for name in properties
         )
     proved = sum(row["passed"] and row["verdict"] == "valid" for row in rows)
+    # WP prints a goal's line once its search is over, so a goal reported unproved in the
+    # log stays unproved however the run ends.
+    reported = 0
+    if function and len(properties) == 1:
+        line = re.compile(
+            r"^\[wp\] \[(?:Unknown|Timeout|Failed)\] typed_"
+            + re.escape(function)
+            + r"_\w+?_"
+            + re.escape(properties[0])
+            + r"(?:_part\d+)?(?: |$)",
+            re.MULTILINE,
+        )
+        reported = len(line.findall(log.read_text(errors="replace")))
     return {
         "passed": code == 0 and bool(rows) and selected and proved == len(rows),
         "exit_code": code,
@@ -1437,6 +1504,7 @@ def run(
         "selected": bool(rows) and selected,
         "goals": len(rows),
         "proved": proved,
+        "reported_unproved": reported,
         "unproved": [row["goal"] for row in rows if row["verdict"] != "valid"],
         "command": command,
         "log_sha256": sha256(log),
@@ -1445,13 +1513,16 @@ def run(
 
 # Controls of the properties whose strategies need the deeper search: time limit and depth.
 CONTROL_LIMITS = {
-    "place_joints_tighter": (5400, 400),
+    "place_joints_tighter": (1800, 400),
     "gap_joints_tighter": (5400, 40),
     "direction_joints_tighter": (5400, 40),
-    "store_joints_unseparated": (1800, 400),
+    "store_joints_unseparated": (7200, 400),
     "path_release_unseparated": (7200, 400),
     "shape_local_unrequired": (7200, 400),
     "travel_local_next_shape": (5400, 400),
+    "shape_whole_uncalled": (7200, 400),
+    "shape_cells_next_shape": (5400, 400),
+    "quality_count_tighter": (3600, 400),
 }
 
 
@@ -1504,9 +1575,20 @@ def run_controls(args, build, sources, names):
             and result["selected"]
             and result["proved"] < result["goals"]
         )
-        # A run without verdicts neither rejects nor accepts the mutant: it fails the gate
-        # under its own name, with the reason.
-        if result["rejected"]:
+        # A run that was stopped rejects the mutant only if WP had already reported one of
+        # the property's goals unproved; otherwise it neither rejects nor accepts it, and
+        # fails the gate under its own name, with the reason.
+        if not result["rejected"] and result["outcome"] != "completed":
+            if result["selected"] or not result["goals"]:
+                result["rejected"] = result["reported_unproved"] > 0
+            if result["rejected"]:
+                result["stopped"] = result["outcome"]
+        if result.get("stopped"):
+            result["verdict"] = (
+                f"rejected: {result['reported_unproved']} goals reported unproved before "
+                f"the run ended ({result['stopped']})"
+            )
+        elif result["rejected"]:
             result["verdict"] = "rejected"
         elif result["outcome"] == "completed":
             result["verdict"] = "ACCEPTED"
@@ -1549,7 +1631,7 @@ def check_pair_sampling(args, build, sources, inputs, before):
     report = {
         "passed": passed,
         "scope": "check_pair and walk_place groups only; neither check_pair nor walk_place "
-        "is proved as a whole, and the properties under open are stated but not proved",
+        "is proved as a whole; the properties under open, if any, are stated but not proved",
         "whole_motion_proof": False,
         "check_pair_proved": False,
         "walk_place_proved": False,
