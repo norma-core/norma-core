@@ -102,6 +102,7 @@ FUNCTIONS = {
     "joints_pose_apart_of": MOTION,
     "joints_pair_apart_of": MOTION,
     "joints_value_apart_of": MOTION,
+    "path_cells_apart_of": MOTION,
     "joints_links_apart_of": MOTION,
     "joints_path_apart_of": MOTION,
     "joints_cells_apart_of": MOTION,
@@ -427,6 +428,16 @@ CHECK_PAIR_SAMPLING.update(
                 "path_apart_in",
             ),
         ),
+        "check_pair_path": (
+            "check_pair",
+            (
+                "iter_path",
+                "path_cells_in",
+                "call_travel_path",
+                "call_travel_11",
+                "travel_in_11",
+            ),
+        ),
         "check_pair_joints": (
             "check_pair",
             (
@@ -449,7 +460,9 @@ CHECK_PAIR_SAMPLING.update(
         ),
     }
 )
-DEPTH = {"walk_place_joints": 400, "check_pair_joints": 400}
+DEPTH = {"walk_place_joints": 400, "check_pair_joints": 400, "check_pair_path": 400}
+# The run time limit of a group whose replay takes longer than the hour the others are allowed.
+GROUP_LIMITS = {"check_pair_path": 7200}
 # Stated in check_pair and not proved. The walk_place call preconditions are restated as
 # asserts at the iteration head (call_*), and the check_pair_calls group proves the call
 # preconditions from them, so the following are proved only assuming the open ones:
@@ -468,7 +481,6 @@ OPEN = {
         "travel_in_3",
         "travel_in_4",
         "travel_in_8",
-        "travel_in_11",
     ),
 }
 # The proved properties of the groups that rest on an open one, by the open property.
@@ -695,29 +707,29 @@ CONTROLS = {
         "      joints_ready(m,n) && -1 <= low && high < n ==> travel_joints(m,low,high);\n",
         "      joints_ready(m,n) && -1 <= low && high <= n ==> travel_joints(m,low,high);\n",
     ),
-    "place_joints_wider": (
+    "place_joints_tighter": (
         MOTION_SOURCE,
         PAIR,
         "walk_place",
         "place_joints",
         "    ensures place_joints: joints_ready((nc_model*)m,n);\n",
-        "    ensures place_joints: joints_ready((nc_model*)m,n+1);\n",
+        "    ensures place_joints: joints_ready((nc_model*)m,n) && n <= 15;\n",
     ),
-    "gap_joints_unkept": (
+    "gap_joints_tighter": (
         MOTION_SOURCE,
         MOTION,
         "pair_gap",
         "pair_gap_joints",
         "    ensures pair_gap_joints: keep != 0 ==> joints_ready(m,n);\n",
-        "    ensures pair_gap_joints: joints_ready(m,n);\n",
+        "    ensures pair_gap_joints: keep != 0 ==> joints_ready(m,n) && n <= 15;\n",
     ),
-    "direction_joints_wider": (
+    "direction_joints_tighter": (
         MOTION_SOURCE,
         WALK,
         "walk_direction",
         "direction_joints",
         "    ensures direction_joints: joints_ready(m,n);\n",
-        "    ensures direction_joints: joints_ready(m,n+1);\n",
+        "    ensures direction_joints: joints_ready(m,n) && n <= 15;\n",
     ),
     "store_joints_unseparated": (
         MOTION_SOURCE,
@@ -734,6 +746,38 @@ CONTROLS = {
         "joints_out",
         "     ensures joints_out: joints_ready(m,m->count); @/\n",
         "     ensures joints_out: joints_ready(m,m->count+1); @/\n",
+    ),
+    "path_cells_unrequired": (
+        MOTION_SOURCE,
+        MOTION,
+        "path_cells_apart_of",
+        "path_cells_out",
+        "  /@ requires path_cells_in: \\separated(s+(0..15),a) && \\separated(g+(0..15),a);\n",
+        "  /@ requires path_cells_in: \\separated(s+(0..15),a);\n",
+    ),
+    "iter_path_wider": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "iter_path",
+        "        /*@ assert iter_path: path_ready((double*)start,(double*)goal,jn); */\n",
+        "        /*@ assert iter_path: path_ready((double*)start,(double*)goal,jn+1); */\n",
+    ),
+    "path_release_unseparated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_travel_path",
+        "            /*@ ghost path_cells_apart_of((double *)start, (double *)goal, &out->release); */\n",
+        "",
+    ),
+    "travel_path_past_link": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_travel_11",
+        "                  walk.pair.low->link < j <= walk.pair.high->link ==>\n",
+        "                  walk.pair.low->link < j <= walk.pair.high->link + 1 ==>\n",
     ),
     "value_apart_unrequired": (
         MOTION_SOURCE,
@@ -1372,10 +1416,11 @@ def run(
 
 # Controls of the properties whose strategies need the deeper search: time limit and depth.
 CONTROL_LIMITS = {
-    "place_joints_wider": (5400, 400),
-    "gap_joints_unkept": (5400, 40),
-    "direction_joints_wider": (5400, 40),
+    "place_joints_tighter": (5400, 400),
+    "gap_joints_tighter": (5400, 40),
+    "direction_joints_tighter": (5400, 40),
     "store_joints_unseparated": (1800, 400),
+    "path_release_unseparated": (7200, 400),
 }
 
 
@@ -1456,7 +1501,7 @@ def check_pair_sampling(args, build, sources, inputs, before):
             sources,
             PAIR,
             *CHECK_PAIR_SAMPLING[name],
-            timeout=3600,
+            timeout=GROUP_LIMITS.get(name, 3600),
             depth=DEPTH.get(name, 40),
         )
         print(

@@ -1686,7 +1686,8 @@
       \tactic("Wp.filter", \children(call_leaf));
 */
 /*@ proof joints_call: iter_joints, call_travel_9, direction_in_8, gap_in_11, pose_apart_in,
-      pair_apart_in, links_apart_in, cells_apart_in, path_apart_in, value_apart_in; */
+      pair_apart_in, links_apart_in, cells_apart_in, path_apart_in, value_apart_in,
+      path_cells_in; */
 /*@ proof call_leaf: joints_out; */
 /* walk_direction and pair_gap keep joints_ready across their writes, all apart from the
  * model: opened on both sides, each read peeled off the stores and havocs, then the provers
@@ -1909,6 +1910,87 @@
       \prover("alt-ergo","cvc5",60);
 */
 /*@ proof joints_store: call_travel_joints; */
+/* The path cells at the iteration's head, from walk_path: both opened. */
+/*@ strategy path_open:
+      \tactic("Wp.unfold", \incontext(h:P_walk_path((..))), \select(h), \children(path_open)),
+      \tactic("Wp.unfold", \goal(g:P_path_ready((..))), \select(g), \children(path_open)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",60),
+      \tactic("Wp.filter", \children(call_leaf));
+*/
+/*@ proof path_open: iter_path; */
+/* The path cells at bound_travel's call: neither array is written in the iteration, so each
+ * read is peeled off the calls' havocs and the radius store, with the unrelated facts of the
+ * context cleared as for joints_store. */
+/*@ strategy path_hop:
+      \tactic("Wp.clear", \incontext(h:P_motion_direction((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_vertices_walk_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_out_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_fk_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_ready((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_placed((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_shape((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_out_state((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_slot((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_fields_walk_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_phase((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_pose_quality((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_world_cells((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_s_state((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_path((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_cover((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_cells((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_shape_parameters_valid((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_scene_local_pose((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_sample_placement((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_projection_value_certificate((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_value_kept((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_layout_kept((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_kept((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_output((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_out_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_ready((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_cells((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_inputs_kept((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_fk_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_model_quality((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_fk_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_fields_kept((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_base_cells((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_walk_base((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_sample_trace((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_sample_model((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_path_kept((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_walk_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_kept((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_fk_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_links_walk_apart((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_motion_anchors((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_joints_ready((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.unfold", \goal(g:P_path_ready((..))), \select(g), \children(path_hop)),
+      \tactic("Wp.unfold", \incontext(h:P_path_ready((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.split", \goal(a && b), \children(path_hop)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(path_hop)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(path_hop)),
+      \prover("alt-ergo",2),
+      \prover("cvc5",20),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof path_hop: call_travel_path; */
+/* The path values over the pair's links: instances of path_ready. */
+/*@ strategy path_call:
+      \tactic("Wp.unfold", \incontext(h:P_path_ready((..))), \select(h), \children(path_call)),
+      \prover("alt-ergo","cvc5",10),
+      \tactic("Wp.filter", \children(call_leaf));
+*/
+/*@ proof path_call: call_travel_11; */
 /* The joint cells apart from a pose or a pair of values, from the model's separation from
  * it: the offset arithmetic, in a context of its own. */
 /*@ strategy joints_apart_open:
@@ -1929,4 +2011,4 @@
       \prover("alt-ergo","cvc5",60);
 */
 /*@ proof joints_apart_open: pose_apart_out, pair_apart_out, links_apart_out, cells_apart_out,
-      path_apart_out, value_apart_out; */
+      path_apart_out, value_apart_out, path_cells_out; */

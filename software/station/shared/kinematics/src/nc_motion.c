@@ -165,7 +165,11 @@ static int moves(const pair_motion *pair, const double *start, const double *goa
 /* The first n joints of the model readable and bounded, from its quality and
  * initialization. It names no link and reads no count, so check_pair carries it from the
  * iteration head to the call with n fixed there. */
-/*@ predicate joints_ready{L}(nc_model *m, integer n) =
+/*@ predicate path_ready{L}(double *s, double *g, integer n) =
+      \forall integer j; 0 <= j < n ==>
+        \initialized(s+j) && \initialized(g+j) && \is_finite(s[j]) && \is_finite(g[j]) &&
+        -1e6 <= s[j] <= 1e6 && -1e6 <= g[j] <= 1e6;
+    predicate joints_ready{L}(nc_model *m, integer n) =
       \initialized(&m->count) &&
       \forall integer j; 0 <= j < n ==>
         \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
@@ -3546,6 +3550,15 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
   void joints_value_apart_of(nc_model *m, unsigned n, double *a) {
   }
 */
+/* The path cells apart from one written value, from the arrays' separation from it. */
+/*@ ghost
+  /@ requires path_cells_in: \separated(s+(0..15),a) && \separated(g+(0..15),a);
+     assigns \nothing;
+     ensures path_cells_out: \forall integer j; 0 <= j < 16 ==>
+       \separated(s+j,a) && \separated(g+j,a); @/
+  void path_cells_apart_of(double *s, double *g, double *a) {
+  }
+*/
 /*@ ghost
   /@ requires links_apart_in: \separated(m,q+(0..15)) && n <= 16;
      assigns \nothing;
@@ -4197,6 +4210,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ ghost unsigned jn = m->count; */
         /*@ ghost joints_from((nc_model*)m); */
         /*@ assert iter_joints: joints_ready((nc_model*)m,jn) && 1 <= jn <= 16; */
+        /*@ assert iter_path: path_ready((double*)start,(double*)goal,jn); */
         /*@ assert call_operands: \valid(w) && \valid(out) &&
               \separated(m,w) && \separated(m+(..),&__fc_errno) && \separated(w+(..),&__fc_errno) &&
               \separated(start+(0..15),w) && \separated(goal+(0..15),w) &&
@@ -4306,6 +4320,8 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert joints_gap: joints_ready((nc_model*)m,jn); */
         if (first) {
             /*@ ghost joints_value_apart_of((nc_model *)m, jn, &walk.pair.radius); */
+            /*@ ghost path_cells_apart_of((double *)start, (double *)goal, &out->fraction); */
+            /*@ ghost path_cells_apart_of((double *)start, (double *)goal, &out->release); */
             walk.pair.radius = radius;
             /*@ assert call_travel_joints: joints_ready((nc_model*)m,jn); */
             /*@ assert call_travel_1: \valid(&walk.pair) && \valid_read(walk.pair.low) &&
@@ -4318,6 +4334,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             /*@ assert call_travel_5: \valid_read(m) && \initialized(&m->count) && m->count <= 16; */
             /*@ assert call_travel_9: travel_joints((nc_model*)m,walk.pair.low->link,
                   walk.pair.high->link); */
+            /*@ assert call_travel_path: path_ready((double*)start,(double*)goal,jn); */
+            /*@ assert call_travel_11: \forall integer j;
+                  walk.pair.low->link < j <= walk.pair.high->link ==>
+                  \initialized(start+j) && \initialized(goal+j) && \is_finite(start[j]) &&
+                  \is_finite(goal[j]) && -1e6 <= start[j] <= 1e6 && -1e6 <= goal[j] <= 1e6; */
             /*@ assert call_travel_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15)); */
             /*@ assert call_travel_12: \separated(&walk.pair,m) &&
                   \separated(&walk.pair,walk.pair.low) && \separated(&walk.pair,walk.pair.high) &&
