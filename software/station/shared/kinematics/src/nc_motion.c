@@ -166,11 +166,13 @@ static int moves(const pair_motion *pair, const double *start, const double *goa
  * initialization. It names no link and reads no count, so check_pair carries it from the
  * iteration head to the call with n fixed there. */
 /*@ predicate joints_ready{L}(nc_model *m, integer n) =
+      \initialized(&m->count) &&
       \forall integer j; 0 <= j < n ==>
         \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
         translation_bounded(&m->joints[j].origin,1e6);
     lemma joints_ready_from{L}: \forall nc_model *m, integer n;
-      model_quality(m) && \initialized(m->joints+(0..m->count-1)) && n == m->count ==>
+      model_quality(m) && \initialized(&m->count) &&
+      \initialized(m->joints+(0..m->count-1)) && n == m->count ==>
       joints_ready(m,n);
     lemma travel_joints_within{L}: \forall nc_model *m, integer n, low, high;
       joints_ready(m,n) && -1 <= low && high < n ==> travel_joints(m,low,high);
@@ -178,7 +180,8 @@ static int moves(const pair_motion *pair, const double *start, const double *goa
 /* joints_ready in a context of its own, so that the call matches the caller's facts as
  * written. */
 /*@ ghost
-  /@ requires joints_in: model_quality(m) && \initialized(m->joints+(0..m->count-1));
+  /@ requires joints_in: model_quality(m) && \initialized(&m->count) &&
+       \initialized(m->joints+(0..m->count-1));
      assigns \nothing;
      ensures joints_out: joints_ready(m,m->count); @/
   void joints_from(nc_model *m) {
@@ -3494,24 +3497,30 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
  * walk_place writes. Address facts only, so they hold across every write; each is set up in
  * a context of its own, where the offset arithmetic is the whole goal. */
 /*@ predicate joints_pose_apart(nc_model *m, integer n, nc_pose *q) =
+      \separated(&m->count,q) &&
       (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,q)) &&
       \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==> \separated(&m->joints[j].origin.p[k],q);
     predicate joints_pair_apart(nc_model *m, integer n, double *a) =
+      \separated(&m->count,a+(0..1)) &&
       (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,a+(0..1))) &&
       \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==>
         \separated(&m->joints[j].origin.p[k],a+(0..1));
     predicate joints_value_apart(nc_model *m, integer n, double *a) =
+      \separated(&m->count,a) &&
       (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,a)) &&
       \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==> \separated(&m->joints[j].origin.p[k],a);
     predicate joints_links_apart(nc_model *m, integer n, nc_pose *q) =
+      \separated(&m->count,q+(0..15)) &&
       (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,q+(0..15))) &&
       \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==>
         \separated(&m->joints[j].origin.p[k],q+(0..15));
     predicate joints_path_apart(nc_model *m, integer n, double *a) =
+      \separated(&m->count,a+(0..15)) &&
       (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,a+(0..15))) &&
       \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==>
         \separated(&m->joints[j].origin.p[k],a+(0..15));
     predicate joints_cells_apart(nc_model *m, integer n, double *a) =
+      \separated(&m->count,a+(0..47)) &&
       (\forall integer j; 0 <= j < n ==> \separated(&m->joints[j].kind,a+(0..47))) &&
       \forall integer j, k; 0 <= j < n && 0 <= k < 3 ==>
         \separated(&m->joints[j].origin.p[k],a+(0..47));
@@ -4306,6 +4315,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             /*@ assert call_travel_6:
                   -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */
             /*@ assert call_travel_count: m->count == jn; */
+            /*@ assert call_travel_5: \valid_read(m) && \initialized(&m->count) && m->count <= 16; */
             /*@ assert call_travel_9: travel_joints((nc_model*)m,walk.pair.low->link,
                   walk.pair.high->link); */
             /*@ assert call_travel_10: \valid_read(start+(0..15)) && \valid_read(goal+(0..15)); */
