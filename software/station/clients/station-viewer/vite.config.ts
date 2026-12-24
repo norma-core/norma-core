@@ -55,9 +55,21 @@ function resolveGitHash(): string {
 const stationVersion = `${resolveWorkspaceVersion()} (${resolveGitHash()})`;
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   // Required for loading the built viewer from Electron via file://.
   base: './',
+  // A sandboxed page loads the Mesh entry from a blob. Keep its imports
+  // together. Models and libav stay separate and load only when needed.
+  ...(mode === 'mesh' && {
+    publicDir: false,
+    build: {
+      outDir: 'dist/mesh',
+      cssCodeSplit: false,
+      assetsInlineLimit: 32 * 1024,
+      modulePreload: false,
+      rollupOptions: { output: { inlineDynamicImports: true } },
+    },
+  }),
   worker: { format: 'es' },
   define: {
     __STATION_VERSION__: JSON.stringify(stationVersion),
@@ -95,4 +107,4 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
-});
+}));

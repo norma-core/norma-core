@@ -1,0 +1,1 @@
+ncmesh @ git+https://github.com/norma-core/ncmesh.git@a6c7825f9597e918aa955e59788d5d658551e92457cf22b1449b415bcdef7ae5#subdirectory=src/bindings/python

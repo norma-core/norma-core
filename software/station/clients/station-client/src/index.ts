@@ -84,6 +84,7 @@ export {
 } from './history.js';
 export {
   InvalidStationAddress,
+  isMeshInvite,
   parseStationAddress,
   toWebUrl,
   type StationEndpoint,

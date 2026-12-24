@@ -197,12 +197,25 @@ jobs:
       - name: Test
         run: cargo test --workspace $CARGO_EXCLUDE_LIBCAMERA --locked --no-fail-fast
 
-      - name: Check Station IK against every tracked URDF
+      - name: Build Station and restore the tracked Python bindings
         run: |
           cargo build -p station --locked
           # The cargo cache replaces target/, which also holds the tracked Python bindings.
-          git checkout -- target/gen_python
-          python3 software/station/bin/station/tests/check_ik_urdfs.py
+          git restore --source=HEAD --worktree -- target/gen_python
+
+      - name: Check Station IK against every tracked URDF
+        run: python3 software/station/bin/station/tests/check_ik_urdfs.py
+
+      - name: Test station_py over TCP and Mesh
+        env:
+          STATION_PY_BINARY: target/debug/station
+        run: |
+          # A cached venv may contain a partially restored ncmesh package.
+          venv="$(mktemp -d "$RUNNER_TEMP/station-py.XXXXXXXX")"
+          python3 -m venv "$venv"
+          "$venv/bin/python" -m unittest -v software.station.shared.station_py.test_connections
+          "$venv/bin/python" -m pip install -r software/station/shared/station_py/requirements-mesh.txt "websockets>=13,<17"
+          "$venv/bin/python" -m unittest -v software.station.shared.station_py.test_connections
 
       # Each feature alone, and none, so the cfg branches off the default set compile.
       - name: Check feature combinations

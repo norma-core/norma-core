@@ -10,22 +10,22 @@ use station_iface::config::{CloudConfig, Config};
 use tokio::sync::{Mutex, watch};
 
 use super::{
-    Client, RelayState,
+    Client,
     enrollment::{Enrollment, wire, write_yaml},
-    register::{Registration, station_id},
+    register::{Registration, StationIdentity},
 };
 use crate::{NormFsPersistenceMode, upload_settings};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use prost::Message;
 
 #[derive(PartialEq, Eq)]
-struct RelayIdentity {
+struct RegistrationIdentity {
     origin: String,
     token_digest: [u8; 32],
     name: String,
 }
 
-impl From<&CloudConfig> for RelayIdentity {
+impl From<&CloudConfig> for RegistrationIdentity {
     fn from(config: &CloudConfig) -> Self {
         Self {
             origin: config.origin.clone(),
@@ -45,14 +45,16 @@ struct Rejected {
 }
 
 struct Applied {
-    relay: Option<RelayIdentity>,
+    registration: Option<RegistrationIdentity>,
+    // A read-only YAML file must not reactivate a credential Cloud invalidated.
+    pending_removal: Option<RegistrationIdentity>,
     uploads: Option<CloudSettings>,
     excluded: Vec<String>,
 }
 
 struct Candidate {
     applied: Applied,
-    relay: Option<Option<Arc<Client>>>,
+    registration: Option<Option<Arc<Client>>>,
     uploads: Option<PreparedOffload>,
 }
 
@@ -60,7 +62,8 @@ pub(crate) struct Configuration {
     path: PathBuf,
     mode: NormFsPersistenceMode,
     normfs: Arc<NormFS>,
-    connector: watch::Sender<Option<Arc<Client>>>,
+    station: StationIdentity,
+    clients: watch::Sender<Option<Arc<Client>>>,
     applied: Mutex<Applied>,
 }
 
@@ -69,16 +72,18 @@ impl Configuration {
         path: PathBuf,
         mode: NormFsPersistenceMode,
         normfs: Arc<NormFS>,
-        connector: watch::Sender<Option<Arc<Client>>>,
+        station: StationIdentity,
+        clients: watch::Sender<Option<Arc<Client>>>,
         initial: &Config,
     ) -> Result<Self> {
         let upload = upload_settings(mode, initial).map_err(|error| anyhow!(error.to_string()))?;
         Ok(Self {
             path,
             mode,
-            connector,
+            clients,
             applied: Mutex::new(Applied {
-                relay: initial.cloud.as_ref().map(RelayIdentity::from),
+                registration: initial.cloud.as_ref().map(RegistrationIdentity::from),
+                pending_removal: None,
                 excluded: upload.exclude.to_vec(),
                 uploads: if normfs.offload_active() {
                     upload.settings
@@ -87,24 +92,25 @@ impl Configuration {
                 },
             }),
             normfs,
+            station,
         })
     }
 
-    pub(super) fn relay(&self) -> Option<Arc<Client>> {
-        self.connector.borrow().clone()
+    pub(super) fn registration(&self) -> Option<Arc<Client>> {
+        self.clients.borrow().clone()
     }
 
     pub(crate) async fn watch(&self) {
-        tokio::join!(self.watch_config(), self.watch_release());
+        tokio::join!(self.watch_config(), self.watch_credential());
     }
 
-    async fn watch_release(&self) {
+    async fn watch_credential(&self) {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            if let Err(error) = self.check_release().await {
-                log::warn!("Could not check Cloud station release: {error}");
+            if let Err(error) = self.check_credential().await {
+                log::warn!("Could not check the Station Cloud credential: {error}");
             }
         }
     }
@@ -161,29 +167,22 @@ impl Configuration {
         }
     }
 
-    async fn check_release(&self) -> Result<()> {
-        let Some(client) = self.relay() else {
+    async fn check_credential(&self) -> Result<()> {
+        let Some(client) = self.registration() else {
             return Ok(());
         };
-        if !matches!(
-            *client.state.lock(),
-            RelayState::Retrying | RelayState::Stopped
-        ) {
-            return Ok(());
-        }
+        // Registration and uploads share this credential. Check it even when
+        // no queue is uploading and no remote Viewer is connected.
         let bytes = self.read().await?;
         let config: Config = parse(&bytes)?;
         let Some(cloud) = config.cloud else {
             return Ok(());
         };
-        let identity = RelayIdentity::from(&cloud);
-        if self.applied.lock().await.relay.as_ref() != Some(&identity) {
+        let identity = RegistrationIdentity::from(&cloud);
+        if self.applied.lock().await.registration.as_ref() != Some(&identity) {
             return Ok(());
         }
-        let id = station_id(
-            &self.normfs.get_instance_signing_key().bytes,
-            super::proto::StationKeyType::SktMlDsa65,
-        );
+        let id = bytes::Bytes::copy_from_slice(self.station.mesh_id.as_bytes());
         let trx = bytes::Bytes::copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         let request = wire::ClientRequest {
             trx: trx.clone(),
@@ -209,36 +208,72 @@ impl Configuration {
             &[],
         )
         .await?;
-        let released = response.station_pair.is_some_and(|r| {
-            r.result == wire::StationPairResult::SprReleased as i32 && r.station_id == id
-        });
-        if !released {
+        if let Some(reply) = response.station_pair {
+            self.apply_credential_status(&client, identity, &bytes, reply)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn apply_credential_status(
+        &self,
+        client: &Arc<Client>,
+        identity: RegistrationIdentity,
+        bytes: &[u8],
+        reply: wire::StationPairResponse,
+    ) -> Result<()> {
+        use wire::StationPairResult::{SprCredentialGone, SprReleased};
+
+        if reply.station_id.as_ref() != self.station.mesh_id.as_bytes()
+            || !matches!(
+                wire::StationPairResult::try_from(reply.result),
+                Ok(SprReleased | SprCredentialGone)
+            )
+        {
             return Ok(());
         }
         let mut applied = self.applied.lock().await;
-        if applied.relay.as_ref() != Some(&identity) || self.read().await? != bytes {
+        if applied.registration.as_ref() != Some(&identity)
+            || !self
+                .registration()
+                .is_some_and(|active| Arc::ptr_eq(&active, client))
+        {
             return Ok(());
         }
-        let mut yaml: Value = parse(&bytes)?;
-        yaml.as_object_mut()
-            .context("station configuration must be a mapping")?
-            .shift_remove("cloud");
-        let config =
-            typed(&yaml).map_err(|_| anyhow!("invalid Station configuration after release"))?;
-        let candidate = self.prepare(config, &applied).await?;
+        // Do not wait for a replacement S3 target to become reachable before
+        // taking a revoked bearer token out of service.
+        let stop = if matches!(applied.uploads, Some(CloudSettings::Bearer(_))) {
+            Some(self.normfs.prepare_offload(None).await?)
+        } else {
+            None
+        };
         if self.read().await? != bytes {
             return Ok(());
         }
-        let stops_uploads = applied.uploads.is_some() && candidate.applied.uploads.is_none();
-        write_yaml(&self.path, &yaml, true)?;
-        self.publish(candidate, &mut applied);
-        log::info!("Cloud released this station; ready to pair");
-        if stops_uploads && matches!(self.mode, NormFsPersistenceMode::Durable) {
-            log::warn!(
-                "Cloud uploads stopped with the release. Queues that uploaded keep their pending \
-                 files on disk beyond --max-queue-disk-size until an upload destination is set again"
-            );
+        if let Some(stop) = stop {
+            stop.apply();
+            applied.uploads = None;
+            if matches!(self.mode, NormFsPersistenceMode::Durable) {
+                log::warn!(
+                    "Cloud uploads stopped. Pending files stay on disk until a destination is configured"
+                );
+            }
         }
+        self.clients.send_replace(None);
+        applied.pending_removal = applied.registration.take();
+        self.clear_saved_credential(bytes, &mut applied)
+    }
+
+    fn clear_saved_credential(&self, bytes: &[u8], applied: &mut Applied) -> Result<()> {
+        let mut yaml: Value = parse(bytes)?;
+        yaml.as_object_mut()
+            .context("station configuration must be a mapping")?
+            .shift_remove("cloud");
+        typed(&yaml).map_err(|_| anyhow!("invalid Station configuration after removing Cloud"))?;
+        write_yaml(&self.path, &yaml, true)
+            .context("cannot remove the inactive Cloud credential")?;
+        applied.pending_removal = None;
+        log::info!("Cloud credential is no longer active. Ready to pair this Station again");
         Ok(())
     }
 
@@ -250,9 +285,20 @@ impl Configuration {
 
     async fn reload_from(&self, bytes: &[u8]) -> Result<()> {
         let mut applied = self.applied.lock().await;
-        let config = parse(bytes)?;
+        let config: Config = parse(bytes)?;
+        // A credential check can clear the file while the watcher waits on
+        // this lock. Never send a registration or upload probe from that read.
+        if applied.registration.is_none() && config.cloud.is_some() && self.read().await? != bytes {
+            return Ok(());
+        }
+        if let (Some(pending), Some(cloud)) = (&applied.pending_removal, &config.cloud)
+            && RegistrationIdentity::from(cloud) == *pending
+        {
+            return self.clear_saved_credential(bytes, &mut applied);
+        }
         let candidate = self.prepare(config, &applied).await?;
-        if (candidate.relay.is_some() || candidate.uploads.is_some()) && self.read().await? != bytes
+        if (candidate.registration.is_some() || candidate.uploads.is_some())
+            && self.read().await? != bytes
         {
             return Ok(());
         }
@@ -309,13 +355,13 @@ impl Configuration {
                     .await?,
             );
         }
-        let identity = config.cloud.as_ref().map(RelayIdentity::from);
-        let relay = if identity == current.relay {
+        let identity = config.cloud.as_ref().map(RegistrationIdentity::from);
+        let registration = if identity == current.registration {
             None
         } else {
             let client = config.cloud.as_ref().map(Client::new).transpose()?;
             if let Some(client) = &client {
-                let registration = Registration::new(client, &self.normfs)?;
+                let registration = Registration::new(client, &self.station)?;
                 client
                     .register(&registration)
                     .await
@@ -325,11 +371,12 @@ impl Configuration {
         };
         Ok(Candidate {
             applied: Applied {
-                relay: identity,
+                registration: identity,
+                pending_removal: None,
                 uploads: selected.settings,
                 excluded: next_excluded,
             },
-            relay,
+            registration,
             uploads,
         })
     }
@@ -339,8 +386,8 @@ impl Configuration {
             uploads.apply();
             log::info!("Applied station upload settings");
         }
-        if let Some(client) = candidate.relay {
-            self.connector.send_replace(client);
+        if let Some(client) = candidate.registration {
+            self.clients.send_replace(client);
         }
         *current = candidate.applied;
     }
@@ -362,6 +409,178 @@ fn typed(yaml: &Value) -> Result<Config> {
 mod tests {
     use super::*;
 
+    use super::wire::StationPairResult;
+
+    async fn paired() -> (tempfile::TempDir, Configuration, CloudConfig) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let fs = NormFS::new(
+            data.clone(),
+            normfs::NormFsSettings {
+                live_offload: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let cloud = CloudConfig {
+            origin: "https://cloud.example".into(),
+            token: URL_SAFE_NO_PAD.encode([7; 64]),
+            name: "Workshop".into(),
+            upload: true,
+            exclude: Vec::new(),
+        };
+        let config = Config {
+            cloud: Some(cloud.clone()),
+            ..Config::default()
+        };
+        let path = dir.path().join("station.yaml");
+        write_yaml(&path, &config, false).unwrap();
+        let (clients, _) = watch::channel(Some(Arc::new(Client::new(&cloud).unwrap())));
+        let station = StationIdentity::new(&fs, &data, false);
+        let cfg = Configuration::new(
+            path,
+            NormFsPersistenceMode::Durable,
+            Arc::new(fs),
+            station,
+            clients,
+            &config,
+        )
+        .unwrap();
+        cfg.applied.lock().await.uploads = upload_settings(cfg.mode, &config).unwrap().settings;
+        (dir, cfg, cloud)
+    }
+
+    fn result(cfg: &Configuration, status: StationPairResult) -> wire::StationPairResponse {
+        wire::StationPairResponse {
+            station_id: bytes::Bytes::copy_from_slice(cfg.station.mesh_id.as_bytes()),
+            result: status as i32,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_confirmed_loss_of_this_credential_clears_cloud_and_uploads() {
+        for terminal in [
+            StationPairResult::SprCredentialGone,
+            StationPairResult::SprReleased,
+        ] {
+            let (_dir, cfg, cloud) = paired().await;
+            let client = cfg.registration().unwrap();
+            let saved = cfg.read().await.unwrap();
+            let mut unrelated = result(&cfg, terminal);
+            unrelated.station_id = bytes::Bytes::from(vec![0; 48]);
+            for reply in [
+                unrelated,
+                result(&cfg, StationPairResult::SprDenied),
+                result(&cfg, StationPairResult::SprInvalid),
+                result(&cfg, StationPairResult::SprOk),
+            ] {
+                cfg.apply_credential_status(&client, (&cloud).into(), &saved, reply)
+                    .await
+                    .unwrap();
+                assert!(cfg.registration().is_some());
+                assert!(cfg.applied.lock().await.uploads.is_some());
+                assert_eq!(cfg.read().await.unwrap(), saved);
+            }
+            cfg.apply_credential_status(&client, (&cloud).into(), &saved, result(&cfg, terminal))
+                .await
+                .unwrap();
+            cfg.reload().await.unwrap();
+            assert!(cfg.registration().is_none());
+            assert!(cfg.applied.lock().await.uploads.is_none());
+            let mut original: Value = parse(&saved).unwrap();
+            original.as_object_mut().unwrap().shift_remove("cloud");
+            assert_eq!(
+                parse::<Value>(&cfg.read().await.unwrap()).unwrap(),
+                original
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "linux")]
+    async fn failed_yaml_cleanup_keeps_the_credential_disabled_until_the_file_is_writable() {
+        use std::os::fd::AsRawFd;
+
+        let (_dir, mut cfg, cloud) = paired().await;
+        let saved = cfg.read().await.unwrap();
+        let client = cfg.registration().unwrap();
+        let file = std::fs::File::open(&cfg.path).unwrap();
+        // This path is readable but cannot be atomically replaced, even as root.
+        let original = cfg.path.clone();
+        cfg.path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        assert_eq!(cfg.read().await.unwrap(), saved);
+        let failure = cfg
+            .apply_credential_status(
+                &client,
+                (&cloud).into(),
+                &saved,
+                result(&cfg, StationPairResult::SprCredentialGone),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            failure
+                .to_string()
+                .contains("cannot remove the inactive Cloud credential")
+        );
+        assert!(cfg.reload().await.is_err());
+        assert!(cfg.registration().is_none());
+        assert!(cfg.applied.lock().await.uploads.is_none());
+        assert!(cfg.applied.lock().await.pending_removal.is_some());
+
+        cfg.path = original;
+        cfg.reload().await.unwrap();
+        assert!(cfg.applied.lock().await.pending_removal.is_none());
+        assert!(
+            parse::<Config>(&cfg.read().await.unwrap())
+                .unwrap()
+                .cloud
+                .is_none()
+        );
+        cfg.reload_from(&saved).await.unwrap();
+        assert!(cfg.registration().is_none());
+        assert!(cfg.applied.lock().await.uploads.is_none());
+    }
+
+    #[tokio::test]
+    async fn delayed_revocation_preserves_a_replacement_before_and_after_reload() {
+        let (_dir, cfg, cloud) = paired().await;
+        let old = cfg.registration().unwrap();
+        let saved = cfg.read().await.unwrap();
+        let mut replacement = cloud.clone();
+        replacement.token = URL_SAFE_NO_PAD.encode([8; 64]);
+        let mut config: Config = parse(&saved).unwrap();
+        config.cloud = Some(replacement.clone());
+        write_yaml(&cfg.path, &config, true).unwrap();
+        let edited = cfg.read().await.unwrap();
+        cfg.apply_credential_status(
+            &old,
+            (&cloud).into(),
+            &saved,
+            result(&cfg, StationPairResult::SprCredentialGone),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cfg.read().await.unwrap(), edited);
+        assert!(cfg.applied.lock().await.uploads.is_some());
+
+        let new_client = Arc::new(Client::new(&replacement).unwrap());
+        cfg.clients.send_replace(Some(Arc::clone(&new_client)));
+        cfg.applied.lock().await.registration = Some((&replacement).into());
+        cfg.apply_credential_status(
+            &old,
+            (&cloud).into(),
+            &saved,
+            result(&cfg, StationPairResult::SprCredentialGone),
+        )
+        .await
+        .unwrap();
+        assert!(Arc::ptr_eq(&cfg.registration().unwrap(), &new_client));
+        assert_eq!(cfg.read().await.unwrap(), edited);
+    }
+
     #[tokio::test]
     async fn reload_rejects_http_before_contacting_the_upload_endpoint() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -376,13 +595,15 @@ mod tests {
         )
         .await
         .unwrap();
-        let (connector, _) = watch::channel(None);
+        let (clients, _) = watch::channel(None);
         let mut config = Config::default();
+        let station = StationIdentity::new(&fs, &dir.path().join("data"), false);
         let configuration = Configuration::new(
             path.clone(),
             NormFsPersistenceMode::Durable,
             Arc::new(fs),
-            connector,
+            station,
+            clients,
             &config,
         )
         .unwrap();

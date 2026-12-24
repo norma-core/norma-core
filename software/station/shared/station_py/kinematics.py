@@ -10,7 +10,8 @@ import asyncio
 import uuid
 from typing import Dict, Optional, Sequence
 
-from .client import Client, send_commands
+from .client import Client, QueueRead, StreamEntry, send_commands
+from .errors import ErrEntryNotFound, ErrQueueNotFound
 
 try:
     from target.gen_python.protobuf.station import commands, drivers, kinematics
@@ -36,26 +37,64 @@ async def read_models(client: Client, idle: float = 1.0) -> Dict[str, "kinematic
 
     Args:
         client: StationClient instance
-        idle: Seconds without a new entry after which the catalogue is taken as complete
+        idle: Maximum seconds to wait between entries while replaying through the current tail
     """
     _require_protobufs()
-    stream = client.read_from_offset(MODELS_QUEUE, b"\x00", limit=0, step=1, buf_size=64)
+
+    async def take(read: QueueRead) -> Optional[StreamEntry]:
+        entry = await asyncio.wait_for(read.data.get(), idle)
+        if entry is None and read.err:
+            raise read.err
+        return entry
+
+    def read_at(start: int, count: int) -> QueueRead:
+        offset = start.to_bytes(max(1, (start.bit_length() + 7) // 8), "little")
+        return client.read_from_offset(MODELS_QUEUE, offset, limit=count, step=1, buf_size=64)
+
+    # Bound the replay to the current tail so each call finishes its read.
     models = {}
-    while True:
+    try:
+        tail_read = client.read_from_tail(MODELS_QUEUE, b"\x00", limit=1, step=1, buf_size=2)
+        tail = await take(tail_read)
+        if tail is None:
+            return models
+        last = int.from_bytes(tail.ID.ID, "little")
+
+        async def replay(start: int):
+            if start == last:
+                return tail_read, tail
+            stream = read_at(start, last - start + 1)
+            return stream, await take(stream)
+
         try:
-            entry = await asyncio.wait_for(stream.data.get(), idle)
-        except asyncio.TimeoutError:
-            break
-        if entry is None:
-            if stream.err:
-                raise stream.err
-            break
+            stream, entry = await replay(0)
+        except (ErrEntryNotFound, ErrQueueNotFound):
+            # A volatile run can start above zero. Cloud-only without a
+            # bucket reports a missing queue for the lost prefix, even
+            # though this call already read the current catalogue's tail.
+            low, high = 1, last
+            while low < high:
+                mid = (low + high) // 2
+                try:
+                    await take(read_at(mid, 1))
+                    high = mid
+                except (ErrEntryNotFound, ErrQueueNotFound):
+                    low = mid + 1
+            stream, entry = await replay(low)
+    except asyncio.TimeoutError:
+        return models
+
+    while entry is not None:
         event = kinematics.ModelEventReader(entry.Data)
         model = event.get_model()
         if event.get_type() == kinematics.ModelEventType.MET_ADD:
             models[model.get_id()] = model
         else:
             models.pop(model.get_id(), None)
+        try:
+            entry = await take(stream)
+        except asyncio.TimeoutError:
+            break
     return models
 
 

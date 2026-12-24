@@ -25,5 +25,8 @@ export function stationsIn(argv: readonly string[], env: Record<string, string |
     }
   }
   const named = asked.length > 0 ? asked : (env[STATION_ENV] ?? '').split(',');
-  return named.map((address) => address.trim()).filter((address) => address !== '');
+  // Launch addresses become query parameters in the renderer. A permanent
+  // invite belongs only in the pairing form, never in the window URL.
+  return named.map((address) => address.trim()).filter((address) =>
+    address !== '' && (!/^ncmesh:\/\//i.test(address) || /^ncmesh:\/\/(?:[A-Za-z0-9_-]{64}|[a-fA-F0-9]{96})$/.test(address)));
 }

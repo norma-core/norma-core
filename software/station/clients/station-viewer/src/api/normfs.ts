@@ -57,6 +57,7 @@ interface PendingRequest<T> {
 
 interface PendingStreamRequest {
     emitter: EventTarget;
+    following: boolean;
     timeout: NodeJS.Timeout;
 }
 
@@ -67,16 +68,46 @@ export class NormFsClient extends EventTarget {
     private nextReadId = 1;
     private pendingReads = new Map<number, PendingStreamRequest>();
 
-    public onOpen() {
-        console.log("NormFsClient: WebSocket connection opened. Performing setup...");
-        this.performInitialSetup().catch(err => {
-            console.error("NormFsClient: Initial setup failed", err);
+    private pendingSetup?: PendingRequest<normfs.ISetupResponse> & { share: boolean };
+
+    public onOpen(): Promise<normfs.ISetupResponse> {
+        return this.setup(false);
+    }
+
+    public requestMeshInvite(): Promise<normfs.ISetupResponse> {
+        return this.setup(true);
+    }
+
+    private setup(share: boolean): Promise<normfs.ISetupResponse> {
+        // Setup has no request ID. Never replace the outstanding caller.
+        if (this.pendingSetup) return Promise.reject(ErrBufferFull);
+        return new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                this.pendingSetup = undefined;
+                reject(new Error("Setup response timeout"));
+            }, SETUP_RESPONSE_TIMEOUT);
+            this.pendingSetup = { resolve, reject, timeout, share };
+            try {
+                this.send({ setup: {
+                    version: Long.fromNumber(CLIENT_VERSION),
+                    meshShare: share ? normfs.MeshShare.MSH_INVITE : undefined,
+                } });
+            } catch (error) {
+                this.pendingSetup = undefined;
+                clearTimeout(timeout);
+                reject(error);
+            }
         });
     }
 
     public onClose() {
         console.log("NormFsClient: WebSocket connection closed.");
         const err = new Error("Connection closed");
+        if (this.pendingSetup) {
+            clearTimeout(this.pendingSetup.timeout);
+            this.pendingSetup.reject(err);
+            this.pendingSetup = undefined;
+        }
         this.failAllPending(err);
     }
     
@@ -95,6 +126,26 @@ export class NormFsClient extends EventTarget {
 
     public processStreamFsResponse(response: normfs.ServerResponse) {
         if (response.setup) {
+            const setup = this.pendingSetup;
+            if (!setup) return;
+            this.pendingSetup = undefined;
+            clearTimeout(setup.timeout);
+            const version = longToNumber(response.setup.version);
+            if (version !== CLIENT_VERSION) {
+                setup.reject(new Error("Incompatible NormFS setup version " + version));
+                return;
+            }
+            if (setup.share) {
+                // Initial setup also starts video subscriptions. A private
+                // reply belongs only to the Viewer action that requested it.
+                setup.resolve(response.setup);
+                return;
+            }
+            if (response.setup.meshInvite) {
+                setup.reject(ErrInvalidResponse);
+                return;
+            }
+            setup.resolve(response.setup);
             this.dispatchEvent(new CustomEvent('__setup_response', { detail: response.setup }));
         } else if (response.ping) {
             // Pong, not used
@@ -113,7 +164,8 @@ export class NormFsClient extends EventTarget {
                 // Check for any terminal result to end the stream
                 switch(response.read.result) {
                     case normfs.ReadResponse.Result.RR_START:
-                        // This is just a notification, ignore it.
+                        // An idle follow can stay open for the entire socket lifetime.
+                        if (stream.following) clearTimeout(stream.timeout);
                         break;
                     case normfs.ReadResponse.Result.RR_END:
                         clearTimeout(stream.timeout);
@@ -158,33 +210,6 @@ export class NormFsClient extends EventTarget {
 
     public send(request: normfs.IClientRequest) {
         webSocketManager.send(request);
-    }
-
-    private async performInitialSetup(): Promise<void> {
-        return new Promise((resolve, reject) => {
-            const setupReq: normfs.IClientRequest = {
-                setup: { version: Long.fromNumber(CLIENT_VERSION) }
-            };
-
-            const timeout = setTimeout(() => {
-                this.removeEventListener('__setup_response', onSetupResponse);
-                reject(new Error("Setup response timeout"));
-            }, SETUP_RESPONSE_TIMEOUT);
-
-            const onSetupResponse = (event: Event) => {
-                const response = (event as CustomEvent).detail as normfs.ISetupResponse;
-                clearTimeout(timeout);
-                const serverVersion = longToNumber(response.version);
-                if (serverVersion !== CLIENT_VERSION) {
-                    return reject(new Error(`Version mismatch. Client: ${CLIENT_VERSION}, Server: ${serverVersion}`));
-                }
-                console.log("NormFsClient: Setup successful.");
-                resolve();
-            };
-
-            this.addEventListener('__setup_response', onSetupResponse, { once: true });
-            this.send(setupReq);
-        });
     }
 
     // --- Public API ---
@@ -255,7 +280,7 @@ export class NormFsClient extends EventTarget {
             emitter.dispatchEvent(new CustomEvent('error', { detail: ErrRequestTimeout }));
         }, REQUEST_TIMEOUT);
 
-        this.pendingReads.set(readId, { emitter, timeout });
+        this.pendingReads.set(readId, { emitter, timeout, following: limit === 0 });
         this.send(request);
 
         return emitter;
@@ -305,10 +330,15 @@ export class NormFsClient extends EventTarget {
         });
     }
 
-    /** Up to `limit` consecutive entries from `entryId`, in order. */
-    public readRange(queueID: string, entryId: Uint8Array, limit: number): Promise<StreamEntry[]> {
+    /** Collect a finite range in queue order. A tail offset of zero starts at the newest entry. */
+    public readRange(
+        queueID: string,
+        entryId: Uint8Array,
+        limit: number,
+        offsetType = normfs.OffsetType.OT_ABSOLUTE,
+    ): Promise<StreamEntry[]> {
         return new Promise((resolve, reject) => {
-            const stream = this.read(queueID, entryId, normfs.OffsetType.OT_ABSOLUTE, limit);
+            const stream = this.read(queueID, entryId, offsetType, limit);
             const entries: StreamEntry[] = [];
 
             const onData = (event: Event) => {

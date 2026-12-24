@@ -1,0 +1,13 @@
+dependencies:
+  idf: ">=5.3"
+  espressif/esp32-camera: "^2.1.8"
+  espressif/led_strip: "^3.0.0"
+  espressif/mdns: "^1.8"
+  normfs-lite:
+    git: https://github.com/VBMart/normfs.git
+    path: normfs-lite
+    version: normfs-lite-esp32s3
+  mesh-lite:
+    git: https://github.com/VBMart/normfs.git
+    path: mesh-lite
+    version: normfs-lite-esp32s3

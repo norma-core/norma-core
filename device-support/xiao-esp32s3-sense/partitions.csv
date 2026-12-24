@@ -1,0 +1,8 @@
+# 8 MB flash. The same table as the NC lamp's own firmware has (hardware/lamp/firmware/esp32-s3), so a lamp can go from one to the other
+# and back over Wi-Fi with POST /update. The last part is its object detector's model: this firmware leaves it alone.
+nvs,      data, nvs,     0x9000,   24K,
+otadata,  data, ota,     0xf000,   8K,
+phy_init, data, phy,     0x11000,  4K,
+ota_0,    app,  ota_0,   0x20000,  2624K,
+ota_1,    app,  ota_1,   ,         2624K,
+coco_det, data, spiffs,  ,         2816K,

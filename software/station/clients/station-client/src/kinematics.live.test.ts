@@ -29,7 +29,8 @@ describe.skipIf(!address)('a live station\'s inverse kinematics', () => {
         const lamp = models.find((model) => model.id === 'nc-lamp');
         if (lamp) {
           const outcome = await solveKinematics(station, { model: lamp.id, position: [0.29909, 0, 0.23013] });
-          expect(outcome).toMatchObject({ ok: true, result: { status: 'converged', collisionChecked: false } });
+          // A solve without a starting pose has no motion path to check.
+          expect(outcome).toMatchObject({ ok: true, result: { status: 'converged', collisionChecked: lamp.collisionChecked, pathChecked: false } });
           // The pose asked at the joints it answered is the pose it answered with them.
           if (outcome.ok) {
             const pose = await poseKinematics(station, { model: lamp.id, joints: outcome.result.joints });

@@ -81,6 +81,14 @@ console.log(recorded.stampNs, recorded.localStampMs, recorded.frame);
 stream goes on following while it is read. A stream that is closed rejects it. A protocol version mismatch is reported once
 as a fatal problem and stops the client from reconnecting.
 
+## Mesh addresses
+
+Use `isMeshInvite` to distinguish a private first-pairing link from a saved
+Station address. Pass the link directly to the native Mesh client. After it
+authenticates the peer, pass only the short `ncmesh://<mesh-id>` to
+`parseStationAddress` and connect with a Mesh socket factory. Cockpit
+implements this flow in `electron/mesh.ts`.
+
 ## Protocol notes
 
 These are the parts of the protocol that are not obvious from the `.proto`

@@ -1,4 +1,96 @@
-# Kinematics with `station_py`
+# Station Python client
+
+Run Python 3.10 or later from the repository root so the generated Gremlin
+readers are importable. TCP works with the standard library. For Mesh,
+install the pinned [ncmesh Python package](https://github.com/norma-core/ncmesh/tree/main/src/bindings/python)
+in a virtual environment. Building it requires Git, Rust 1.99 or later, a
+C11 compiler and CMake.
+
+```sh
+python3 -m pip install -r software/station/shared/station_py/requirements-mesh.txt
+```
+
+Use the same queue methods with a TCP address or a permanent `ncmesh://`
+invite from **Connections → Invite** in Station Viewer. Set `STATION_ADDRESS`
+privately before running this example. Anyone with the invite can pair
+while Mesh is enabled. Keep it out of logs and source files.
+
+```python
+import asyncio
+import logging
+import os
+
+from software.station.shared.station_py import new_station_client
+
+
+async def main():
+    address = os.environ["STATION_ADDRESS"]
+    async with await new_station_client(address, logging.getLogger("station")) as client:
+        print(client.mesh_peer_id)
+        if route := await client.mesh_status():
+            print(route.transport)
+        await client.enqueue("example/messages", b"hello")
+
+
+asyncio.run(main())
+```
+
+The default TCP port is 8888. Mesh uses virtual port 1 for framed NormFS
+and verifies Station's setup ID against the authenticated peer. Each call
+without a shared client needs the invite because it creates a temporary
+identity. It discovers Station through `mesh.normacore.dev:443`
+over UDP or TCP. Both peers can upgrade to direct UDP. For direct-only
+access without relay discovery, pass `direct_addrs=["192.0.2.1:47621"]`
+to `new_station_client`.
+
+Call `await client.mesh_status()` again to observe a route change. A Mesh
+connection reports `direct`, `relay-udp` or `relay-tcp` in `transport` and
+the next hop in `endpoint`. TCP and disconnected clients return `None`.
+
+## Keep an identity or choose relays
+
+For a restricted Station, start a persistent client first and use its
+`mesh_id` as Station's `--mesh-allow-peer` value. Protect the client state
+directory. Without an allow list, every authenticated peer can read all
+queues, including connection history with peer IDs and network addresses.
+Peers can write to application queues, including command queues.
+
+```python
+from ncmesh import MeshClient
+
+async def connect(address, logger):
+    relay = "mesh.normacore.dev:443"
+    async with await MeshClient.start(
+        "./python-client-state", relays=[relay], tcp_relays=[relay],
+    ) as mesh:
+        print(mesh.mesh_id)
+        async with await new_station_client(address, logger, mesh=mesh) as station:
+            await station.enqueue("example/messages", b"hello")
+```
+
+For the first connection pass the permanent invite as `address`. After
+pairing, `station.addr` holds the short public `ncmesh://<mesh-id>`. Use
+that address for later connections with the same client state directory.
+
+A supplied client can serve multiple Stations. Closing one Station connection
+leaves the shared Mesh client running. Use the async context managers or
+`await client.aclose()` to stop reconnects. A connection loss fails pending
+requests. The client never resends commands from a previous connection.
+
+## Live tests
+
+Build Station and run the tests from the repository root. They use local
+sockets, temporary state and a loopback relay. Without the optional package,
+the TCP and missing-dependency tests still run.
+
+```sh
+cargo build --locked -p station
+# The Mesh tests request the invite over the Viewer WebSocket.
+python3 -m pip install 'websockets>=13,<17'
+STATION_PY_BINARY=target/debug/station python3 -m unittest -v software.station.shared.station_py.test_connections
+```
+
+## Kinematics with `station_py`
 
 A guide for AI agents, and people, that ask a running Station for joint positions
 that put a robot's tool at a target, or for where the tool is at given joint positions.
@@ -8,15 +100,16 @@ Read it before sending the first command.
 joint values. Turning them into motor commands is a separate step that you perform
 and are responsible for.
 
-## What you need
+### What you need
 
-- A running Station with its TCP port open: `station --tcp` (port 8888). IK needs
-  no other flag.
-- This repository on `sys.path`, as in [example_kinematics.py](example_kinematics.py):
-  the client imports its message types from `target/gen_python`.
+- A Station running with `--tcp` (port 8888) or `--mesh`. Both transports
+  expose the same kinematics queues. For Mesh, replace `"localhost"` below
+  with the permanent invite from Station Viewer.
+- This repository on `sys.path` so the client can import its message types
+  from `target/gen_python`. See [example_kinematics.py](example_kinematics.py).
 
 ```python
-from station_py import new_kinematics, new_station_client, read_models
+from software.station.shared.station_py import new_kinematics, new_station_client, read_models
 from target.gen_python.protobuf.station import kinematics
 
 client = await new_station_client("localhost", logger)
@@ -31,9 +124,13 @@ if result.get_status() == kinematics.Status.S_CONVERGED:
 Create one `Kinematics` helper per client and reuse it. Several `solve` calls may
 wait at the same time; each gets its own result.
 
-## Models
+### Models
 
-`read_models` returns the catalogue. It takes about a second.
+`read_models` replays the catalogue through the latest entry at the time of
+the call. After a memory-only restart or a cloud-only run without a bucket,
+it finds the first available entry even when queue IDs continue from a
+previous run. The optional `idle` argument limits how long the client waits
+for each entry in seconds.
 
 | Model ID | Joints | Tip link (the solved frame) | Collision check |
 | --- | --- | --- | --- |
@@ -58,7 +155,7 @@ For each model, `get_joints()` lists the joints in the order every joint array
 uses, with `get_name()`, `get_lower()` and `get_upper()`. `get_urdf()` is the URDF
 the model was built from. Do not hard-code joint counts or limits; read them.
 
-## Frames and units
+### Frames and units
 
 - **Positions are metres, angles are radians**, in the model's base link frame as
   the URDF defines it.
@@ -77,7 +174,7 @@ For `elrobot-follower`:
 - The seven joints end at the wrist. The gripper's opening is an eighth motor
   that the solver does not know about.
 
-## `solve` arguments
+### `solve` arguments
 
 | Argument | Meaning |
 | --- | --- |
@@ -98,7 +195,7 @@ a very different arm shape. Compare the returned joints with `start` before movi
 `seed` and `start` must lie within the joint limits. `start` may pass a limit by
 0.1 rad, because measured positions do.
 
-## Reading the result
+### Reading the result
 
 Every command gets exactly one result. Always check `get_status()` first.
 
@@ -117,7 +214,7 @@ joints reach, which is within the tolerances above of the target.
 `get_collision_checked()` and `get_path_checked()` say which checks actually ran.
 A `KinematicsTimeout` means no result arrived; Station may be down.
 
-## From joints to a pose: `forward`
+### From joints to a pose: `forward`
 
 `forward` is the opposite question: where is the tool when the joints stand at given
 values? Use it to find where a robot is from its measured joints, for example to
@@ -145,7 +242,7 @@ if result.get_status() == kinematics.Status.S_POSE:
 - The joints are URDF values, not motor steps; see
   [From joints to the robot](#from-joints-to-the-robot).
 
-## Collision checks
+### Collision checks
 
 Every built-in model has collision shapes, one convex hull for each link. The
 default is to return only solutions where the robot touches neither itself nor the
@@ -172,13 +269,13 @@ table, the plane z = 0 of its base frame.
 - With the check on, three joints of each ElRobot arm use slightly narrower ranges
   than the catalogue lists, to keep neighbouring parts apart.
 
-## From joints to the robot
+### From joints to the robot
 
 The joint values are URDF angles. Motors take calibrated steps, and the mapping
 between the two differs per arm. Neither this client's kinematics helpers nor
 Station's solver do that conversion.
 
-## Rules for agents
+### Rules for agents
 
 1. **Solve first, move later, and only move when the user asked for motion.**
 2. **Pass `start` whenever a real arm will move**, with joints read from the arm
@@ -194,7 +291,7 @@ Station's solver do that conversion.
 7. **One command at a time per arm.** Wait for the result before deciding the next
    step.
 
-## Known limits
+### Known limits
 
 - A `seed`, `start`, `position_m` or `tool_offset_m` list with exactly one value
   cannot be sent: the generated encoder fails on it. No built-in model has fewer

@@ -1,10 +1,17 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { appendHash } from './asset-hashes';
+import { cloudStationAddress } from './platform';
 
-const prefix = `/stations/${'a'.repeat(64)}/viewer/${'b'.repeat(64)}/`;
+const meshId = 'aB_Z-2Qj'.repeat(8);
+const prefix = `/stations/${meshId}/viewer/${'b'.repeat(64)}/`;
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('preserves the case-sensitive Mesh ID without disclosing the Viewer grant in the endpoint', () => {
+  vi.stubGlobal('document', { baseURI: 'https://cloud.example.test' + prefix });
+  expect(cloudStationAddress()).toBe(`ncmesh://${meshId}`);
 });
 
 it('scopes a URDF and its absolute mesh URL to the viewer exactly once', () => {

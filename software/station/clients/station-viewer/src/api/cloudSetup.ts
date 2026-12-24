@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 
 type Workspace = { id: string; name: string };
-export type Status =
+export type Status = { mesh_enabled: boolean } & (
   | { state: "ready" | "recover" | "no_workspaces" }
-  | { state: "saved" | "configured"; station_url?: string; relay?: "connecting" | "online" | "retrying" | "stopped" }
+  | { state: "saved" | "configured"; station_url?: string; registration?: "registering" | "registered" | "retrying" | "stopped" }
   | { state: "expired"; station_name: string }
   | { state: "pairing"; code: string; verification_url: string; expires_at_ms: number }
-  | { state: "select"; flow_id: string; workspaces: Workspace[] };
+  | { state: "select"; flow_id: string; workspaces: Workspace[] }
+);
 export async function setup<T>(command?: Record<string, unknown>): Promise<T> {
   const response = await fetch("/api/cloud-setup", {
     method: command ? "POST" : "GET",

@@ -11,7 +11,7 @@
   "type": "module",
   "scripts": {
     "dev": "npm run build:libav && vite",
-    "build": "npm run build:hashes && npm run build:libav && npm run build:proto && tsc -b && vite build",
+    "build": "npm run build:hashes && npm run build:libav && npm run build:proto && tsc -b && vite build && vite build --mode mesh",
     "build:hashes": "node scripts/generate-asset-hashes.mjs",
     "build:libav": "node scripts/copy-libav.mjs",
     "lint": "oxlint",
