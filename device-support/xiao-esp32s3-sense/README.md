@@ -137,6 +137,9 @@ about 270 kB/s. **The video of 640x480 can need more than that**: a client that 
 A connection over the mesh ends in one to the board's own port, and lwIP could hold about 100 kB for each. A few at once took all PSRAM, then the card driver got
 no memory and the board restarted. So these connections have a small receive window (`narrow()` in `main/mesh.c`), and about 340 kB of PSRAM stay free.
 
+NormFS closes a plain TCP client that is silent for 10 s, but not a stream of the mesh. Here both come to port 8888, so `local_is_mesh` in `nl_net.h` tells them apart.
+The cloud keeps a NormFS stream of its own open and speaks on it about every 10 s; when that stream is closed, it also ends the access of the browser.
+
 `test/cloud/run.sh` checks it on a PC against a stand-in cloud, `test/cloud/mock.py` and `board.py` do so with a board.
 
 ## Arm calculation (lamp only)

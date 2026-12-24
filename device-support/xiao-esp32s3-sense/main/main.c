@@ -104,7 +104,7 @@ void app_main(void)
     int n = snprintf(seed, sizeof seed, "station-lite %s", serial);
     mbedtls_sha256((const uint8_t *)seed, (size_t)n, id, 0);
 
-    static const struct nl_net_config cfg = {.tcp_port = 8888, .web_port = 8889, .files_port = 8890, .rx_cap = 64 * 1024, .tx_cap = 128 * 1024 + 64,
+    static const struct nl_net_config cfg = {.tcp_port = 8888, .web_port = 8889, .files_port = 8890, .local_is_mesh = true, .rx_cap = 64 * 1024, .tx_cap = 128 * 1024 + 64,
                                              .web_root = "/sd/viewer", .page = web_page, .api = &cloud_api, .clock = &clock_, .link = links_net};
     store = heap_caps_calloc(1, sizeof *store, MALLOC_CAP_SPIRAM);
     uint8_t *arena = heap_caps_malloc(ARENA, MALLOC_CAP_SPIRAM);
