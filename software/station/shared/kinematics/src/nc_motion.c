@@ -4055,6 +4055,7 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
       (b->kind == NC_CONVEX ==> \forall integer j; 0 <= j < b->mesh.vertex_count ==>
         \separated(b->mesh.vertices[j]+(0..2),&__fc_errno) &&
         \separated(b->mesh.vertices[j]+(0..2),w) && \separated(b->mesh.vertices[j]+(0..2),out));
+    requires pair_local: translation_bounded(&a->local,1e6) && translation_bounded(&b->local,1e6);
     requires pair_vertices: a->mesh.vertices == va && b->mesh.vertices == vb;
     requires pair_result: \initialized(&out->fraction) && \is_finite(out->fraction) &&
       0 <= out->fraction <= 1 && \initialized(&out->samples) &&
@@ -4328,6 +4329,10 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
                   \valid_read(walk.pair.high); */
             /*@ assert call_travel_2: \initialized(&walk.pair.low) &&
                   \initialized(&walk.pair.high) && \initialized(&walk.pair.radius); */
+            /*@ assert call_travel_3: \initialized(&walk.pair.low->link) &&
+                  \initialized(&walk.pair.high->link); */
+            /*@ assert call_travel_4: \initialized(walk.pair.high->local.p+(0..2)); */
+            /*@ assert call_travel_8: translation_bounded(&walk.pair.high->local,1e6); */
             /*@ assert call_travel_6:
                   -1 <= walk.pair.low->link < walk.pair.high->link < m->count; */
             /*@ assert call_travel_count: m->count == jn; */

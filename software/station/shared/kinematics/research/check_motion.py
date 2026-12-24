@@ -428,6 +428,17 @@ CHECK_PAIR_SAMPLING.update(
                 "path_apart_in",
             ),
         ),
+        "check_pair_shape": (
+            "check_pair",
+            (
+                "call_travel_3",
+                "call_travel_4",
+                "call_travel_8",
+                "travel_in_3",
+                "travel_in_4",
+                "travel_in_8",
+            ),
+        ),
         "check_pair_path": (
             "check_pair",
             (
@@ -460,7 +471,12 @@ CHECK_PAIR_SAMPLING.update(
         ),
     }
 )
-DEPTH = {"walk_place_joints": 400, "check_pair_joints": 400, "check_pair_path": 400}
+DEPTH = {
+    "walk_place_joints": 400,
+    "check_pair_joints": 400,
+    "check_pair_path": 400,
+    "check_pair_shape": 400,
+}
 # The run time limit of a group whose replay takes longer than the hour the others are allowed.
 GROUP_LIMITS = {"check_pair_path": 7200}
 # Stated in check_pair and not proved. The walk_place call preconditions are restated as
@@ -478,9 +494,6 @@ OPEN = {
         "call_shape_a",
         "call_shape_b",
         "call_shapes",
-        "travel_in_3",
-        "travel_in_4",
-        "travel_in_8",
     ),
 }
 # The proved properties of the groups that rest on an open one, by the open property.
@@ -778,6 +791,22 @@ CONTROLS = {
         "call_travel_11",
         "                  walk.pair.low->link < j <= walk.pair.high->link ==>\n",
         "                  walk.pair.low->link < j <= walk.pair.high->link + 1 ==>\n",
+    ),
+    "shape_local_unrequired": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_travel_8",
+        "    requires pair_local: translation_bounded(&a->local,1e6) && translation_bounded(&b->local,1e6);\n",
+        "",
+    ),
+    "travel_local_next_shape": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "call_travel_4",
+        "            /*@ assert call_travel_4: \\initialized(walk.pair.high->local.p+(0..2)); */\n",
+        "            /*@ assert call_travel_4: \\initialized((walk.pair.high+1)->local.p+(0..2)); */\n",
     ),
     "value_apart_unrequired": (
         MOTION_SOURCE,
@@ -1421,6 +1450,8 @@ CONTROL_LIMITS = {
     "direction_joints_tighter": (5400, 40),
     "store_joints_unseparated": (1800, 400),
     "path_release_unseparated": (7200, 400),
+    "shape_local_unrequired": (7200, 400),
+    "travel_local_next_shape": (5400, 400),
 }
 
 
