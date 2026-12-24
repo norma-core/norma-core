@@ -1609,6 +1609,27 @@
 */
 /*@ proof call_peel: call_travel_1, call_travel_6, call_travel_10, call_travel_12,
       call_travel_count; */
+/* The model's count at bound_travel's call: its initialization is in joints_ready. */
+/*@ strategy count_call:
+      \tactic("Wp.split", \goal(a && b), \children(count_call)),
+      \tactic("Wp.unfold", \incontext(h:P_joints_ready((..))), \select(h), \children(count_call)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(count_call)),
+      \tactic("Wp.filter", \children(call_leaf));
+*/
+/*@ proof count_call: call_travel_5; */
+/* joints_ready from the model's quality: opened and split, so that the count's cell and the
+ * joints go to the provers apart. */
+/*@ strategy joints_ready_open:
+      \tactic("Wp.unfold", \goal(g:P_joints_ready((..))), \select(g), \children(joints_ready_open)),
+      \tactic("Wp.unfold", \incontext(h:P_model_quality((..))), \select(h),
+        \children(joints_ready_open)),
+      \tactic("Wp.unfold", \goal(g:P_translation_bounded((..))), \select(g),
+        \children(joints_ready_open)),
+      \tactic("Wp.split", \goal(a && b), \children(joints_ready_open)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof joints_ready_open: joints_ready_from; */
 /* The pair's initialization, from walk_shape_init at the iteration head: each store to
  * another field stepped over by Wp.array, each havoc peeled. */
 /*@ strategy call_frame_peel:

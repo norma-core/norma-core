@@ -441,6 +441,8 @@ CHECK_PAIR_SAMPLING.update(
                 "value_apart_in",
                 "call_travel_joints",
                 "call_travel_count",
+                "call_travel_5",
+                "travel_in_5",
                 "call_travel_9",
                 "travel_in_9",
             ),
@@ -465,7 +467,6 @@ OPEN = {
         "call_shapes",
         "travel_in_3",
         "travel_in_4",
-        "travel_in_5",
         "travel_in_8",
         "travel_in_11",
     ),
@@ -683,8 +684,8 @@ CONTROLS = {
         PAIR,
         None,
         "joints_ready_from",
-        "      model_quality(m) && \\initialized(m->joints+(0..m->count-1)) && n == m->count ==>\n",
-        "      model_quality(m) && \\initialized(m->joints+(0..m->count-1)) && n == m->count + 1 ==>\n",
+        "      \\initialized(m->joints+(0..m->count-1)) && n == m->count ==>\n",
+        "      \\initialized(m->joints+(0..m->count-1)) && n == m->count + 1 ==>\n",
     ),
     "travel_joints_past_ready": (
         MOTION_SOURCE,
@@ -1372,6 +1373,8 @@ def run(
 # Controls of the properties whose strategies need the deeper search: time limit and depth.
 CONTROL_LIMITS = {
     "place_joints_wider": (5400, 400),
+    "gap_joints_unkept": (5400, 40),
+    "direction_joints_wider": (5400, 40),
     "store_joints_unseparated": (1800, 400),
 }
 
