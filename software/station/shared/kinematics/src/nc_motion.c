@@ -2203,6 +2203,21 @@ typedef struct {
  * the kind, as in motion_shape_kept. placed_shape_whole gives back the forms of
  * motion_shape_cases and \initialized(s). The pose quality is what nc_pose_valid checks after
  * the placements, at the same memory state, so placed_from_parts closes motion_placed. */
+/* The initialization of a shape, cell by cell: the form in which it is carried across writes
+ * to other objects, since the initialization of the whole shape is not a read that can be
+ * taken off them. */
+/*@ predicate shape_fields_init{L}(nc_shape *s) =
+      \initialized(&s->kind) && \initialized(&s->link) && \initialized(&s->local.r[0]) &&
+      \initialized(&s->local.r[1]) && \initialized(&s->local.r[2]) && \initialized(&s->local.r[3]) &&
+      \initialized(&s->local.r[4]) && \initialized(&s->local.r[5]) && \initialized(&s->local.r[6]) &&
+      \initialized(&s->local.r[7]) && \initialized(&s->local.r[8]) && \initialized(&s->local.p[0]) &&
+      \initialized(&s->local.p[1]) && \initialized(&s->local.p[2]) && \initialized(&s->a[0]) &&
+      \initialized(&s->a[1]) && \initialized(&s->a[2]) && \initialized(&s->b[0]) &&
+      \initialized(&s->b[1]) && \initialized(&s->b[2]) && \initialized(&s->radius) &&
+      \initialized(&s->half_extents[0]) && \initialized(&s->half_extents[1]) && \initialized(&s->half_extents[2]) &&
+      \initialized(&s->mesh.vertices) && \initialized(&s->mesh.vertex_count) && \initialized(&s->mesh.triangles) &&
+      \initialized(&s->mesh.triangle_count);
+*/
 /*@ predicate placed_shape_parts{L}(nc_shape *s) =
       \valid_read(s) && \separated(s,&__fc_errno) &&
       \initialized(&s->kind) && \initialized(&s->link) && \initialized(&s->local.r[0]) &&
@@ -3559,6 +3574,14 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
   void path_cells_apart_of(double *s, double *g, double *a) {
   }
 */
+/* The initialization of a whole shape and of its local pose, from that of its cells. */
+/*@ ghost
+  /@ requires shape_cells_in: shape_fields_init(s);
+     assigns \nothing;
+     ensures shape_whole_out: \initialized(s) && \initialized(&s->local); @/
+  void shape_init_of(nc_shape *s) {
+  }
+*/
 /*@ ghost
   /@ requires links_apart_in: \separated(m,q+(0..15)) && n <= 16;
      assigns \nothing;
@@ -4223,6 +4246,10 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               (\forall integer i; 0 <= i < 16 ==> \separated(&walk,&m->joints[i])) &&
               motion_model_walk_apart((nc_model*)m,&walk) && motion_links_walk_apart(w,&walk) &&
               walk_fk_apart(w,&walk); */
+        /*@ assert iter_shape_init: shape_fields_init((nc_shape*)a) &&
+              shape_fields_init((nc_shape*)b); */
+        /*@ ghost shape_init_of((nc_shape *)a); */
+        /*@ ghost shape_init_of((nc_shape *)b); */
         /*@ assert call_shape_a: walk_shape((nc_shape*)a,(nc_model*)m,w,&walk) &&
               motion_shape_fk_apart((nc_shape*)a,w) &&
               motion_shape_fields_walk_apart((nc_shape*)a,&walk) &&
