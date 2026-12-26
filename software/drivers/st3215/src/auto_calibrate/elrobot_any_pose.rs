@@ -1619,10 +1619,15 @@ impl AnyPose<'_> {
             let covered = now - started > SWEEP_GRACE && now - history[0].0 >= STALL_WINDOW;
             let (contact, push) = judge_window(&history, self.j[j].limit_written.unwrap_or(1000) as f64);
             let contact = if covered { contact } else { Contact::Moving };
-            // Pushing with at least half of what the servo gives for a full lookahead, and
-            // either still for the whole `IDLE_TIMEOUT` or held far short of the end goal: blocked,
-            // a stop (see `LOAD_PER_STEP_P16`). Not a droop: that rests a few steps short.
-            let reach = LOAD_PER_STEP_P16 * ELROBOT_PID.p as f64 / 16.0 * LOOKAHEAD as f64;
+            // Pushing with at least half of what the servo gives for the lead it can have here,
+            // and either still for the whole `IDLE_TIMEOUT` or held far short of the end goal:
+            // blocked, a stop (see `LOAD_PER_STEP_P16`). Not a droop: that rests a few steps short.
+            // (Near the end of the travel the goal is less than `LOOKAHEAD` ahead, and so is all
+            // the servo can push: a stop 50 steps before the end got 196 of the 200 a full
+            // lookahead asks for and was taken as "arrived" (S04 on the leader, 2026-12-26).)
+            // (Not under half a lookahead: a droop a few steps short of the end is no stop.)
+            let lead_room = ((end - p) * dir).clamp(LOOKAHEAD / 2, LOOKAHEAD);
+            let reach = LOAD_PER_STEP_P16 * ELROBOT_PID.p as f64 / 16.0 * lead_room as f64;
             let idle_long = idle_since.is_some_and(|t| now - t > IDLE_TIMEOUT);
             let held_short = carrot == end && (end - p) * dir >= LOOKAHEAD / 2;
             let contact = if contact == Contact::Idle && (idle_long || held_short) && push >= STALL_PUSH * reach {
@@ -1697,7 +1702,9 @@ impl AnyPose<'_> {
                 if overloads >= 2 {
                     return Err(format!("Motor {} cannot hold the arm while motor {} moves", holder + 1, j + 1).into());
                 }
-            } else if (end - u) * dir <= 6 {
+            } else if (end - u) * dir <= 6 || (u - before).abs() < 30 {
+                // At the end, or `sweep` judged "arrived" short of it (rests there without a
+                // stop): another piece would only end there again (it looped for 10 min).
                 return Ok((false, u));
             }
             let balance = self.raise(J2).await?;
