@@ -900,3 +900,91 @@ fn elrobot_sim_flip_causes() {
         );
     }
 }
+
+/// Start poses of test sets A (10), B (12) and C (15) as run on the arc follower on
+/// 2026-12-09 (plan.txt of each set: calibrated positions, motors 1..8).
+const ABC_POSES: [(&str, [u16; JOINTS]); 37] = [
+    ("S01", [2292, 3092, 2085, 908, 2432, 2128, 2608, 2050]),
+    ("S02", [1719, 3092, 1808, 1351, 1841, 1829, 2203, 2053]),
+    ("S03", [1972, 2657, 1802, 1735, 1848, 2616, 2208, 2053]),
+    ("S04", [2087, 3090, 1763, 1364, 1312, 1922, 2207, 2053]),
+    ("S05", [1838, 3069, 1715, 1363, 3832, 1941, 2377, 2053]),
+    ("S06", [2036, 1848, 1748, 3137, 3825, 1938, 2371, 2053]),
+    ("S07", [1997, 1004, 1873, 3192, 3928, 1930, 2375, 2053]),
+    ("S08", [1491, 1004, 1506, 3039, 1836, 2861, 2282, 2049]),
+    ("S09", [2645, 1004, 1919, 3179, 1786, 1112, 2283, 2052]),
+    ("S10", [1931, 1004, 1173, 2957, 1820, 2958, 2274, 2053]),
+    ("B01", [2019, 1000, 2378, 2868, 1867, 1914, 2261, 2013]),
+    ("B02", [2019, 1000, 1894, 3186, 1867, 2248, 2263, 2013]),
+    ("B03", [1976, 1000, 3175, 1954, 1866, 2370, 2260, 2013]),
+    ("B04", [2362, 1000, 2327, 2887, 1871, 2244, 2261, 2013]),
+    ("B05", [2267, 1001, 2766, 2434, 2374, 1925, 3288, 2012]),
+    ("B06", [2246, 3096, 1746, 1409, 1904, 1618, 2133, 1281]),
+    ("B07", [2042, 2691, 1747, 2315, 1903, 1206, 2133, 1281]),
+    ("B08", [1720, 3096, 1660, 1676, 1897, 1210, 2131, 1281]),
+    ("B09", [2046, 3096, 1615, 1546, 1904, 1835, 2133, 2744]),
+    ("B10", [2042, 1000, 1763, 2511, 1603, 2560, 1685, 2339]),
+    ("B11", [1048, 1000, 1764, 2611, 2467, 2560, 2132, 2339]),
+    ("B12", [2064, 2075, 1382, 1642, 1880, 1977, 2184, 2339]),
+    ("C01", [2950, 1044, 1975, 1180, 3527, 2997, 3770, 2363]),
+    ("C02", [1555, 2111, 3168, 1000, 3214, 1432, 289, 1760]),
+    ("C03", [2922, 2290, 2931, 1194, 607, 1058, 3298, 1554]),
+    ("C04", [1566, 2856, 1204, 3161, 3507, 3008, 312, 2394]),
+    ("C05", [1633, 2126, 3111, 1688, 3864, 3011, 675, 1908]),
+    ("C06", [1091, 1804, 2652, 2593, 2167, 1166, 230, 2361]),
+    ("C07", [2791, 2850, 1348, 2792, 249, 2910, 3785, 1712]),
+    ("C08", [1133, 2526, 2885, 1168, 392, 2647, 1755, 2056]),
+    ("C09", [2970, 2128, 2857, 1471, 2827, 1921, 811, 2644]),
+    ("C10", [2560, 1998, 2675, 2498, 3685, 2927, 3565, 2195]),
+    ("C11", [1395, 2495, 2067, 2881, 438, 3038, 3827, 1421]),
+    ("C12", [1212, 2791, 1100, 2605, 3515, 1890, 3405, 2223]),
+    ("C13", [1269, 1952, 1846, 1413, 2704, 1058, 3784, 2491]),
+    ("C14", [2794, 2767, 1162, 2709, 3159, 2267, 2199, 2674]),
+    ("C15", [2977, 2472, 1992, 1816, 3806, 1391, 3815, 1486]),
+];
+
+/// Test sets A, B and C in the simulator: every start pose on the follower and on both 7 V
+/// leaders, simple and check model. Prints one line per pose and the failures.
+/// `cargo test -p st3215 --release elrobot_sim_abc_sets -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn elrobot_sim_abc_sets() {
+    init_log();
+    let setups = [
+        (FOLLOWER, SimModel::Simple),
+        (FOLLOWER, SimModel::Check),
+        (LEADER_7V_191, SimModel::Simple),
+        (LEADER_7V_191, SimModel::Check),
+        (LEADER_7V_147, SimModel::Simple),
+        (LEADER_7V_147, SimModel::Check),
+    ];
+    let mut trials = Vec::new();
+    for (k, (_, pose)) in ABC_POSES.iter().enumerate() {
+        for &(profile, model) in &setups {
+            let mut t = trial(90_000 + k as u64, profile, Start::Positions(*pose), Algo::AnyPose);
+            t.model = model;
+            trials.push(t);
+        }
+    }
+    let outs = run_trials(&trials);
+    println!("pose | follower simple check | leader 1:191 simple check | leader 1:147 simple check");
+    let mark = |o: &Outcome| if o.pass { format!("ok {:>4.0}s", o.time_s) } else { "FAIL   ".to_string() };
+    let mut failures = Vec::new();
+    for (k, (name, _)) in ABC_POSES.iter().enumerate() {
+        let row = &outs[k * setups.len()..(k + 1) * setups.len()];
+        println!("{:<4} | {} | {} | {}", name,
+            row[0..2].iter().map(mark).collect::<Vec<_>>().join(" "),
+            row[2..4].iter().map(mark).collect::<Vec<_>>().join(" "),
+            row[4..6].iter().map(mark).collect::<Vec<_>>().join(" "));
+        for (o, &(profile, model)) in row.iter().zip(&setups) {
+            if !o.pass {
+                failures.push(format!("{} {} {:?}: {:?}", name, supply_profiles()[profile].name, model, o.reasons));
+            }
+        }
+    }
+    println!("{} of {} runs passed", outs.iter().filter(|o| o.pass).count(), outs.len());
+    for f in &failures {
+        println!("  {}", f);
+    }
+    assert!(failures.is_empty(), "{} runs failed", failures.len());
+}

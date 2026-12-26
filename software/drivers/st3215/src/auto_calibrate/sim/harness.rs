@@ -32,6 +32,10 @@ pub enum Start {
     /// the table, the upper arm bridges the two (start poses S04 and S05 of the real
     /// follower, 2026-12-08: the stand-up reported "Balanced" and the arm stayed down).
     LyingFlat,
+    /// The calibrated (displayed) positions of a recorded start pose, motors 1..8, torque off:
+    /// the arm falls from there as the real one does (test sets A, B, C; see
+    /// `elrobot_sim_abc_sets`). Values outside a joint's range are kept just inside it.
+    Positions([u16; JOINTS]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -169,6 +173,18 @@ pub fn lying_flat_pose(model: &ArmModel) -> [f64; JOINTS] {
     [at(0, 2083.0), model.joints[1].upper - 0.03, at(2, 1763.0), at(3, 1357.0), at(4, 1316.0), at(5, 1919.0), at(6, 2208.0), mid(7)]
 }
 
+/// See `Start::Positions`: a displayed position is 2048 at the middle of the joint's range,
+/// one tick per `1 / TICKS_PER_RAD` (as in `lying_flat_pose`).
+pub fn positions_pose(model: &ArmModel, p: &[u16; JOINTS]) -> [f64; JOINTS] {
+    let mut q = [0.0; JOINTS];
+    for (j, v) in q.iter_mut().enumerate() {
+        let jd = &model.joints[j];
+        let mid = 0.5 * (jd.lower + jd.upper);
+        *v = (mid + (p[j] as f64 - 2048.0) / TICKS_PER_RAD).clamp(jd.lower + 0.03, jd.upper - 0.03);
+    }
+    q
+}
+
 pub fn build_world(trial: &Trial) -> World {
     let mut rng = Rng(trial.seed ^ 0xA5A5_5A5A_1234_5678);
     let mut profile = supply_profiles()[trial.profile].clone();
@@ -179,6 +195,7 @@ pub fn build_world(trial: &Trial) -> World {
     world.q = match trial.start {
         Start::RestPose => rest_pose(&world.model),
         Start::LyingFlat => lying_flat_pose(&world.model),
+        Start::Positions(p) => positions_pose(&world.model, &p),
         _ => random_valid_pose(&world.model, &mut rng),
     };
     // (Both numbers were measured on a follower and say nothing about a leader.)
