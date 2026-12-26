@@ -9,14 +9,7 @@
 //!    their present position, motors that hold comfortably keep their goal.
 //!    Nothing drops. The supply voltage picks the torque table (12 V follower
 //!    or 5-7 V leader).
-//! 2. Gripper (motor 8): both stops. It is free in any pose. On a leader it is
-//!    also the strength test: its speed at two torque limits gives the no-load
-//!    speed, and with the supply voltage the gear ratio and stall torque of
-//!    this motor type. If the shoulder (motor 2) would be too weak, the run
-//!    stops here - before anything heavy has moved - with a message like
-//!    "Motor 2 too weak at this supply (5.0 V) ...; calibrate at 7 V". The stop
-//!    positions do not depend on the voltage, so that result is valid at 5 V.
-//! 3. Stand up: motors 4, 3, 2 are moved "uphill" (against gravity) until the
+//! 2. Stand up: motors 4, 3, 2 are moved "uphill" (against gravity) until the
 //!    holding load is about zero. Gravity is measured with a small wiggle so
 //!    gearbox friction cancels. The light end goes first, so the shoulder
 //!    lifts a folded arm. The result is a compact, upright arm with the
@@ -31,6 +24,13 @@
 //!    a wiggle that moved freely both ways and did not look like a support.
 //!    A follower shoulder that cannot lift the arm as it lies gets more
 //!    torque for the next round, after the other two have folded the arm.
+//! 3. Gripper (motor 8): both stops, once the arm stands (it is free in any pose). On a leader it is
+//!    also the strength test: its speed at two torque limits gives the no-load
+//!    speed, and with the supply voltage the gear ratio and stall torque of
+//!    this motor type. If the shoulder (motor 2) would be too weak, the run
+//!    stops here, with the arm held upright, with a message like
+//!    "Motor 2 too weak at this supply (5.0 V) ...; calibrate at 7 V". The stop
+//!    positions do not depend on the voltage, so that result is valid at 5 V.
 //! 4. Wrist (7, 5, 6): full sweeps to both stops; they are free up there.
 //! 5. Motor 4: nearest stop from "forearm up". Motor 3: back stop while motor
 //!    4 keeps the forearm up. From then on all pitch angles are known. The
@@ -2432,14 +2432,15 @@ impl AnyPose<'_> {
         self.cal.next_step("Holding all motors").await?;
         self.prepare().await?;
 
-        // The gripper is free in any pose. On a leader it also serves as the strength test.
+        self.cal.next_step("Standing up").await?;
+        self.stand_up().await?;
+
+        // The gripper is free in any pose; it is measured once the arm stands, off the table.
+        // On a leader it also serves as the strength test.
         self.cal.next_step("Motor 8: finding both ends (gripper)").await?;
         self.calibrate_free(J8).await?;
         self.check_strength().await?;
         self.centre_free(J8).await?;
-
-        self.cal.next_step("Standing up").await?;
-        self.stand_up().await?;
 
         // Wrist: free while the forearm points up.
         for (j, name) in [(J7, "wrist roll"), (J5, "forearm roll"), (J6, "wrist pitch")] {
@@ -2755,14 +2756,13 @@ impl AnyPose<'_> {
         }
     }
 
-    /// Strength check of a leader arm, before anything heavy moves.
+    /// Strength check of a leader arm, once it stands.
     ///
     /// The gripper motor carries no weight, so its speed at a given duty shows the no-load
     /// speed of this motor type at this supply (two runs with different torque limits; the
     /// friction cancels in the difference). No-load speed and supply voltage give the gear
     /// ratio and with it the stall torque. If that is below what the shoulder needs, the run
-    /// ends here with a clear message and the arm is left as it was found - much better
-    /// than a shoulder that gives way half way up.
+    /// ends here with a clear message and the arm held where it stands.
     async fn check_strength(&mut self) -> CalResult<()> {
         if !self.leader {
             return Ok(());
@@ -2794,13 +2794,8 @@ impl AnyPose<'_> {
             no_load, self.supply, stall
         );
         if stall * self.hold[J2] < MIN_COLUMN_TORQUE {
-            // Leave the arm as it was found.
+            // The arm stands by now: it stays held (torque off would drop it).
             self.move_joints(&[(J8, (lo + hi) / 2)], 700.0).await?;
-            for j in 0..JOINTS {
-                if !self.initial_torque[j] {
-                    self.cal.set_torque(j as u8 + 1, 0).await?;
-                }
-            }
             return Err(self.too_weak(
                 J2,
                 &format!("about {:.2} N*m, the shoulder needs {:.2} N*m", stall * self.hold[J2], MIN_COLUMN_TORQUE),
