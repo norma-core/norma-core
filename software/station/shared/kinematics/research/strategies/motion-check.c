@@ -168,6 +168,68 @@
 */
 /*@ proof motion_gap_kept: pair_gap_first, pair_gap_second, axis_first, axis_second, turn_first,
     turn_second, aim_first, aim_second; */
+/* As motion_gap_kept across least_overlap's final store of the sum, with readiness and a
+ * longer last try. */
+/*@ strategy overlap_kept:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \goal(g:P_motion_ready((..))), \select(g), \children(overlap_kept_open));
+*/
+/*@ strategy overlap_kept_open:
+      \tactic("Wp.unfold", \goal(g:P_motion_ready((..))), \select(g), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_ready((..))), \select(h), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \pattern(P_pose_quality((..))), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_slot((..))), \select(h), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_output((..))), \select(h), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S8((..))), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S7((..))), \children(overlap_kept_open)),
+      \tactic("Wp.split", \goal(g), \children(overlap_kept_open)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(overlap_kept_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(overlap_kept_open)),
+      \prover("alt-ergo","z3","cvc5",20),
+      \prover("alt-ergo","z3","cvc5",180);
+*/
+/* As motion_gap_kept for overlap_store. The provers come before the split on the written
+ * index: in the equal case Qed reduces the separation of the cell from the shape's own
+ * vertices to a quantified order of two indices with no term to instantiate it on. */
+/*@ strategy keep_store:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(keep_store_open));
+*/
+/*@ strategy keep_store_open:
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(keep_store_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_slot((..))), \select(h), \children(keep_store_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(keep_store_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_output((..))), \select(h), \children(keep_store_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(keep_store_open)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(keep_store_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(keep_store_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S8((..))), \children(keep_store_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(keep_store_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S7((..))), \children(keep_store_open)),
+      \tactic("Wp.split", \goal(g), \children(keep_store_open)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(keep_store_open)),
+      \prover("alt-ergo","z3","cvc5",30),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(keep_store_open)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof keep_store: keep_placed_low, keep_placed_high; */
+/* Placement at least_overlap's exit, from the asserts after overlap_store: only the end of
+ * the local state's scope lies between. */
+/*@ strategy overlap_exit:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(overlap_exit)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(overlap_exit)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(overlap_exit)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(overlap_exit)),
+      \tactic("Wp.split", \goal(a && b), \children(overlap_exit)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",90);
+*/
+/*@ proof overlap_exit: overlap_kept_low, overlap_kept_high; */
 /* A local against a formal: the regions differ, so only the definition is needed. */
 /*@ strategy motion_local_apart:
       \tactic("Wp.split", \goal(g), \children(motion_local_apart)),
@@ -1711,7 +1773,146 @@
 */
 /*@ proof step_out: step_out_start, step_out_gap, step_out_first, step_s_place, step_s_gap,
     step_s_first, flip_init, flip_counts, flip_fraction, flip_value, flip_out,
-    step_out_flip, step_out_advance; */
+    step_out_flip, step_out_advance, pair_counts, pair_fraction, pair_release; */
+/* The walk's phase, directions and d from call to call through an iteration, each from the
+ * call's postconditions or across the writes of a call that leaves them alone. */
+/*@ strategy step_walk:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.unfold", \goal(g:P_walk_out_state((..))), \select(g), \children(step_walk)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_out_state((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.unfold", \goal(g:P_walk_s_state((..))), \select(g), \children(step_walk)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_s_state((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.unfold", \goal(g:P_walk_phase((..))), \select(g), \children(step_walk)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_phase((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.unfold", \goal(g:P_walk_pair((..))), \select(g), \children(step_walk)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_pair((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g), \children(step_walk)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_direction((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.unfold", \goal(g:P_vec_cells((..))), \select(g), \children(step_walk)),
+      \tactic("Wp.unfold", \incontext(h:P_vec_cells((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_cells((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_fields_kept((..))), \select(h), \children(step_walk)),
+      \tactic("Wp.split", \goal(a && b), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,2)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,3)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,6)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,9)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,12)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,16)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,48)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,192)[q]), \select(e), \children(step_walk)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(step_walk)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+
+
+/*@ strategy step_near:
+      \tactic("Wp.split", \goal(a && b), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,2)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,3)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,6)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,9)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,12)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,16)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,48)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,192)[q]), \select(e), \children(step_near)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(step_near)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+
+/* The cell form of a vector across a few writes, without opening the walk predicates. */
+/*@ strategy step_cells:
+      \tactic("Wp.unfold", \goal(g:P_vec_cells((..))), \select(g), \children(step_cells)),
+      \tactic("Wp.unfold", \incontext(h:P_vec_cells((..))), \select(h), \children(step_cells)),
+      \tactic("Wp.split", \goal(a && b), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,1)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,2)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,3)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,6)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,9)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,12)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,16)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,48)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,192)[q]), \select(e), \children(step_cells)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(step_cells)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof step_walk: step_walk_place, step_vec_place, step_walk_direction, step_vec_direction,
+    step_walk_gap, step_vec_gap, step_walk_travel, step_vec_travel,
+    step_walk_overlap, step_vec_overlap, step_walk_first, step_vec_first,
+    step_walk_flip, step_vec_flip, step_walk_contact, step_vec_contact,
+    step_cells_gap, step_d_overlap, step_vec_advance, fold_cells; */
+/* The shape facts of the walk across the radius store and bound_travel's writes of rate and
+ * drift: the slots keep the three cells apart from the shapes. */
+/*@ strategy travel_kept:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(travel_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_output((..))), \select(g), \children(travel_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_slot((..))), \select(g), \children(travel_kept)),
+      \tactic("Wp.unfold", \goal(g:P_fk_pose_numeric_equal((..))), \select(g), \children(travel_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_shape((..))), \select(h), \children(travel_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(travel_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_slot((..))), \select(h), \children(travel_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(travel_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_output((..))), \select(h), \children(travel_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(travel_kept)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(travel_kept)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(travel_kept)),
+      \tactic("Wp.unfold", \pattern(IsInit_S8((..))), \children(travel_kept)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(travel_kept)),
+      \tactic("Wp.unfold", \pattern(IsInit_S7((..))), \children(travel_kept)),
+      \tactic("Wp.split", \goal(g), \children(travel_kept)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(travel_kept)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(travel_kept)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(travel_kept)),
+      \prover("alt-ergo","z3","cvc5",20),
+      \prover("alt-ergo","z3","cvc5",180);
+*/
+/*@ proof travel_kept: travel_slots_low, travel_slots_high, stored_placed_low, stored_placed_high,
+    travel_placed_low, travel_placed_high, travel_world, travel_output, trip_stored_low,
+    trip_stored_high, trip_placed_low, trip_placed_high, trip_world,
+    keep_world; */
+/* motion_ready after the radius store and bound_travel: ready_carry gathers the state before
+ * the store and the unchanged pose cells under one name, so ready_carried has one instance
+ * per shape to find. */
+/*@ strategy travel_carry:
+      \tactic("Wp.split", \goal(a && b), \children(travel_carry)),
+      \tactic("Wp.unfold", \goal(g:P_ready_carry((..))), \select(g), \children(travel_carry)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof travel_carry: travel_carry, trip_carry, keep_carry; */
+/* The model, the path and the joint facts across the radius store in walk_travel. */
+/*@ strategy trip_kept:
+      \tactic("Wp.unfold", \goal(g:P_motion_model_kept((..))), \select(g), \children(trip_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_path_kept((..))), \select(g), \children(trip_kept)),
+      \tactic("Wp.unfold", \goal(g:P_travel_joints((..))), \select(g), \children(trip_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_travel_joints((..))), \select(h), \children(trip_kept)),
+      \tactic("Wp.split", \goal(a && b), \children(trip_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(trip_kept)),
+      \tactic("Wp.unfold", \pattern(P_fk_pose_numeric_equal((..))), \children(trip_kept)),
+      \tactic("Wp.unfold", \pattern(P_translation_bounded((..))), \children(trip_kept)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",120);
+*/
+/*@ proof trip_kept: trip_kept, trip_joints; */
+/*@ strategy ready_carried:
+      \tactic("Wp.unfold", \incontext(h:P_ready_carry((..))), \select(h), \children(ready_carried)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof ready_carried: ready_carried; */
+/*@ proof step_near: step_near_direction, step_near_gap; */
+/*@ proof step_cells: flip_vectors, again_d; */
 /* Before walk_place: walk_out_state from the invariants at the head of the iteration, with
  * s0, c0 and rel0 the values at Pre; the call hands it back in place_out_state. At the flip,
  * walk_out_state from its fields. */
@@ -1722,6 +1923,16 @@
       \prover("alt-ergo","cvc5",60);
 */
 /*@ proof step_out_call: step_out_iter, flip_release; */
+/* The walk's position before the placement call, from the phase invariant. */
+/*@ strategy step_s_open:
+      \tactic("Wp.unfold", \goal(g:P_walk_s_state((..))), \select(g), \children(step_s_open)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_phase((..))), \select(h), \children(step_s_open)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_cells((..))), \select(h), \children(step_s_open)),
+      \tactic("Wp.split", \goal(a && b), \children(step_s_open)),
+      \prover("alt-ergo","cvc5",10),
+      \prover("alt-ergo","cvc5",60);
+*/
+/*@ proof step_s_open: step_s_iter; */
 /* The invariants on the result fields at the end of an iteration: step_out_advance opened, with
  * s0, c0 and rel0 the values at Pre. */
 /*@ strategy step_out_loop:
@@ -2272,6 +2483,72 @@
       \prover("alt-ergo","cvc5",180);
 */
 /*@ proof shape_hop: call_travel_3, call_travel_4, call_travel_8; */
+/* The pair's shape pointers and their link order across an iteration: the calls of the body
+ * write neither the pointers nor the shapes, so each read is peeled down to the loop head. */
+/*@ strategy shapes_kept:
+      \tactic("Wp.clear", \incontext(h:P_motion_direction((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_vertices_walk_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_out_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_fk_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_ready((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_placed((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_shape((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_out_state((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_slot((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_fields_walk_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_phase((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_pose_quality((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_world_cells((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_s_state((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_path((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_cover((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_cells((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_shape_parameters_valid((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_sample_placement((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_projection_value_certificate((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_value_kept((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_layout_kept((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_shape_kept((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_output((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_out_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_ready((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_cells((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_inputs_kept((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_fk_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_model_quality((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_fk_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_fields_kept((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_base_cells((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_walk_base((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_sample_trace((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_sample_model((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_path_kept((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_walk_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_kept((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_fk_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_model_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_links_walk_apart((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_motion_anchors((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.clear", \incontext(h:P_joints_ready((..))), \select(h), \children(shapes_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_local_pose((..))), \select(h),
+        \children(shapes_kept)),
+      \tactic("Wp.unfold", \goal(g:P_translation_bounded((..))), \select(g), \children(shapes_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_translation_bounded((..))), \select(h),
+        \children(shapes_kept)),
+      \tactic("Wp.split", \goal(a && b), \children(shapes_kept)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(shapes_kept)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(shapes_kept)),
+      \prover("alt-ergo",2),
+      \prover("cvc5",20),
+      \prover("alt-ergo","cvc5",60),
+      \prover("alt-ergo","cvc5",180);
+*/
+/*@ proof shapes_kept: walk_shapes; */
 /* The path values over the pair's links: instances of path_ready. */
 /*@ strategy path_call:
       \tactic("Wp.unfold", \incontext(h:P_path_ready((..))), \select(h), \children(path_call)),
