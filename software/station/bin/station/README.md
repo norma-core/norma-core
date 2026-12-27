@@ -484,7 +484,11 @@ connected, peers exchange addresses over the encrypted session and test
 direct UDP. They switch when the direct path scores better on round-trip
 time and probe loss. The `--web` and `--tcp` listeners are independent.
 
-Station uses ncmesh 0.3.2. When upgrading from 0.2.x, update Station, Cloud,
+Station and its temporary Cloud Viewer sessions ask configured relays for
+verified public volunteer relays. A volunteer can see the connecting IP and
+traffic timing. Viewer sessions stay relayed, including on the same LAN.
+
+Station uses ncmesh 0.3.3. When upgrading from 0.2.x, update Station, Cloud,
 clients and relays in the same maintenance window. Older clients may expect
 a peer address in relay discovery replies. Since 0.3.0, peers exchange direct
 addresses inside the encrypted session. Mesh IDs and private invites stay valid.

@@ -120,6 +120,7 @@ class Client:
                     defaults = () if self._direct_addrs else (DEFAULT_MESH_RELAY,)
                     async with await MeshClient.start(
                         directory, relays=defaults, tcp_relays=defaults,
+                        community_relays=True,
                     ) as self._mesh:
                         await self._reconnect()
             else:

@@ -100,6 +100,7 @@ async fn lease(
         .tempdir()?;
     let mut settings = MeshServiceConfig::new(state.path(), config.listen);
     settings.set_relays(&config.relays, &config.tcp_relays)?;
+    settings.enable_community_relays = true;
     settings.max_peers = 1;
     settings.relay_only = true;
     settings.auto_upgrade_direct = false;

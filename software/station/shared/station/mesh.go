@@ -53,7 +53,7 @@ func NewMeshClient(ctx context.Context, endpoint *ncmesh.Endpoint, address strin
 	if err != nil {
 		return nil, err
 	}
-	cfg := ncmesh.Config{StateDir: dir}
+	cfg := ncmesh.Config{StateDir: dir, EnableCommunityRelays: true}
 	if len(direct) == 0 {
 		cfg.Relays = []string{DefaultMeshRelay}
 		cfg.TCPRelays = []string{DefaultMeshRelay}

@@ -33,7 +33,9 @@ Pass a TCP host with an optional port (default 8888) or the permanent
 Treat the invite as private. `NewStationClient` creates a fresh Mesh identity
 for each call, so each call needs the invite. It discovers Station through
 `mesh.normacore.dev:443` over UDP or TCP and can switch to direct UDP.
-Configure routing outside the address.
+The configured relay can suggest verified public volunteer relays. A volunteer
+can see the connecting IP and traffic timing. When you supply an endpoint,
+you control discovery with `EnableCommunityRelays`.
 
 For a Station with a peer allow list, pass a persistent
 `*ncmesh.Endpoint` from `github.com/norma-core/ncmesh/src/shared/meshgo` to

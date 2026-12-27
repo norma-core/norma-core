@@ -39,7 +39,11 @@ The default TCP port is 8888. Mesh uses virtual port 1 for framed NormFS
 and verifies Station's setup ID against the authenticated peer. Each call
 without a shared client needs the invite because it creates a temporary
 identity. It discovers Station through `mesh.normacore.dev:443`
-over UDP or TCP. Both peers can upgrade to direct UDP. For direct-only
+over UDP or TCP and asks the configured relay for verified public volunteers.
+A volunteer can see the connecting IP and traffic timing. A shared client
+controls discovery with `community_relays`.
+
+Both peers can upgrade to direct UDP. For direct-only
 access without relay discovery, pass `direct_addrs=["192.0.2.1:47621"]`
 to `new_station_client`.
 
@@ -62,6 +66,7 @@ async def connect(address, logger):
     relay = "mesh.normacore.dev:443"
     async with await MeshClient.start(
         "./python-client-state", relays=[relay], tcp_relays=[relay],
+        community_relays=True,
     ) as mesh:
         print(mesh.mesh_id)
         async with await new_station_client(address, logger, mesh=mesh) as station:

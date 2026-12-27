@@ -170,7 +170,9 @@ first use. `npm run package:dir` builds and includes the plugin.
    private links out of command lines and environment variables.
 
 Cockpit and Station use `mesh.normacore.dev:443` for discovery over UDP
-and TCP. Once connected, peers exchange addresses over the encrypted
+and TCP. They ask the configured relay for verified public volunteer relays.
+A volunteer can see the connecting IP and traffic timing.
+Once connected, peers exchange addresses over the encrypted
 session and test direct UDP. They switch when the direct path wins the
 latency and loss comparison. The Mesh ID stays the same. To use a private relay, set
 `COCKPIT_MESH_RELAY` to its `host:port` before starting Cockpit and

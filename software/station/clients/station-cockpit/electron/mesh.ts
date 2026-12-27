@@ -14,7 +14,15 @@ interface Plugin {
   connectTunnel(listenAddr: string | null): Socket;
   parseAddress(uri: string): { nodeId: string; hasKeys: boolean; cleanUri: string };
   deriveAddressFromSeedDir(config: { stateDir: string }): { nodeId: string };
-  MeshClient: { start(config: { stateDir: string; listen: string; relays: string[]; tcpRelays: string[] }): Promise<NativeClient> };
+  MeshClient: {
+    start(config: {
+      stateDir: string;
+      listen: string;
+      relays: string[];
+      tcpRelays: string[];
+      communityRelays: boolean;
+    }): Promise<NativeClient>;
+  };
 }
 
 // Bound both incoming allocations and outstanding writes on the local connection.
@@ -90,6 +98,7 @@ export class MeshPlugin {
       listen: '0.0.0.0:0',
       relays: [relay],
       tcpRelays: [relay],
+      communityRelays: true,
     }).catch((error) => {
       this.running = undefined;
       throw error;
