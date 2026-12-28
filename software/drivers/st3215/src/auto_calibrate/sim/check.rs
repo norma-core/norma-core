@@ -74,7 +74,14 @@ impl CheckConfig {
     }
     /// Rigid gears, nominal arm, perfect bus; contacts, stops and friction stay on.
     pub fn ideal() -> Self {
-        Self { backlash: false, elasticity: false, bus_faults: false, spread: false, servo_quirks: false, ..Self::full() }
+        Self {
+            backlash: false,
+            elasticity: false,
+            bus_faults: false,
+            spread: false,
+            servo_quirks: false,
+            ..Self::full()
+        }
     }
 }
 
@@ -157,7 +164,13 @@ impl Check {
     fn new(world: &World, cfg: CheckConfig, seed: u64) -> Self {
         let geom = arm_geom(world.model.variant);
         let mut rng = Rng(seed ^ 0xC4EC_0DE1_5EED_0001);
-        let mut spread = |lo: f64, hi: f64, nominal: f64| if cfg.spread { rng.range(lo, hi) } else { nominal };
+        let mut spread = |lo: f64, hi: f64, nominal: f64| {
+            if cfg.spread {
+                rng.range(lo, hi)
+            } else {
+                nominal
+            }
+        };
         let mut mass = [0.0; BODIES];
         let mut inertia = [[[0.0; 3]; 3]; BODIES];
         for b in 0..BODIES {
@@ -166,17 +179,21 @@ impl Check {
             inertia[b] = geom.bodies[b].inertia;
             // The URDF rounds small tensors to zero: never less than a 8 mm ball of that mass.
             let floor = world.model.bodies[b].mass * 0.008 * 0.008 * 0.4;
-            for i in 0..3 {
-                inertia[b][i][i] = inertia[b][i][i].max(floor);
-                for j in 0..3 {
-                    inertia[b][i][j] *= k;
+            for (i, row) in inertia[b].iter_mut().enumerate() {
+                row[i] = row[i].max(floor);
+                for cell in row.iter_mut() {
+                    *cell *= k;
                 }
             }
         }
         let p = &world.profile;
         let mut stall = [p.stall_torque; JOINTS];
         let mut no_load = [p.no_load_speed; JOINTS];
-        let mut gear_k = [if cfg.elasticity { GEAR_STIFFNESS } else { RIGID_GEAR_STIFFNESS }; JOINTS];
+        let mut gear_k = [if cfg.elasticity {
+            GEAR_STIFFNESS
+        } else {
+            RIGID_GEAR_STIFFNESS
+        }; JOINTS];
         let mut backlash_half = [0.0; JOINTS];
         let mut link_friction = [if cfg.friction { LINK_FRICTION } else { 0.0 }; JOINTS];
         for i in 0..JOINTS {
@@ -224,11 +241,27 @@ impl Check {
             worst_self: (0, 0, 0.0, 0.0),
             worst_self_when: (String::new(), [0.0; JOINTS]),
             self_pairs,
-            anchors: geom.bodies.iter().map(|b| vec![None; b.hull.len()]).collect(),
+            anchors: geom
+                .bodies
+                .iter()
+                .map(|b| vec![None; b.hull.len()])
+                .collect(),
             anchors_used: [false; BODIES],
-            cluster_w: geom.bodies.iter().map(|b| vec![[0.0; 3]; b.clusters.len()]).collect(),
-            sphere_w: geom.bodies.iter().map(|b| vec![[0.0; 3]; b.spheres.len()]).collect(),
-            sphere_stamp: geom.bodies.iter().map(|b| vec![0; b.spheres.len()]).collect(),
+            cluster_w: geom
+                .bodies
+                .iter()
+                .map(|b| vec![[0.0; 3]; b.clusters.len()])
+                .collect(),
+            sphere_w: geom
+                .bodies
+                .iter()
+                .map(|b| vec![[0.0; 3]; b.spheres.len()])
+                .collect(),
+            sphere_stamp: geom
+                .bodies
+                .iter()
+                .map(|b| vec![0; b.spheres.len()])
+                .collect(),
             tick: 0,
             table_hits: Vec::new(),
             self_hits: Vec::new(),
@@ -256,7 +289,10 @@ impl Check {
             let b = i + 1;
             mc += self.mass[b];
             first = add(first, scale(com[b], self.mass[b]));
-            about_origin = mat_add(&about_origin, &mat_add(&iw[b], &point_inertia(self.mass[b], com[b])));
+            about_origin = mat_add(
+                &about_origin,
+                &mat_add(&iw[b], &point_inertia(self.mass[b], com[b])),
+            );
             let cc = scale(first, 1.0 / mc);
             let shift = point_inertia(-mc, cc);
             let ic = mat_add(&about_origin, &shift);
@@ -294,7 +330,12 @@ impl Check {
                 gravity[j] += dot(frames.axis[j], cross(lever, weight));
             }
         }
-        Dynamics { mass, gravity, coriolis, potential }
+        Dynamics {
+            mass,
+            gravity,
+            coriolis,
+            potential,
+        }
     }
 
     /// Finds the spheres that are inside the table or inside a sphere of another body.
@@ -322,7 +363,13 @@ impl Check {
                 let p = world_point(frames, b, s.c);
                 let pen = s.r - p[2];
                 if pen > 0.0 {
-                    self.table_hits.push(TableHit { body: b, hull_index: k, p, r: s.r, pen });
+                    self.table_hits.push(TableHit {
+                        body: b,
+                        hull_index: k,
+                        p,
+                        r: s.r,
+                        pen,
+                    });
                 } else if self.anchors_used[b] {
                     self.anchors[b][k] = None;
                 }
@@ -374,7 +421,11 @@ impl Check {
                             let dist2 = dot(d, d);
                             if dist2 < (ra + rb) * (ra + rb) {
                                 let dist = dist2.sqrt();
-                                let n = if dist > 1e-9 { scale(d, 1.0 / dist) } else { [0.0, 0.0, 1.0] };
+                                let n = if dist > 1e-9 {
+                                    scale(d, 1.0 / dist)
+                                } else {
+                                    [0.0, 0.0, 1.0]
+                                };
                                 let pen = ra + rb - dist;
                                 let x = add(wb, scale(n, rb - pen / 2.0));
                                 self.self_hits.push(SelfHit { a, b, x, n, pen });
@@ -389,13 +440,18 @@ impl Check {
     fn sphere_world(&mut self, frames: &Frames, body: usize, index: usize) -> V3 {
         if self.sphere_stamp[body][index] != self.tick {
             self.sphere_stamp[body][index] = self.tick;
-            self.sphere_w[body][index] = world_point(frames, body, self.geom.bodies[body].spheres[index].c);
+            self.sphere_w[body][index] =
+                world_point(frames, body, self.geom.bodies[body].spheres[index].c);
         }
         self.sphere_w[body][index]
     }
 
     /// Deepest overlap (m) with the table and per checked body pair in a pose; for tests.
-    pub fn overlaps(&mut self, model: &ArmModel, q: &[f64; JOINTS]) -> (f64, Vec<(usize, usize, f64)>) {
+    pub fn overlaps(
+        &mut self,
+        model: &ArmModel,
+        q: &[f64; JOINTS],
+    ) -> (f64, Vec<(usize, usize, f64)>) {
         let frames = model.fk(q);
         self.collide(&frames);
         let table = self.table_hits.iter().map(|h| h.pen).fold(0.0, f64::max);
@@ -417,6 +473,8 @@ fn self_skip(_variant: ArmVariant, _a: usize, _b: usize) -> bool {
 }
 
 /// Solves `a x = b` for a symmetric positive definite matrix given as its Cholesky factor.
+// (Index loops: the plain form of the matrix algorithm.)
+#[allow(clippy::needless_range_loop)]
 fn cholesky(a: &mut [[f64; N]; N]) {
     for j in 0..N {
         for k in 0..j {
@@ -453,7 +511,17 @@ fn cholesky_solve(l: &[[f64; N]; N], b: &mut [f64; N]) {
 
 /// Adds a spring-damper along `j` (link coordinates only) to the implicit system:
 /// force = -k * (e + dt * j.v) - d * j.v.
-fn add_row(a: &mut [[f64; N]; N], rhs: &mut [f64; N], j: &[f64; JOINTS], upto: usize, k: f64, d: f64, e: f64, dt: f64) {
+#[allow(clippy::too_many_arguments)]
+fn add_row(
+    a: &mut [[f64; N]; N],
+    rhs: &mut [f64; N],
+    j: &[f64; JOINTS],
+    upto: usize,
+    k: f64,
+    d: f64,
+    e: f64,
+    dt: f64,
+) {
     let w = dt * dt * k + dt * d;
     let push = -dt * k * e;
     for r in 0..upto {
@@ -531,9 +599,9 @@ impl World {
         if !c.cfg.coupling {
             for i in 0..JOINTS {
                 dynamics.coriolis[i] = 0.0;
-                for j in 0..JOINTS {
+                for (j, cell) in dynamics.mass[i].iter_mut().enumerate() {
                     if i != j {
-                        dynamics.mass[i][j] = 0.0;
+                        *cell = 0.0;
                     }
                 }
             }
@@ -559,7 +627,15 @@ impl World {
         for i in 0..JOINTS {
             let displayed = self.displayed(i);
             let enc_speed = self.model.joints[i].enc_dir * self.thetad[i];
-            tau[JOINTS + i] = self.servo_step(i, displayed, enc_speed, dt, c.stall[i], c.no_load[i], deadband);
+            tau[JOINTS + i] = self.servo_step(
+                i,
+                displayed,
+                enc_speed,
+                dt,
+                c.stall[i],
+                c.no_load[i],
+                deadband,
+            );
             c.load[i] += (self.servos[i].duty - c.load[i]) * (dt / LOAD_FILTER_S).min(1.0);
         }
 
@@ -588,7 +664,14 @@ impl World {
                 let reduced = m[i][i] * c.rotor[i] / (m[i][i] + c.rotor[i]);
                 (k, 2.0 * GEAR_DAMPING_RATIO * (k * reduced).sqrt())
             } else {
-                (0.0, if c.cfg.friction { FREE_PLAY_DAMPING } else { 0.0 })
+                (
+                    0.0,
+                    if c.cfg.friction {
+                        FREE_PLAY_DAMPING
+                    } else {
+                        0.0
+                    },
+                )
             };
             let w = dt * dt * k + dt * d;
             let mi = JOINTS + i;
@@ -659,7 +742,9 @@ impl World {
                         continue;
                     }
                     body_force += force;
-                    push_apart(&mut a, &mut rhs, &jn, body, k, d, h.pen, weight, c.settling, dt);
+                    push_apart(
+                        &mut a, &mut rhs, &jn, body, k, d, h.pen, weight, c.settling, dt,
+                    );
                     if !c.cfg.friction || !c.cfg.table_friction {
                         continue;
                     }
@@ -697,7 +782,11 @@ impl World {
             let mut at = 0;
             while at < hits.len() {
                 let (ba, bb) = (hits[at].a, hits[at].b);
-                let end = at + hits[at..].iter().take_while(|h| h.a == ba && h.b == bb).count();
+                let end = at
+                    + hits[at..]
+                        .iter()
+                        .take_while(|h| h.a == ba && h.b == bb)
+                        .count();
                 let total_pen: f64 = hits[at..end].iter().map(|h| h.pen).sum();
                 let mut pair_force = 0.0;
                 for h in &hits[at..end] {
@@ -716,13 +805,22 @@ impl World {
                         continue;
                     }
                     pair_force += force;
-                    push_apart(&mut a, &mut rhs, &jn, ba, k, d, h.pen, weight, c.settling, dt);
+                    push_apart(
+                        &mut a, &mut rhs, &jn, ba, k, d, h.pen, weight, c.settling, dt,
+                    );
                 }
                 max_self = max_self.max(pair_force);
                 if pair_force > c.worst_self.2 && !c.settling {
                     c.worst_self = (ba, bb, pair_force, self.t);
                     c.worst_self_when = (
-                        format!("{} duty% {:?}", self.phase, self.servos.iter().map(|s| (s.duty * 100.0).round()).collect::<Vec<_>>()),
+                        format!(
+                            "{} duty% {:?}",
+                            self.phase,
+                            self.servos
+                                .iter()
+                                .map(|s| (s.duty * 100.0).round())
+                                .collect::<Vec<_>>()
+                        ),
                         self.q.map(|v| v.to_degrees().round()),
                     );
                 }
@@ -780,9 +878,9 @@ impl World {
             }
         }
 
+        self.qd.copy_from_slice(&v_new[..JOINTS]);
+        self.thetad.copy_from_slice(&v_new[JOINTS..2 * JOINTS]);
         for i in 0..JOINTS {
-            self.qd[i] = v_new[i];
-            self.thetad[i] = v_new[JOINTS + i];
             self.q[i] += dt * self.qd[i];
             self.theta[i] += dt * self.thetad[i];
         }
@@ -809,7 +907,8 @@ impl World {
 
     /// True when nothing moves (used to wait for the start pose to settle).
     pub fn at_rest(&self) -> bool {
-        self.qd.iter().all(|v| v.abs() < 0.005) && (!self.detailed || self.thetad.iter().all(|v| v.abs() < 0.005))
+        self.qd.iter().all(|v| v.abs() < 0.005)
+            && (!self.detailed || self.thetad.iter().all(|v| v.abs() < 0.005))
     }
 
     /// Lets the unpowered arm settle from its start pose (soft contacts first, so that an

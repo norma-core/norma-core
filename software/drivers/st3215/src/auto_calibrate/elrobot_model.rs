@@ -205,13 +205,55 @@ impl ArmModel {
             ),
         };
         let joints = [
-            j([0.0, 0.042489, 0.049005], [0.0, -0.008727, 0.999962], -1.5509, 1.5509, 1.0),
-            j([-0.019668, 0.042123, 0.090938], [-0.999962, -7.6e-5, 0.008726], -1.6122, 1.6122, 1.0),
-            j([-0.01979, 0.041327, 0.182173], [-0.999848, -0.000152, 0.017452], -1.7610, 1.7610, 1.0),
-            j([-0.018817, 0.078489, 0.219238], [-0.99981, 0.008574, 0.017527], -1.7533, 1.7533, 1.0),
-            j([0.001897, 0.161352, 0.219254], [-0.008573, -0.999963, 0.000151], -2.62, 3.252, 1.0),
-            j([-0.018026, 0.204259, 0.219604], [-0.999697, 0.0173, 0.017525], -1.3775, 1.7641, 1.0),
-            j([0.002925, 0.259566, 0.218892], [-0.017144, -0.999812, 0.009029], j7_lower, j7_upper, 1.0),
+            j(
+                [0.0, 0.042489, 0.049005],
+                [0.0, -0.008727, 0.999962],
+                -1.5509,
+                1.5509,
+                1.0,
+            ),
+            j(
+                [-0.019668, 0.042123, 0.090938],
+                [-0.999962, -7.6e-5, 0.008726],
+                -1.6122,
+                1.6122,
+                1.0,
+            ),
+            j(
+                [-0.01979, 0.041327, 0.182173],
+                [-0.999848, -0.000152, 0.017452],
+                -1.7610,
+                1.7610,
+                1.0,
+            ),
+            j(
+                [-0.018817, 0.078489, 0.219238],
+                [-0.99981, 0.008574, 0.017527],
+                -1.7533,
+                1.7533,
+                1.0,
+            ),
+            j(
+                [0.001897, 0.161352, 0.219254],
+                [-0.008573, -0.999963, 0.000151],
+                -2.62,
+                3.252,
+                1.0,
+            ),
+            j(
+                [-0.018026, 0.204259, 0.219604],
+                [-0.999697, 0.0173, 0.017525],
+                -1.3775,
+                1.7641,
+                1.0,
+            ),
+            j(
+                [0.002925, 0.259566, 0.218892],
+                [-0.017144, -0.999812, 0.009029],
+                j7_lower,
+                j7_upper,
+                1.0,
+            ),
             j8,
         ];
 
@@ -238,13 +280,34 @@ impl ArmModel {
             },
         };
         let bodies = [
-            combine(&[(0.068_312, [0.0, 0.013084, 0.019551]), (SERVO_MASS, [0.0, 0.030275, 0.030076])]),
-            combine(&[(0.036_025, [0.000193, 0.053024, 0.046102]), (SERVO_MASS, [-0.000799, 0.042237, 0.078394])]),
-            combine(&[(0.043_134, [0.000519, 0.041762, 0.131427]), (SERVO_MASS, [-0.001031, 0.041442, 0.169466])]),
-            combine(&[(0.037_055, [0.001593, 0.043924, 0.210746]), (SERVO_MASS, [0.000049, 0.065949, 0.218795])]),
-            combine(&[(0.049_105, [0.001598, 0.124837, 0.219711]), (SERVO_MASS, [0.001957, 0.142531, 0.231634])]),
-            combine(&[(0.015_030, [0.000446, 0.176238, 0.219493]), (SERVO_MASS, [0.000733, 0.191553, 0.219271])]),
-            combine(&[(0.037_277, [0.002408, 0.236236, 0.219960]), (SERVO_MASS, [0.002825, 0.240856, 0.231438])]),
+            combine(&[
+                (0.068_312, [0.0, 0.013084, 0.019551]),
+                (SERVO_MASS, [0.0, 0.030275, 0.030076]),
+            ]),
+            combine(&[
+                (0.036_025, [0.000193, 0.053024, 0.046102]),
+                (SERVO_MASS, [-0.000799, 0.042237, 0.078394]),
+            ]),
+            combine(&[
+                (0.043_134, [0.000519, 0.041762, 0.131427]),
+                (SERVO_MASS, [-0.001031, 0.041442, 0.169466]),
+            ]),
+            combine(&[
+                (0.037_055, [0.001593, 0.043924, 0.210746]),
+                (SERVO_MASS, [0.000049, 0.065949, 0.218795]),
+            ]),
+            combine(&[
+                (0.049_105, [0.001598, 0.124837, 0.219711]),
+                (SERVO_MASS, [0.001957, 0.142531, 0.231634]),
+            ]),
+            combine(&[
+                (0.015_030, [0.000446, 0.176238, 0.219493]),
+                (SERVO_MASS, [0.000733, 0.191553, 0.219271]),
+            ]),
+            combine(&[
+                (0.037_277, [0.002408, 0.236236, 0.219960]),
+                (SERVO_MASS, [0.002825, 0.240856, 0.231438]),
+            ]),
             last_body,
             trigger_or_gear,
         ];
@@ -298,7 +361,10 @@ impl ArmModel {
             let p = if i == 0 {
                 jd.pos
             } else {
-                add(origin[i], mat_vec(&parent_rot, sub(jd.pos, self.joints[i - 1].pos)))
+                add(
+                    origin[i],
+                    mat_vec(&parent_rot, sub(jd.pos, self.joints[i - 1].pos)),
+                )
             };
             axis[i] = mat_vec(&parent_rot, jd.axis);
             rot[i + 1] = mat_mul(&parent_rot, &rot_axis(jd.axis, q[i]));
@@ -323,7 +389,10 @@ impl ArmModel {
         let n = self.capsules.len();
         let mut ends = [([0.0; 3], [0.0; 3]); 12];
         for (i, cap) in self.capsules.iter().enumerate() {
-            ends[i] = (self.point(frames, cap.body, cap.a), self.point(frames, cap.body, cap.b));
+            ends[i] = (
+                self.point(frames, cap.body, cap.a),
+                self.point(frames, cap.body, cap.b),
+            );
         }
         for i in 0..n {
             let ca = &self.capsules[i];
@@ -354,7 +423,11 @@ impl ArmModel {
                 let dist = norm(d);
                 let gap = dist - ca.r - cb.r;
                 if gap < max_gap {
-                    let normal = if dist > 1e-9 { scale(d, 1.0 / dist) } else { [0.0, 0.0, 1.0] };
+                    let normal = if dist > 1e-9 {
+                        scale(d, 1.0 / dist)
+                    } else {
+                        [0.0, 0.0, 1.0]
+                    };
                     f(Proximity {
                         body_a: ca.body,
                         body_b: Some(cb.body),
@@ -389,7 +462,10 @@ impl ArmModel {
             let com = self.point(&frames, b, body.com);
             let weight = [0.0, 0.0, -body.mass * 9.81];
             for (i, t) in tau.iter_mut().enumerate().take(b) {
-                *t += dot(frames.axis[i], cross(sub(com, frames.origin[i + 1]), weight));
+                *t += dot(
+                    frames.axis[i],
+                    cross(sub(com, frames.origin[i + 1]), weight),
+                );
             }
         }
         tau
@@ -481,8 +557,16 @@ impl ArmModel {
             let mut best = (prev, f64::INFINITY, f64::INFINITY);
             for da in -7..=7 {
                 for db in -7..=7 {
-                    let a = self.clamp_angle(others[0], prev[0] + da as f64 * grid, 3.0f64.to_radians());
-                    let b = self.clamp_angle(others[1], prev[1] + db as f64 * grid, 3.0f64.to_radians());
+                    let a = self.clamp_angle(
+                        others[0],
+                        prev[0] + da as f64 * grid,
+                        3.0f64.to_radians(),
+                    );
+                    let b = self.clamp_angle(
+                        others[1],
+                        prev[1] + db as f64 * grid,
+                        3.0f64.to_radians(),
+                    );
                     let mut pitch = [0.0; 3];
                     pitch[master - 1] = m;
                     pitch[others[0] - 1] = a;
@@ -548,7 +632,11 @@ fn closest_points(p1: V3, q1: V3, p2: V3, q2: V3) -> (V3, V3) {
         } else {
             let b = dot(d1, d2);
             let denom = a * e - b * b;
-            let mut s0 = if denom > 1e-12 { ((b * f - c * e) / denom).clamp(0.0, 1.0) } else { 0.0 };
+            let mut s0 = if denom > 1e-12 {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             let mut t0 = (b * s0 + f) / e;
             if t0 < 0.0 {
                 t0 = 0.0;
@@ -578,7 +666,12 @@ mod tests {
                 let d = norm(sub(f.origin[i + 1], m.joints[i].pos));
                 assert!(d < 1e-12, "joint {} moved in zero pose", i + 1);
             }
-            assert!(m.clearance(&q) > 0.005, "{:?} zero pose clearance {}", variant, m.clearance(&q));
+            assert!(
+                m.clearance(&q) > 0.005,
+                "{:?} zero pose clearance {}",
+                variant,
+                m.clearance(&q)
+            );
         }
     }
 
@@ -623,11 +716,29 @@ mod tests {
             for master in PITCH {
                 let t = m.balance_table(master);
                 let worst = t.load.iter().cloned().fold(0.0, f64::max);
-                assert!(worst.is_finite(), "{:?} master {}: no clear pose for a row", variant, master + 1);
+                assert!(
+                    worst.is_finite(),
+                    "{:?} master {}: no clear pose for a row",
+                    variant,
+                    master + 1
+                );
                 // Motor 2 lying flat forward is the heaviest case (about 0.4 N*m).
-                assert!(worst < 0.5, "{:?} master {}: load {:.2}", variant, master + 1, worst);
+                assert!(
+                    worst < 0.5,
+                    "{:?} master {}: load {:.2}",
+                    variant,
+                    master + 1,
+                    worst
+                );
                 if std::env::var("SIM_VERBOSE").is_ok() {
-                    println!("{:?} master {} worst {:.2} ends {:.2} / {:.2}", variant, master + 1, worst, t.load[0], t.load[t.load.len() - 1]);
+                    println!(
+                        "{:?} master {} worst {:.2} ends {:.2} / {:.2}",
+                        variant,
+                        master + 1,
+                        worst,
+                        t.load[0],
+                        t.load[t.load.len() - 1]
+                    );
                 }
             }
         }
@@ -670,7 +781,10 @@ mod tests {
 
     #[test]
     fn spans_of_both_variants() {
-        let (follower, leader) = (ArmModel::new(ArmVariant::Follower), ArmModel::new(ArmVariant::Leader));
+        let (follower, leader) = (
+            ArmModel::new(ArmVariant::Follower),
+            ArmModel::new(ArmVariant::Leader),
+        );
         assert!((follower.span_ticks(1) - 2102.0).abs() < 2.0);
         assert!((follower.span_ticks(1) - leader.span_ticks(1)).abs() < 1.0);
         // The wrist roll and motor 8 (gripper / trigger) differ.

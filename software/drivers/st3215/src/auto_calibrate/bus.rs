@@ -49,7 +49,13 @@ impl CalibrationBus for ST3215BusCommunicator {
         error_message: Option<&str>,
     ) {
         ST3215BusCommunicator::update_calibration_progress(
-            self, bus_serial, current_step, total_steps, phase, status, error_message,
+            self,
+            bus_serial,
+            current_step,
+            total_steps,
+            phase,
+            status,
+            error_message,
         )
     }
 

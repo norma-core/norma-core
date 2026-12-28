@@ -408,6 +408,7 @@ impl St3215Port {
         port
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn scan_motors(
         port: &mut tokio_serial::SerialStream,
         com: &Arc<ST3215BusCommunicator>,
@@ -1450,9 +1451,9 @@ impl St3215Port {
 
         // Wrap offset to stay within -2047..2047 range
         if correction > 2047 {
-            correction = correction - 4096;
+            correction -= 4096;
         } else if correction < -2047 {
-            correction = correction + 4096;
+            correction += 4096;
         }
         correction = correction.clamp(-2047, 2047);
         // A correction whose write packet contains 0xFF 0xFF after the header (e.g. -1) may
@@ -1466,7 +1467,11 @@ impl St3215Port {
             if !req.repeats_header() {
                 break;
             }
-            correction = if correction < 2047 { correction + 1 } else { correction - 1 };
+            correction = if correction < 2047 {
+                correction + 1
+            } else {
+                correction - 1
+            };
         }
 
         info!(

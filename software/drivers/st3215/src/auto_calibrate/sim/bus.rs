@@ -6,8 +6,8 @@ use crate::auto_calibrate::bus::CalibrationBus;
 use crate::auto_calibrate::elrobot_model::JOINTS;
 use crate::st3215_proto::inference_state::{BusState, MotorState};
 use crate::st3215_proto::{
-    auto_calibration_state, AutoCalibrationState, CommandResult, InferenceCommandState, InferenceState, St3215Bus,
-    St3215Error, TxEnvelope,
+    auto_calibration_state, AutoCalibrationState, CommandResult, InferenceCommandState,
+    InferenceState, St3215Bus, St3215Error, TxEnvelope,
 };
 use crate::state::CalibrationStatus;
 use bytes::Bytes;
@@ -69,7 +69,10 @@ pub struct SimBus {
 impl SimBus {
     /// Must be called inside a tokio runtime (uses its clock).
     /// With `Some(period)` the true arm pose is recorded every `period` seconds.
-    pub fn with_recording(world: World, period: Option<f64>) -> (Arc<Self>, watch::Receiver<InferenceState>) {
+    pub fn with_recording(
+        world: World,
+        period: Option<f64>,
+    ) -> (Arc<Self>, watch::Receiver<InferenceState>) {
         let mut world = world;
         for i in 0..JOINTS {
             world.sample_registers(i);
@@ -97,7 +100,12 @@ impl SimBus {
         let (tx, rx) = watch::channel(state.clone());
         let bus = Arc::new(Self {
             world: Arc::new(Mutex::new(world)),
-            recording: period.map(|p| Mutex::new(Recording { period: p, ..Default::default() })),
+            recording: period.map(|p| {
+                Mutex::new(Recording {
+                    period: p,
+                    ..Default::default()
+                })
+            }),
             queue: Mutex::new(VecDeque::new()),
             state: Mutex::new(state),
             tx,
@@ -155,8 +163,16 @@ impl SimBus {
                             "t={:6.1} q={:?} duty%={:?} on={:?} | {}",
                             world.t,
                             world.q.map(|v| v.to_degrees().round() as i32),
-                            world.servos.iter().map(|s| (s.duty * 100.0).round() as i32).collect::<Vec<_>>(),
-                            world.servos.iter().map(|s| s.torque_on() as u8).collect::<Vec<_>>(),
+                            world
+                                .servos
+                                .iter()
+                                .map(|s| (s.duty * 100.0).round() as i32)
+                                .collect::<Vec<_>>(),
+                            world
+                                .servos
+                                .iter()
+                                .map(|s| s.torque_on() as u8)
+                                .collect::<Vec<_>>(),
                             world.phase
                         );
                     }
@@ -224,13 +240,17 @@ impl SimBus {
                     } else if fault.0 {
                         // Dropped: the motor keeps its old sample and stamp.
                     } else if fault.1 {
-                        late_reply = Some((i, Bytes::copy_from_slice(&world.servos[i].reg[..REG_LEN])));
+                        late_reply =
+                            Some((i, Bytes::copy_from_slice(&world.servos[i].reg[..REG_LEN])));
                     } else {
                         m.state = Bytes::copy_from_slice(&world.servos[i].reg[..REG_LEN]);
                         m.monotonic_stamp_ns = stamp;
                     }
                     m.error = if timed_out {
-                        Some(St3215Error { description: "timeout".to_string(), ..Default::default() })
+                        Some(St3215Error {
+                            description: "timeout".to_string(),
+                            ..Default::default()
+                        })
                     } else {
                         (world.servos[i].status != 0).then(|| St3215Error {
                             description: format!("servo status 0x{:02X}", world.servos[i].status),

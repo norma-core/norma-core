@@ -271,17 +271,14 @@ impl St3215Driver {
     }
 
     fn can_use_port(port_info: &SerialPortInfo) -> bool {
-        if let SerialPortType::UsbPort(_) = &port_info.port_type {
-            #[cfg(target_os = "macos")]
-            {
-                if port_info.port_name.starts_with("/dev/cu.") {
-                    return false;
-                }
+        let usb = matches!(&port_info.port_type, SerialPortType::UsbPort(_));
+        #[cfg(target_os = "macos")]
+        {
+            if port_info.port_name.starts_with("/dev/cu.") {
+                return false;
             }
-            true
-        } else {
-            false
         }
+        usb
     }
 
     fn create_bus_info(port_info: &SerialPortInfo) -> St3215BusProto {

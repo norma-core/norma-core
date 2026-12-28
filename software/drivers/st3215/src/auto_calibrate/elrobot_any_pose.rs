@@ -88,7 +88,9 @@
 
 use super::bus::CalibrationBus;
 use super::calibrator::ST3215Calibrator;
-use super::elrobot_model::{ArmModel, ArmVariant, BalanceTable, HUB_POSE, JOINTS, PITCH, TICKS_PER_RAD};
+use super::elrobot_model::{
+    ArmModel, ArmVariant, BalanceTable, HUB_POSE, JOINTS, PITCH, TICKS_PER_RAD,
+};
 use crate::presets::ELROBOT_PID;
 use crate::protocol::{EepromRegister, RamRegister, ST3215Request};
 use crate::st3215_proto::InferenceState;
@@ -341,7 +343,15 @@ fn offset_packet(id: u8, offset: i64) -> ST3215Request {
 /// packet contains 0xFF 0xFF after the header, such as -1: the servo may not answer it (see
 /// `ST3215Request::repeats_header`). One step off the wanted position is harmless.
 fn pick_offset(id: u8, raw: i64, displayed: i64) -> i64 {
-    let wrap = |o: i64| if o > 2047 { o - 4096 } else if o < -2048 { o + 4096 } else { o };
+    let wrap = |o: i64| {
+        if o > 2047 {
+            o - 4096
+        } else if o < -2048 {
+            o + 4096
+        } else {
+            o
+        }
+    };
     let mut d = displayed.clamp(0, 4095);
     let mut offset = wrap(raw - d);
     for _ in 0..4 {
@@ -414,7 +424,12 @@ enum Coupling {
     /// The slave turns the opposite way by the same amount: everything after it keeps its
     /// direction in space.
     /// If the slave cannot follow (it reached its own stop), `spill` takes over the rest.
-    Counter { slave: usize, master0: i64, slave0: i64, spill: Option<(usize, i64)> },
+    Counter {
+        slave: usize,
+        master0: i64,
+        slave0: i64,
+        spill: Option<(usize, i64)>,
+    },
     /// The master is motor 2, 3 or 4; the other two follow the balance table of the master,
     /// which keeps the weight over the joints (small load) and the arm clear of the table.
     Balanced,
@@ -436,7 +451,11 @@ enum Contact {
 /// set while the motor drives towards higher positions (measured on an ST3215, firmware 3.10).
 pub(crate) fn present_load(raw: u16) -> i64 {
     let magnitude = (raw & 0x3FF) as i64;
-    if raw & 0x400 != 0 { magnitude } else { -magnitude }
+    if raw & 0x400 != 0 {
+        magnitude
+    } else {
+        -magnitude
+    }
 }
 
 /// How far a measured range of joint `j` may differ from its URDF span (steps).
@@ -586,7 +605,12 @@ fn solve4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
             }
         }
     }
-    Some([b[0] / a[0][0], b[1] / a[1][1], b[2] / a[2][2], b[3] / a[3][3]])
+    Some([
+        b[0] / a[0][0],
+        b[1] / a[1][1],
+        b[2] / a[2][2],
+        b[3] / a[3][3],
+    ])
 }
 
 /// Where is "up" for the forearm? From the load of motor 4 while it moves.
@@ -630,16 +654,25 @@ fn plumb_fit(samples: &[PlumbSample]) -> Result<PlumbFit, String> {
             continue;
         }
         let phi = m.turn - first.turn;
-        rows.push(([-phi.sin(), phi.cos(), speed.signum(), speed / 1000.0], m.load));
+        rows.push((
+            [-phi.sin(), phi.cos(), speed.signum(), speed / 1000.0],
+            m.load,
+        ));
         lowest = lowest.min(phi);
         highest = highest.max(phi);
         each_way[if speed > 0.0 { 1 } else { 0 }] += 1;
     }
     if rows.len() < PLUMB_MIN_SAMPLES || each_way[0].min(each_way[1]) < PLUMB_MIN_EACH_WAY {
-        return Err(format!("too few samples ({} one way, {} the other)", each_way[0], each_way[1]));
+        return Err(format!(
+            "too few samples ({} one way, {} the other)",
+            each_way[0], each_way[1]
+        ));
     }
     if highest - lowest < PLUMB_MIN_RANGE {
-        return Err(format!("the forearm moved over {:.0} deg only", (highest - lowest).to_degrees()));
+        return Err(format!(
+            "the forearm moved over {:.0} deg only",
+            (highest - lowest).to_degrees()
+        ));
     }
     let mut ata = [[0.0; 4]; 4];
     let mut atb = [0.0; 4];
@@ -665,18 +698,28 @@ fn plumb_fit(samples: &[PlumbSample]) -> Result<PlumbFit, String> {
     // -G sin(phi - up) = -G cos(up) sin(phi) + G sin(up) cos(phi)
     let gravity = c[0].hypot(c[1]);
     if gravity < PLUMB_MIN_SIGNAL * scatter || gravity < 10.0 {
-        return Err(format!("gravity ({:.0}) does not stand out from the scatter ({:.0})", gravity, scatter));
+        return Err(format!(
+            "gravity ({:.0}) does not stand out from the scatter ({:.0})",
+            gravity, scatter
+        ));
     }
     // How well the samples pin down `up` = atan2(c1, c0): from the covariance of c0 and c1
     // (two columns of the inverse of the normal matrix, times the scatter squared).
-    let (inv0, inv1) = (solve4(ata, [1.0, 0.0, 0.0, 0.0]), solve4(ata, [0.0, 1.0, 0.0, 0.0]));
+    let (inv0, inv1) = (
+        solve4(ata, [1.0, 0.0, 0.0, 0.0]),
+        solve4(ata, [0.0, 1.0, 0.0, 0.0]),
+    );
     let (Some(inv0), Some(inv1)) = (inv0, inv1) else {
         return Err("the samples do not separate gravity from friction".into());
     };
-    let variance = (c[0] * c[0] * inv1[1] + c[1] * c[1] * inv0[0] - 2.0 * c[0] * c[1] * inv0[1]) / gravity.powi(4);
+    let variance = (c[0] * c[0] * inv1[1] + c[1] * c[1] * inv0[0] - 2.0 * c[0] * c[1] * inv0[1])
+        / gravity.powi(4);
     let error = scatter * variance.max(0.0).sqrt();
     if error > PLUMB_MAX_ERROR {
-        return Err(format!("the samples leave upright open by {:.0} deg", error.to_degrees()));
+        return Err(format!(
+            "the samples leave upright open by {:.0} deg",
+            error.to_degrees()
+        ));
     }
     Ok(PlumbFit {
         up: first.turn + c[1].atan2(c[0]),
@@ -753,7 +796,10 @@ pub async fn auto_calibrate(
     target_bus_serial: String,
     comm: Arc<ST3215BusCommunicator>,
 ) -> Result<Arc<AtomicBool>, Box<dyn std::error::Error>> {
-    info!("Starting ElRobot any-pose auto-calibration for bus {}", target_bus_serial);
+    info!(
+        "Starting ElRobot any-pose auto-calibration for bus {}",
+        target_bus_serial
+    );
 
     let (inference_tx, inference_rx) = watch::channel(InferenceState::default());
     let inference_queue_id = comm.normfs.resolve("st3215/inference");
@@ -801,7 +847,12 @@ pub(super) async fn run_any_pose_calibration(
     info!("Resetting calibration bounds for bus {}", target_bus_serial);
     comm.reset_bounds(&target_bus_serial);
 
-    let mut calibrator = ST3215Calibrator::new(target_bus_serial.clone(), comm.clone(), inference_rx, stop_requested);
+    let mut calibrator = ST3215Calibrator::new(
+        target_bus_serial.clone(),
+        comm.clone(),
+        inference_rx,
+        stop_requested,
+    );
     calibrator.set_active_motors(vec![1, 2, 3, 4, 5, 6, 7, 8]);
     calibrator.set_total_steps(TOTAL_STEPS);
     comm.update_calibration_progress(
@@ -865,7 +916,10 @@ pub(super) async fn run_any_pose_calibration(
 
     match (result, arcs) {
         (Ok(_), Some(arcs)) => {
-            info!("Any-pose calibration finished, {} offset writes", offset_writes);
+            info!(
+                "Any-pose calibration finished, {} offset writes",
+                offset_writes
+            );
             if let Err(e) = calibrator.save_arcs(&arcs).await {
                 calibrator.mark_failed(&e.to_string());
                 return Err(e);
@@ -924,7 +978,11 @@ impl AnyPose<'_> {
             j.speed = (speed & 0x7FFF) as i64 * if speed & 0x8000 != 0 { -1 } else { 1 };
             let load = rd16(RamRegister::PresentLoad.address());
             j.load = present_load(load);
-            j.load_avg = if j.seen { j.load_avg + LOAD_SMOOTHING * (j.load as f64 - j.load_avg) } else { j.load as f64 };
+            j.load_avg = if j.seen {
+                j.load_avg + LOAD_SMOOTHING * (j.load as f64 - j.load_avg)
+            } else {
+                j.load as f64
+            };
             j.torque_on = s[RamRegister::TorqueEnable.address() as usize] != 0;
             j.goal = crate::protocol::get_motor_goal_position(s) as i64;
             j.voltage = s[RamRegister::PresentVoltage.address() as usize] as f64 / 10.0;
@@ -954,7 +1012,8 @@ impl AnyPose<'_> {
                 turn: self.forearm_turn(),
                 u4: m.u,
                 load: m.load as f64,
-                usable: m.torque_on && (m.load.abs() as f64) < m.limit_written.unwrap_or(1000) as f64 - 10.0,
+                usable: m.torque_on
+                    && (m.load.abs() as f64) < m.limit_written.unwrap_or(1000) as f64 - 10.0,
             });
         }
         Ok(())
@@ -966,18 +1025,22 @@ impl AnyPose<'_> {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             self.refresh().await?;
-            if joints.iter().zip(&stamps).all(|(&i, &st)| self.j[i].seen && self.j[i].stamp != st) {
+            if joints
+                .iter()
+                .zip(&stamps)
+                .all(|(&i, &st)| self.j[i].seen && self.j[i].stamp != st)
+            {
                 break;
             }
             if Instant::now() > deadline {
                 return Err("Motor state is not updating".into());
             }
         }
-        for i in 0..JOINTS {
+        for (i, joint) in self.j.iter_mut().enumerate() {
             // (Reported once: the clean-up after the failure reads the motors again, to stop
             // the push and put the protection settings back.)
-            if let Some(dir) = self.j[i].no_drive.take() {
-                self.j[i].no_drive_since = None;
+            if let Some(dir) = joint.no_drive.take() {
+                joint.no_drive_since = None;
                 return Err(format!(
                     "Motor {}: the servo does not push towards {} positions (large duty, no motor current, no motion); \
                      this is a fault of the servo, not of the pose: check or replace it",
@@ -989,7 +1052,9 @@ impl AnyPose<'_> {
         }
         for &i in joints {
             if self.j[i].error && !self.ignore_errors {
-                return Err(format!("Motor {}: the servo reports an error (overload?)", i + 1).into());
+                return Err(
+                    format!("Motor {}: the servo reports an error (overload?)", i + 1).into(),
+                );
             }
         }
         Ok(())
@@ -1012,11 +1077,17 @@ impl AnyPose<'_> {
     /// Direction of the forearm up to an unknown constant (rad): motors 2, 3 and 4 turn it
     /// about the same axis.
     fn forearm_turn(&self) -> f64 {
-        [J2, J3, J4].iter().map(|&j| self.dir(j) * self.j[j].u as f64).sum::<f64>() / TICKS_PER_RAD
+        [J2, J3, J4]
+            .iter()
+            .map(|&j| self.dir(j) * self.j[j].u as f64)
+            .sum::<f64>()
+            / TICKS_PER_RAD
     }
 
     fn q_at(&self, j: usize, u: i64) -> Option<f64> {
-        self.j[j].anchor.map(|(u0, q0)| q0 + self.dir(j) * (u - u0) as f64 / TICKS_PER_RAD)
+        self.j[j]
+            .anchor
+            .map(|(u0, q0)| q0 + self.dir(j) * (u - u0) as f64 / TICKS_PER_RAD)
     }
 
     fn q(&self, j: usize) -> Option<f64> {
@@ -1051,7 +1122,12 @@ impl AnyPose<'_> {
         if self.j[j].u_min.is_some() != self.j[j].u_max.is_some() || self.j[j].anchor.is_none() {
             self.j[j].anchor = Some((u, if dir < 0 { q_min } else { q_max }));
         }
-        info!("Motor {}: stop {} at raw {}", j + 1, if dir < 0 { "min" } else { "max" }, u.rem_euclid(4096));
+        info!(
+            "Motor {}: stop {} at raw {}",
+            j + 1,
+            if dir < 0 { "min" } else { "max" },
+            u.rem_euclid(4096)
+        );
     }
 
     /// Known or predicted positions of both stops.
@@ -1084,7 +1160,11 @@ impl AnyPose<'_> {
         let v = (fraction * 1000.0).round().clamp(0.0, 1000.0) as u16;
         if self.j[j].limit_written != Some(v) {
             self.cal
-                .send_write_verified(j as u8 + 1, RamRegister::TorqueLimit.address(), v.to_le_bytes().to_vec())
+                .send_write_verified(
+                    j as u8 + 1,
+                    RamRegister::TorqueLimit.address(),
+                    v.to_le_bytes().to_vec(),
+                )
                 .await?;
             self.j[j].limit_written = Some(v);
         }
@@ -1094,7 +1174,11 @@ impl AnyPose<'_> {
     async fn set_speed(&mut self, j: usize, speed: u16) -> CalResult<()> {
         if self.j[j].speed_written != Some(speed) {
             self.cal
-                .send_write_verified(j as u8 + 1, RamRegister::GoalSpeed.address(), speed.to_le_bytes().to_vec())
+                .send_write_verified(
+                    j as u8 + 1,
+                    RamRegister::GoalSpeed.address(),
+                    speed.to_le_bytes().to_vec(),
+                )
                 .await?;
             self.j[j].speed_written = Some(speed);
         }
@@ -1128,7 +1212,9 @@ impl AnyPose<'_> {
                 (j as u8 + 1, d.to_le_bytes().to_vec())
             })
             .collect();
-        self.cal.sync_write(RamRegister::GoalPosition.address(), &values).await
+        self.cal
+            .sync_write(RamRegister::GoalPosition.address(), &values)
+            .await
     }
 
     async fn stop_here(&mut self, joints: &[usize]) -> CalResult<()> {
@@ -1138,7 +1224,13 @@ impl AnyPose<'_> {
     }
 
     /// Writes an EEPROM byte/word only when the present value is not acceptable.
-    async fn ensure_eeprom(&mut self, j: usize, reg: EepromRegister, wanted: u16, ok: impl Fn(u16) -> bool) -> CalResult<()> {
+    async fn ensure_eeprom(
+        &mut self,
+        j: usize,
+        reg: EepromRegister,
+        wanted: u16,
+        ok: impl Fn(u16) -> bool,
+    ) -> CalResult<()> {
         let addr = reg.address();
         let size = reg.size() as usize;
         let id = j as u8 + 1;
@@ -1160,12 +1252,20 @@ impl AnyPose<'_> {
         let Some(bytes) = bytes else {
             return Err(format!("Motor {}: no good read of its registers", id).into());
         };
-        let present = if size == 1 { bytes[0] as u16 } else { u16::from_le_bytes([bytes[0], bytes[1]]) };
+        let present = if size == 1 {
+            bytes[0] as u16
+        } else {
+            u16::from_le_bytes([bytes[0], bytes[1]])
+        };
         if ok(present) {
             return Ok(());
         }
         info!("Motor {}: {} {} -> {}", id, reg.name(), present, wanted);
-        let value = if size == 1 { vec![wanted as u8] } else { wanted.to_le_bytes().to_vec() };
+        let value = if size == 1 {
+            vec![wanted as u8]
+        } else {
+            wanted.to_le_bytes().to_vec()
+        };
         self.cal.send_eeprom_write_verified(id, addr, value).await?;
         self.restore.push((j, addr, bytes));
         Ok(())
@@ -1205,15 +1305,27 @@ impl AnyPose<'_> {
                 continue;
             }
             if let Err(e) = self.cal.send_eeprom_write_verified(id, addr, bytes).await {
-                log::warn!("Motor {}: could not restore register 0x{:02X}: {}", id, addr, e);
+                log::warn!(
+                    "Motor {}: could not restore register 0x{:02X}: {}",
+                    id,
+                    addr,
+                    e
+                );
                 if !kept.contains(&id) {
                     kept.push(id);
                 }
             }
         }
         if !kept.is_empty() {
-            let loads: Vec<i64> = kept.iter().map(|&id| self.j[id as usize - 1].load).collect();
-            log::warn!("Protection settings left raised on motors {:?} (holding the arm, load {:?})", kept, loads);
+            let loads: Vec<i64> = kept
+                .iter()
+                .map(|&id| self.j[id as usize - 1].load)
+                .collect();
+            log::warn!(
+                "Protection settings left raised on motors {:?} (holding the arm, load {:?})",
+                kept,
+                loads
+            );
         }
         kept
     }
@@ -1236,7 +1348,12 @@ impl AnyPose<'_> {
             }
         }
         if b - a > 4095 - 2 * self.margin(j) {
-            return Err(format!("Motor {}: move of {} steps does not fit the servo range", j + 1, b - a).into());
+            return Err(format!(
+                "Motor {}: move of {} steps does not fit the servo range",
+                j + 1,
+                b - a
+            )
+            .into());
         }
         // Centre a..b in the window.
         let new_displayed = 2048 - ((a + b) / 2 - u);
@@ -1295,14 +1412,23 @@ impl AnyPose<'_> {
                 let goal = (goal_raw - self.j[j].offset).rem_euclid(4096);
                 let mut back = self
                     .cal
-                    .send_write(id, RamRegister::GoalPosition.address(), (goal as u16).to_le_bytes().to_vec())
+                    .send_write(
+                        id,
+                        RamRegister::GoalPosition.address(),
+                        (goal as u16).to_le_bytes().to_vec(),
+                    )
                     .await;
                 if back.is_ok() {
-                    back = self.cal.send_write(id, RamRegister::TorqueEnable.address(), vec![1]).await;
+                    back = self
+                        .cal
+                        .send_write(id, RamRegister::TorqueEnable.address(), vec![1])
+                        .await;
                 }
                 match back {
                     Ok(()) => holding = true,
-                    Err(e) => log::warn!("Motor {}: could not switch the torque back on ({})", id, e),
+                    Err(e) => {
+                        log::warn!("Motor {}: could not switch the torque back on ({})", id, e)
+                    }
                 }
             }
             if let Err(e) = read {
@@ -1320,30 +1446,57 @@ impl AnyPose<'_> {
                 return Ok(());
             }
             match &sent {
-                Err(e) => log::warn!("Motor {}: offset write failed on the bus ({}), try {}/{}", id, e, attempt, OFFSET_WRITE_TRIES),
-                Ok(()) => log::warn!("Motor {}: offset write was not accepted, try {}/{}", id, attempt, OFFSET_WRITE_TRIES),
+                Err(e) => log::warn!(
+                    "Motor {}: offset write failed on the bus ({}), try {}/{}",
+                    id,
+                    e,
+                    attempt,
+                    OFFSET_WRITE_TRIES
+                ),
+                Ok(()) => log::warn!(
+                    "Motor {}: offset write was not accepted, try {}/{}",
+                    id,
+                    attempt,
+                    OFFSET_WRITE_TRIES
+                ),
             }
         }
         Err(format!(
             "Motor {}: offset write was not accepted ({} tries){}",
             id,
             OFFSET_WRITE_TRIES,
-            if holding { "" } else { "; the motor is left with its torque off" }
+            if holding {
+                ""
+            } else {
+                "; the motor is left with its torque off"
+            }
         )
         .into())
     }
 
     /// One try of the Offset write of `rewrite_offset`.
-    async fn send_offset(&mut self, j: usize, offset: i64, goal_raw: i64, was_on: bool) -> CalResult<()> {
+    async fn send_offset(
+        &mut self,
+        j: usize,
+        offset: i64,
+        goal_raw: i64,
+        was_on: bool,
+    ) -> CalResult<()> {
         let id = j as u8 + 1;
         self.cal.unlock_eeprom(id).await?;
         self.cal
-            .send_reg_write(id, EepromRegister::Offset.address(), (offset as i16).to_le_bytes().to_vec())
+            .send_reg_write(
+                id,
+                EepromRegister::Offset.address(),
+                (offset as i16).to_le_bytes().to_vec(),
+            )
             .await?;
         // Short torque-off bracket: the trajectory restarts from the present position, whatever
         // the servo does with its old goal number in the new frame.
         if was_on {
-            self.cal.send_write(id, RamRegister::TorqueEnable.address(), vec![0]).await?;
+            self.cal
+                .send_write(id, RamRegister::TorqueEnable.address(), vec![0])
+                .await?;
             #[cfg(test)]
             if test_probe::break_offset_write(j) {
                 return Err("Command timeout (test)".into());
@@ -1361,9 +1514,15 @@ impl AnyPose<'_> {
             // keeps its position error and does not sag.
             let goal = (goal_raw - offset).rem_euclid(4096);
             self.cal
-                .send_write(id, RamRegister::GoalPosition.address(), (goal as u16).to_le_bytes().to_vec())
+                .send_write(
+                    id,
+                    RamRegister::GoalPosition.address(),
+                    (goal as u16).to_le_bytes().to_vec(),
+                )
                 .await?;
-            self.cal.send_write(id, RamRegister::TorqueEnable.address(), vec![1]).await?;
+            self.cal
+                .send_write(id, RamRegister::TorqueEnable.address(), vec![1])
+                .await?;
         }
         self.cal.lock_eeprom(id).await
     }
@@ -1376,7 +1535,12 @@ impl AnyPose<'_> {
     fn slave_goals(&self, master: usize, master_u: i64, coupling: &Coupling) -> Vec<(usize, i64)> {
         match *coupling {
             Coupling::None => Vec::new(),
-            Coupling::Counter { slave, master0, slave0, spill } => {
+            Coupling::Counter {
+                slave,
+                master0,
+                slave0,
+                spill,
+            } => {
                 let wanted = slave0 - (master_u - master0);
                 let mut target = wanted;
                 if let Some((lo, hi)) = self.range(slave) {
@@ -1413,7 +1577,11 @@ impl AnyPose<'_> {
                 && self.j[h].torque_on
                 && self.j[h].load.abs() as f64 >= 0.93 * self.j[h].limit_written.unwrap_or(1000) as f64
         });
-        self.overload_count = if holder.is_some() { self.overload_count + 1 } else { 0 };
+        self.overload_count = if holder.is_some() {
+            self.overload_count + 1
+        } else {
+            0
+        };
         if self.overload_count >= 4 {
             holder
         } else {
@@ -1428,7 +1596,10 @@ impl AnyPose<'_> {
         for j in [J2, J3, J4, J6] {
             let u = self.j[j].u;
             if self.j[j].seen && !(self.in_frame(j, u - 200) && self.in_frame(j, u + 200)) {
-                info!("Motor {}: close to the edge of its position window, moving the window", j + 1);
+                info!(
+                    "Motor {}: close to the edge of its position window, moving the window",
+                    j + 1
+                );
                 self.ensure_frame(j, u - 700, u + 700).await?;
             }
         }
@@ -1462,7 +1633,11 @@ impl AnyPose<'_> {
         let loaded = smooth >= SHOULDER_SOFT * limit && smooth >= load0.abs() + SHOULDER_GROWTH;
         // Sinking = moving against its own push.
         let sunk = load >= 0.93 * limit && (u0 - m.u) * m.load.signum() >= SHOULDER_SINK;
-        self.shoulder_count = if loaded || sunk { self.shoulder_count + 1 } else { 0 };
+        self.shoulder_count = if loaded || sunk {
+            self.shoulder_count + 1
+        } else {
+            0
+        };
         self.shoulder_count >= 4
     }
 
@@ -1510,7 +1685,9 @@ impl AnyPose<'_> {
                 break;
             }
             // Load gone without sinking, or the goal is back at the position: a contact.
-            if (now.load as f64 * push as f64) < 0.7 * load0 || (goal - push * back - now.u) * push <= 0 {
+            if (now.load as f64 * push as f64) < 0.7 * load0
+                || (goal - push * back - now.u) * push <= 0
+            {
                 break;
             }
             back += 2;
@@ -1521,7 +1698,10 @@ impl AnyPose<'_> {
         self.pause(200).await?;
         log::debug!(
             "Motor 2 weight test: load {:.0}, goal let back {} steps, sank {} -> {}",
-            load0 * push as f64, back, (u0 - self.j[J2].u) * push, if weight { "carries the arm" } else { "contact" }
+            load0 * push as f64,
+            back,
+            (u0 - self.j[J2].u) * push,
+            if weight { "carries the arm" } else { "contact" }
         );
         if weight {
             self.shoulder_free = true;
@@ -1558,27 +1738,45 @@ impl AnyPose<'_> {
         if self.leader && matches!(j, J2 | J3 | J4) {
             // Without a strength measurement the slowest speed is used.
             let stall = self.stall_estimate.unwrap_or(0.0);
-            factor = (stall / FULL_SPEED_STALL_TORQUE).sqrt().clamp(MIN_PITCH_SPEED_FACTOR, 1.0);
+            factor = (stall / FULL_SPEED_STALL_TORQUE)
+                .sqrt()
+                .clamp(MIN_PITCH_SPEED_FACTOR, 1.0);
         }
         SWEEP_SPEED as f64 * factor
     }
 
     /// Moves `j` in direction `dir` until it stalls (returns `(true, position)`) or has gone
     /// `max_travel` steps (returns `(false, position)`).
-    async fn sweep(&mut self, j: usize, dir: i64, max_travel: i64, coupling: Coupling) -> CalResult<(bool, i64)> {
+    async fn sweep(
+        &mut self,
+        j: usize,
+        dir: i64,
+        max_travel: i64,
+        coupling: Coupling,
+    ) -> CalResult<(bool, i64)> {
         self.set_limit(j, self.limit[j]).await?;
         let result = self.sweep_inner(j, dir, max_travel, coupling).await;
         self.set_limit(j, self.hold[j]).await?;
         result
     }
 
-    async fn sweep_inner(&mut self, j: usize, dir: i64, max_travel: i64, coupling: Coupling) -> CalResult<(bool, i64)> {
+    async fn sweep_inner(
+        &mut self,
+        j: usize,
+        dir: i64,
+        max_travel: i64,
+        coupling: Coupling,
+    ) -> CalResult<(bool, i64)> {
         // The servo may run a little faster than the reference below, so its own set-point
         // keeps up with the reference.
         let servo_speed = |v: f64| (v * 1.25).round() as u16;
         let mut speed = self.sweep_speed(j);
         self.set_speed(j, servo_speed(speed)).await?;
-        let slaves: Vec<usize> = self.slave_goals(j, self.j[j].u, &coupling).iter().map(|g| g.0).collect();
+        let slaves: Vec<usize> = self
+            .slave_goals(j, self.j[j].u, &coupling)
+            .iter()
+            .map(|g| g.0)
+            .collect();
         for &s in &slaves {
             self.set_speed(s, SWEEP_SPEED * 2).await?;
             if let Some((lo, hi)) = self.range(s) {
@@ -1590,8 +1788,11 @@ impl AnyPose<'_> {
         self.wait_fresh(&watch).await?;
         let end = self.j[j].u + dir * max_travel;
         // Motors that only hold during this sweep, and where they are now.
-        let holders: Vec<(usize, i64)> =
-            [J2, J3, J4].into_iter().filter(|h| !watch.contains(h)).map(|h| (h, self.j[h].u)).collect();
+        let holders: Vec<(usize, i64)> = [J2, J3, J4]
+            .into_iter()
+            .filter(|h| !watch.contains(h))
+            .map(|h| (h, self.j[h].u))
+            .collect();
         // The goal of the sweeping motor is a reference that moves on with time at the sweep
         // speed. It never gets more than `LOOKAHEAD` ahead of the motor, so a blocked motor
         // pushes with its torque limit only. The followers are planned for the reference too
@@ -1603,7 +1804,8 @@ impl AnyPose<'_> {
         const SLAVE_LEAD: i64 = 60;
         let p0 = self.j[j].u;
         // Start from the present goal: the holding torque stays as it is.
-        let mut reference = (p0 + (self.j[j].goal - self.j[j].displayed).clamp(-LOOKAHEAD, LOOKAHEAD)) as f64;
+        let mut reference =
+            (p0 + (self.j[j].goal - self.j[j].displayed).clamp(-LOOKAHEAD, LOOKAHEAD)) as f64;
         let mut last = Instant::now();
         let mut started = Instant::now();
         let mut history: VecDeque<(Instant, i64, i64)> = VecDeque::new();
@@ -1618,7 +1820,11 @@ impl AnyPose<'_> {
                 self.stop_here(&watch).await?;
                 self.pause(250).await?;
                 self.overloaded = Some(holder);
-                info!("Motor {}: sweep paused, motor {} is at its torque limit", j + 1, holder + 1);
+                info!(
+                    "Motor {}: sweep paused, motor {} is at its torque limit",
+                    j + 1,
+                    holder + 1
+                );
                 return Ok((false, self.j[j].u));
             }
             if self.slow_at.is_some_and(|x| (x - p) * dir < 250) {
@@ -1644,7 +1850,8 @@ impl AnyPose<'_> {
                 self.stop_here(&[j]).await?;
                 self.pause(250).await?;
                 let p = self.j[j].u;
-                self.ensure_frame(j, p - dir * 40, end.clamp(p - 3900, p + 3900)).await?;
+                self.ensure_frame(j, p - dir * 40, end.clamp(p - 3900, p + 3900))
+                    .await?;
                 started = Instant::now();
                 last = started;
                 reference = self.j[j].u as f64;
@@ -1653,7 +1860,11 @@ impl AnyPose<'_> {
                 continue;
             }
             let mut goals = vec![(j, carrot)];
-            goals.extend(self.slave_goals(j, carrot.clamp(p - SLAVE_LEAD, p + SLAVE_LEAD), &coupling));
+            goals.extend(self.slave_goals(
+                j,
+                carrot.clamp(p - SLAVE_LEAD, p + SLAVE_LEAD),
+                &coupling,
+            ));
             self.set_goals(&goals).await?;
 
             if (end - p) * dir <= 6 {
@@ -1665,7 +1876,8 @@ impl AnyPose<'_> {
                 history.pop_front();
             }
             let covered = now - started > SWEEP_GRACE && now - history[0].0 >= STALL_WINDOW;
-            let (contact, push) = judge_window(&history, self.j[j].limit_written.unwrap_or(1000) as f64);
+            let (contact, push) =
+                judge_window(&history, self.j[j].limit_written.unwrap_or(1000) as f64);
             let contact = if covered { contact } else { Contact::Moving };
             // Pushing with at least half of what the servo gives for the lead it can have here,
             // and either still for the whole `IDLE_TIMEOUT` or held far short of the end goal:
@@ -1678,7 +1890,10 @@ impl AnyPose<'_> {
             let reach = LOAD_PER_STEP_P16 * ELROBOT_PID.p as f64 / 16.0 * lead_room as f64;
             let idle_long = idle_since.is_some_and(|t| now - t > IDLE_TIMEOUT);
             let held_short = carrot == end && (end - p) * dir >= LOOKAHEAD / 2;
-            let contact = if contact == Contact::Idle && (idle_long || held_short) && push >= STALL_PUSH * reach {
+            let contact = if contact == Contact::Idle
+                && (idle_long || held_short)
+                && push >= STALL_PUSH * reach
+            {
                 Contact::Stop
             } else {
                 contact
@@ -1692,9 +1907,11 @@ impl AnyPose<'_> {
             if contact == Contact::Idle {
                 if now - *idle_since.get_or_insert(now) > IDLE_TIMEOUT {
                     self.stop_here(&watch).await?;
-                    return Err(
-                        format!("Motor {}: stands still without pushing; its goal does not get through", j + 1).into()
-                    );
+                    return Err(format!(
+                        "Motor {}: stands still without pushing; its goal does not get through",
+                        j + 1
+                    )
+                    .into());
                 }
             } else {
                 idle_since = None;
@@ -1709,7 +1926,10 @@ impl AnyPose<'_> {
                 if !all.is_empty() {
                     self.wait_fresh(&all).await?;
                 }
-                if let Some(&(h, _)) = holders.iter().find(|&&(h, u0)| (self.j[h].u - u0).abs() > 120) {
+                if let Some(&(h, _)) = holders
+                    .iter()
+                    .find(|&&(h, u0)| (self.j[h].u - u0).abs() > 120)
+                {
                     return Err(format!(
                         "Motor {} gave way while motor {} was measured; the arm needs support",
                         h + 1,
@@ -1730,10 +1950,20 @@ impl AnyPose<'_> {
     /// sweep is cut into ~20 deg pieces and motor 2 re-balances the column after each piece,
     /// so no motor has to hold a badly balanced arm. On any arm a sweep that stopped because a
     /// holding motor was at its limit is continued after re-balancing.
-    async fn sweep_balanced(&mut self, j: usize, dir: i64, max_travel: i64, coupling: Coupling) -> CalResult<(bool, i64)> {
+    async fn sweep_balanced(
+        &mut self,
+        j: usize,
+        dir: i64,
+        max_travel: i64,
+        coupling: Coupling,
+    ) -> CalResult<(bool, i64)> {
         self.wait_fresh(&[j]).await?;
         let end = self.j[j].u + dir * max_travel;
-        let piece = if self.leader { (deg(20.0) * TICKS_PER_RAD) as i64 } else { max_travel };
+        let piece = if self.leader {
+            (deg(20.0) * TICKS_PER_RAD) as i64
+        } else {
+            max_travel
+        };
         let mut overloads = 0;
         loop {
             let left = (end - self.j[j].u) * dir;
@@ -1746,9 +1976,18 @@ impl AnyPose<'_> {
                 return Ok((true, u));
             }
             if let Some(holder) = self.overloaded {
-                overloads = if (u - before).abs() < 30 { overloads + 1 } else { 0 };
+                overloads = if (u - before).abs() < 30 {
+                    overloads + 1
+                } else {
+                    0
+                };
                 if overloads >= 2 {
-                    return Err(format!("Motor {} cannot hold the arm while motor {} moves", holder + 1, j + 1).into());
+                    return Err(format!(
+                        "Motor {} cannot hold the arm while motor {} moves",
+                        holder + 1,
+                        j + 1
+                    )
+                    .into());
                 }
             } else if (end - u) * dir <= 6 || (u - before).abs() < 30 {
                 // At the end, or `sweep` judged "arrived" short of it (rests there without a
@@ -1757,7 +1996,9 @@ impl AnyPose<'_> {
             }
             let balance = self.raise(J2).await?;
             if balance == Raise::Weak && self.overloaded.is_some() {
-                return Err(format!("Motor 2 cannot hold the arm while motor {} moves", j + 1).into());
+                return Err(
+                    format!("Motor 2 cannot hold the arm while motor {} moves", j + 1).into(),
+                );
             }
         }
     }
@@ -1769,13 +2010,19 @@ impl AnyPose<'_> {
         self.wait_fresh(&joints).await?;
         for &(j, target) in targets {
             let u = self.j[j].u;
-            self.ensure_frame(j, u.min(target) - 20, u.max(target) + 20).await?;
+            self.ensure_frame(j, u.min(target) - 20, u.max(target) + 20)
+                .await?;
             self.set_limit(j, self.hold[j]).await?;
             self.set_speed(j, (speed * 1.6) as u16).await?;
         }
         self.wait_fresh(&joints).await?;
         let starts: Vec<i64> = joints.iter().map(|&j| self.j[j].u).collect();
-        let max_dist = targets.iter().zip(&starts).map(|(t, s)| (t.1 - s).abs()).max().unwrap_or(0) as f64;
+        let max_dist = targets
+            .iter()
+            .zip(&starts)
+            .map(|(t, s)| (t.1 - s).abs())
+            .max()
+            .unwrap_or(0) as f64;
         if max_dist < 3.0 {
             return Ok(true);
         }
@@ -1798,8 +2045,12 @@ impl AnyPose<'_> {
             let dt = now - last;
             last = now;
             let s = (progress / duration).min(1.0);
-            let goal = |k: usize| starts[k] + ((targets[k].1 - starts[k]) as f64 * s).round() as i64;
-            let lag = (0..joints.len()).map(|k| (goal(k) - self.j[joints[k]].u).abs()).max().unwrap();
+            let goal =
+                |k: usize| starts[k] + ((targets[k].1 - starts[k]) as f64 * s).round() as i64;
+            let lag = (0..joints.len())
+                .map(|k| (goal(k) - self.j[joints[k]].u).abs())
+                .max()
+                .unwrap();
             if lag > 150 {
                 stalled += dt;
             } else {
@@ -1811,13 +2062,20 @@ impl AnyPose<'_> {
                 self.pause(200).await?;
                 return Ok(false);
             }
-            let goals: Vec<(usize, i64)> = (0..joints.len()).map(|k| (joints[k], goal(k))).collect();
+            let goals: Vec<(usize, i64)> =
+                (0..joints.len()).map(|k| (joints[k], goal(k))).collect();
             self.set_goals(&goals).await?;
             if s >= 1.0 {
                 let since = *done_since.get_or_insert(now);
                 let settled = joints.iter().all(|&j| self.j[j].speed.abs() < 8);
-                if (settled && now - since > Duration::from_millis(150)) || now - since > Duration::from_millis(1500) {
-                    let worst = targets.iter().map(|&(j, t)| (t - self.j[j].u).abs()).max().unwrap();
+                if (settled && now - since > Duration::from_millis(150))
+                    || now - since > Duration::from_millis(1500)
+                {
+                    let worst = targets
+                        .iter()
+                        .map(|&(j, t)| (t - self.j[j].u).abs())
+                        .max()
+                        .unwrap();
                     return Ok(worst <= 110);
                 }
             }
@@ -1851,8 +2109,12 @@ impl AnyPose<'_> {
         self.wait_fresh(&[j]).await?;
         let p0 = self.j[j].u;
         let reach = w + MAX_LEAD + 60;
-        self.ensure_frame(j, p0 - if dir < 0 { reach } else { MAX_LEAD }, p0 + if dir > 0 { reach } else { MAX_LEAD })
-            .await?;
+        self.ensure_frame(
+            j,
+            p0 - if dir < 0 { reach } else { MAX_LEAD },
+            p0 + if dir > 0 { reach } else { MAX_LEAD },
+        )
+        .await?;
         self.set_limit(j, self.limit[j]).await?;
         self.set_speed(j, SWEEP_SPEED).await?;
         self.wait_fresh(&[j]).await?;
@@ -1867,7 +2129,8 @@ impl AnyPose<'_> {
         }
         // Did it already hold a large load in the direction of this push before the push?
         let heavy = SHOULDER_CARRIES * self.j[j].limit_written.unwrap_or(1000) as f64;
-        let carried = shoulder && self.shoulder_uphill == dir && self.j[j].load_avg * dir as f64 >= heavy;
+        let carried =
+            shoulder && self.shoulder_uphill == dir && self.j[j].load_avg * dir as f64 >= heavy;
         let mut waited = 0;
         self.start_guard();
         loop {
@@ -1934,7 +2197,10 @@ impl AnyPose<'_> {
         let mut load = [0.0; 2]; // [after a move towards -, after a move towards +]
         let mut ok = [false; 2];
         let near_limit = SHOULDER_SOFT * self.j[J2].limit_written.unwrap_or(1000) as f64;
-        let near = self.leader && j == J2 && self.j[J2].torque_on && self.j[J2].load_avg.abs() >= near_limit;
+        let near = self.leader
+            && j == J2
+            && self.j[J2].torque_on
+            && self.j[J2].load_avg.abs() >= near_limit;
         if near && self.shoulder_carries_weight().await? {
             // A shoulder that holds with nearly all it has is never moved downhill by a
             // wiggle: friction is part of what holds it, and it would not catch the arm
@@ -1965,7 +2231,11 @@ impl AnyPose<'_> {
         }
         for (leg, dir) in [(0, -last_dir), (1, last_dir)] {
             let k = if dir > 0 { 1 } else { 0 };
-            let travel = if leg == 0 { W } else { ((p0 + dir * W) - self.j[j].u) * dir };
+            let travel = if leg == 0 {
+                W
+            } else {
+                ((p0 + dir * W) - self.j[j].u) * dir
+            };
             // The reading is taken with the same (probe) torque limit as the move.
             let moved = self.nudge_inner(j, dir, travel.max(W)).await;
             let reading = match moved {
@@ -1975,14 +2245,23 @@ impl AnyPose<'_> {
             self.set_limit(j, self.hold[j]).await?;
             let moved = moved?;
             if self.overloaded.is_some() {
-                return Ok(Gravity { l_plus: load[1], l_minus: load[0], plus_ok: false, minus_ok: false });
+                return Ok(Gravity {
+                    l_plus: load[1],
+                    l_minus: load[0],
+                    plus_ok: false,
+                    minus_ok: false,
+                });
             }
             load[k] = reading?;
             ok[k] = moved && (self.j[j].u - p0) * dir >= W / 2 && load[k].abs() < saturated;
         }
         if j == J2 {
             // Free both ways and no more effort than friction explains: nothing props it.
-            let band = if self.leader { LEADER_FRICTION_BAND } else { FOLLOWER_FRICTION_BAND };
+            let band = if self.leader {
+                LEADER_FRICTION_BAND
+            } else {
+                FOLLOWER_FRICTION_BAND
+            };
             let free = ok[0] && ok[1] && load[1] - load[0] <= band;
             // Or a large load of the same sign after both legs: that is the weight of the
             // arm. (A shoulder wedged between two contacts pushes one way, then the other.)
@@ -2041,9 +2320,18 @@ impl AnyPose<'_> {
             // Info, not debug: a wrong "Balanced" can only be understood from these readings.
             info!(
                 "Motor {}: gravity probe at {}: +{:.0} ({}) -{:.0} ({})",
-                j + 1, u, m.l_plus, m.plus_ok, m.l_minus, m.minus_ok
+                j + 1,
+                u,
+                m.l_plus,
+                m.plus_ok,
+                m.l_minus,
+                m.minus_ok
             );
-            let band = if self.leader { LEADER_FRICTION_BAND } else { FOLLOWER_FRICTION_BAND };
+            let band = if self.leader {
+                LEADER_FRICTION_BAND
+            } else {
+                FOLLOWER_FRICTION_BAND
+            };
             if let Some((side, from)) = just_lifted.take() {
                 // Off a support the way is uphill: the joint has to hold against gravity
                 // towards the side it was lifted to. When it moved there freely and gravity
@@ -2072,7 +2360,11 @@ impl AnyPose<'_> {
                 // is further down: a shoulder that stood upright went onto the table that
                 // way. So the joint goes back to where it stood, with the torque it holds
                 // with, and is looked at there again (its loads there were friction).
-                let (onward_ok, back_ok) = if side > 0 { (m.plus_ok, m.minus_ok) } else { (m.minus_ok, m.plus_ok) };
+                let (onward_ok, back_ok) = if side > 0 {
+                    (m.plus_ok, m.minus_ok)
+                } else {
+                    (m.minus_ok, m.plus_ok)
+                };
                 if TAKE_BACK_LIFT_OFF && !self.leader && onward_ok && !back_ok {
                     info!(
                         "Motor {}: cannot go back from the lift-off {:+} with its probe torque; back to {} with the holding torque",
@@ -2104,7 +2396,11 @@ impl AnyPose<'_> {
                 contact_tries += 1;
                 info!(
                     "Motor {}: rests on a support at {} (wiggle {:+.0} / {:+.0}), try {}",
-                    j + 1, u, m.l_plus, m.l_minus, contact_tries
+                    j + 1,
+                    u,
+                    m.l_plus,
+                    m.l_minus,
+                    contact_tries
                 );
                 if contact_tries > 4 {
                     return Ok(Raise::Stuck);
@@ -2117,7 +2413,9 @@ impl AnyPose<'_> {
                     // Get away from the contact: the side that moves freely is the way out.
                     let step = (deg(9.0) * TICKS_PER_RAD) as i64;
                     for away in [1, -1] {
-                        let reached = self.move_joints(&[(j, u + away * step)], MOVE_SPEED).await?;
+                        let reached = self
+                            .move_joints(&[(j, u + away * step)], MOVE_SPEED)
+                            .await?;
                         if reached && (self.j[j].u - u) * away > step * 2 / 3 {
                             break;
                         }
@@ -2131,7 +2429,11 @@ impl AnyPose<'_> {
                 // (A side that was tried before and led back here was the press. Without that,
                 // the side that pushed back less goes first: the table is stiffer than a
                 // weight that is only partly carried yet.)
-                let softer = if m.l_plus.abs() <= m.l_minus.abs() { 1 } else { -1 };
+                let softer = if m.l_plus.abs() <= m.l_minus.abs() {
+                    1
+                } else {
+                    -1
+                };
                 let first = lifted.map(|side| -side).unwrap_or(softer);
                 let before = lifted.take();
                 for side in [first, -first] {
@@ -2165,12 +2467,16 @@ impl AnyPose<'_> {
                     // lies (stretched out). The other side is only the way back down onto
                     // the support, and its small load is not "balanced". The next round
                     // folds the arm further before the shoulder tries again.
-                    info!("Motor 2: cannot lift the arm as it lies (stalled at {} going {:+})", u, side);
+                    info!(
+                        "Motor 2: cannot lift the arm as it lies (stalled at {} going {:+})",
+                        u, side
+                    );
                     return Ok(Raise::Weak);
                 }
             }
             let weak_at = if self.leader { 0.6 } else { 0.85 };
-            let heavy_both = m.l_plus * m.l_minus > 0.0 && m.l_plus.abs().min(m.l_minus.abs()) > weak_at * limit;
+            let heavy_both =
+                m.l_plus * m.l_minus > 0.0 && m.l_plus.abs().min(m.l_minus.abs()) > weak_at * limit;
             if self.leader && j == J2 && !m.plus_ok && !m.minus_ok && heavy_both {
                 // Neither way, with the same large load: the weight of the arm is all the
                 // shoulder can hold. (Wedged between two contacts the loads differ in sign.)
@@ -2184,7 +2490,11 @@ impl AnyPose<'_> {
                 (false, false) => return Ok(Raise::Stuck),
             };
             last_g = g;
-            let friction = if m.plus_ok && m.minus_ok { 0.5 * (m.l_plus - m.l_minus).abs() } else { 0.0 };
+            let friction = if m.plus_ok && m.minus_ok {
+                0.5 * (m.l_plus - m.l_minus).abs()
+            } else {
+                0.0
+            };
             let threshold = (0.12 * amplitude).max(0.35 * friction).max(14.0);
             if g.abs() < threshold {
                 if m.plus_ok != m.minus_ok && backed_off < 3 {
@@ -2194,12 +2504,17 @@ impl AnyPose<'_> {
                     self.raise_moves += 2;
                     let away: i64 = if m.plus_ok { 1 } else { -1 };
                     let step = (deg(12.0) * TICKS_PER_RAD) as i64;
-                    self.move_joints(&[(j, u + away * step)], MOVE_SPEED).await?;
+                    self.move_joints(&[(j, u + away * step)], MOVE_SPEED)
+                        .await?;
                     if (self.j[j].u - u) * away < step / 2 {
                         // Shut on one side and no way out on the other: the joint is not
                         // balanced, it sits between two things (a shoulder between its stop
                         // and an arm too heavy for it reads like this).
-                        info!("Motor {}: shut one way at {} and cannot move away the other way", j + 1, u);
+                        info!(
+                            "Motor {}: shut one way at {} and cannot move away the other way",
+                            j + 1,
+                            u
+                        );
                         return Ok(Raise::Stuck);
                     }
                     prev = None;
@@ -2217,7 +2532,8 @@ impl AnyPose<'_> {
                 if g0 * g < 0.0 && m.plus_ok && m.minus_ok {
                     // The last step went over the top: the balance point lies between the two
                     // readings. Go to where the straight line between them crosses zero.
-                    let target = u + ((u0 - u) as f64 * g.abs() / (g.abs() + g0.abs())).round() as i64;
+                    let target =
+                        u + ((u0 - u) as f64 * g.abs() / (g.abs() + g0.abs())).round() as i64;
                     let way = target - u;
                     if way.abs() > 6 {
                         self.nudge(j, way.signum(), way.abs()).await?;
@@ -2241,7 +2557,8 @@ impl AnyPose<'_> {
                     stepped_back = true;
                     self.raise_moves += 2;
                     let shoulder_before = self.j[J2].load_avg.abs();
-                    self.nudge(j, -dir, (deg(30.0) * TICKS_PER_RAD) as i64).await?;
+                    self.nudge(j, -dir, (deg(30.0) * TICKS_PER_RAD) as i64)
+                        .await?;
                     let stopped = self.overloaded.is_some();
                     // Also when the step went through but left the shoulder close to its
                     // limit: the next wiggle of this motor would be one push too many.
@@ -2261,16 +2578,28 @@ impl AnyPose<'_> {
                     // The step away moved weight onto a holding motor (the shoulder) that
                     // cannot take it: go back to the block and report it as it was read.
                     let back = (u - self.j[j].u) * dir;
-                    info!("Motor {}: step away from the block taken back ({} steps)", j + 1, back);
+                    info!(
+                        "Motor {}: step away from the block taken back ({} steps)",
+                        j + 1,
+                        back
+                    );
                     if back > 10 {
                         self.nudge(j, dir, back - 6).await?;
                     }
                 }
-                return Ok(if g.abs() > weak_at * limit { Raise::Weak } else { Raise::BlockedUp(dir) });
+                return Ok(if g.abs() > weak_at * limit {
+                    Raise::Weak
+                } else {
+                    Raise::BlockedUp(dir)
+                });
             }
             // Sine fit: g(u) = A * sin((u_top - u) / TICKS_PER_RAD).
             let mut step = first_step;
-            if SIZED_FIRST_STEP && !self.leader && prev.is_none() && self.known_amplitude[j] > g.abs() {
+            if SIZED_FIRST_STEP
+                && !self.leader
+                && prev.is_none()
+                && self.known_amplitude[j] > g.abs()
+            {
                 // A reading just above the threshold means the balance point is close: go as
                 // far as the sine of the last fit puts it, not a full first step.
                 step = (g.abs() / self.known_amplitude[j]).asin();
@@ -2283,7 +2612,11 @@ impl AnyPose<'_> {
                     let x1 = x0 - delta;
                     amplitude = (g0 * g0 + a_cos * a_cos).sqrt();
                     self.known_amplitude[j] = amplitude;
-                    step = if x1 * dir as f64 > 0.0 && x1.abs() < deg(100.0) { x1.abs() } else { deg(40.0) };
+                    step = if x1 * dir as f64 > 0.0 && x1.abs() < deg(100.0) {
+                        x1.abs()
+                    } else {
+                        deg(40.0)
+                    };
                 }
             }
             let step = (step.clamp(deg(5.0), max_step) * TICKS_PER_RAD) as i64;
@@ -2305,7 +2638,11 @@ impl AnyPose<'_> {
             }
         }
         // (A small load read with one side shut is the load of a joint lying on something.)
-        Ok(if last_g.abs() < 40.0 && both_free { Raise::Balanced } else { Raise::Stuck })
+        Ok(if last_g.abs() < 40.0 && both_free {
+            Raise::Balanced
+        } else {
+            Raise::Stuck
+        })
     }
 
     /// Pushes joint `j` `LIFT_OFF` degrees towards `side` with its probe torque limit, to get
@@ -2323,7 +2660,13 @@ impl AnyPose<'_> {
         let moved = moved?;
         let went = (self.j[j].u - u0) * side;
         if let Some(holder) = self.overloaded {
-            info!("Motor {}: lift-off {:+} stopped after {} steps: motor {} is at its limit", j + 1, side, went, holder + 1);
+            info!(
+                "Motor {}: lift-off {:+} stopped after {} steps: motor {} is at its limit",
+                j + 1,
+                side,
+                went,
+                holder + 1
+            );
             return Ok(Lift::Holder(holder));
         }
         let press = moved && push_was_a_press(&self.trace, travel);
@@ -2340,7 +2683,11 @@ impl AnyPose<'_> {
                 "free"
             }
         );
-        Ok(if moved && !press { Lift::Free } else { Lift::Blocked })
+        Ok(if moved && !press {
+            Lift::Free
+        } else {
+            Lift::Blocked
+        })
     }
 
     // ───────────────────────── ranges ─────────────────────────
@@ -2355,7 +2702,12 @@ impl AnyPose<'_> {
         if new <= self.limit[j] + 1e-6 {
             return Ok(false);
         }
-        info!("Motor {}: torque limit {:.2} -> {:.2}", j + 1, self.limit[j], new);
+        info!(
+            "Motor {}: torque limit {:.2} -> {:.2}",
+            j + 1,
+            self.limit[j],
+            new
+        );
         self.limit[j] = new;
         self.hold[j] = self.hold[j].max(new);
         Ok(true)
@@ -2375,7 +2727,12 @@ impl AnyPose<'_> {
                 self.set_stop(j, 1, b);
                 return Ok(());
             }
-            info!("Motor {}: range {} is too short (attempt {})", j + 1, b - a, attempt + 1);
+            info!(
+                "Motor {}: range {} is too short (attempt {})",
+                j + 1,
+                b - a,
+                attempt + 1
+            );
             if !self.raise_limit(j).await? {
                 break;
             }
@@ -2395,7 +2752,12 @@ impl AnyPose<'_> {
     /// 2026-12-07: stops 81 and then, with more torque, 89 steps past the prediction were
     /// taken for "stopped short" and reported as "too weak ... stalls 89 steps before its
     /// stop".)
-    async fn find_predicted_stop(&mut self, j: usize, dir: i64, coupling: Coupling) -> CalResult<()> {
+    async fn find_predicted_stop(
+        &mut self,
+        j: usize,
+        dir: i64,
+        coupling: Coupling,
+    ) -> CalResult<()> {
         let (lo, hi) = self.range(j).ok_or("range not known")?;
         let expected = if dir < 0 { lo } else { hi };
         let tolerance = span_tolerance(j) as i64;
@@ -2431,15 +2793,28 @@ impl AnyPose<'_> {
                 )
                 .into());
             }
-            info!("Motor {}: stopped {} steps before the expected stop", j + 1, -past);
+            info!(
+                "Motor {}: stopped {} steps before the expected stop",
+                j + 1,
+                -past
+            );
             if self.overloaded.is_some() || !self.raise_limit(j).await? {
                 break;
             }
         }
         let u = self.j[j].u;
         Err(match self.overloaded {
-            Some(holder) => self.too_weak(holder, &format!("it cannot hold the arm while motor {} goes to its stop", j + 1)),
-            None => self.too_weak(j, &format!("it stalls {} steps before its stop", (expected - u).abs())),
+            Some(holder) => self.too_weak(
+                holder,
+                &format!(
+                    "it cannot hold the arm while motor {} goes to its stop",
+                    j + 1
+                ),
+            ),
+            None => self.too_weak(
+                j,
+                &format!("it stalls {} steps before its stop", (expected - u).abs()),
+            ),
         })
     }
 
@@ -2451,7 +2826,14 @@ impl AnyPose<'_> {
         } else {
             "; check the supply, the gear ratio and that nothing blocks the arm"
         };
-        format!("Motor {} too weak at this supply ({:.1} V): {}{}", j + 1, self.supply, what, advice).into()
+        format!(
+            "Motor {} too weak at this supply ({:.1} V): {}{}",
+            j + 1,
+            self.supply,
+            what,
+            advice
+        )
+        .into()
     }
 
     // ───────────────────────── planning ─────────────────────────
@@ -2483,7 +2865,8 @@ impl AnyPose<'_> {
         (0..=8)
             .map(|k| {
                 let s = k as f64 / 8.0;
-                self.model.pitch_load([0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * s))
+                self.model
+                    .pitch_load([0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * s))
             })
             .fold(0.0, f64::max)
     }
@@ -2492,9 +2875,22 @@ impl AnyPose<'_> {
     /// upright hub pose, forearm-up first then the hub) are checked against the table and the
     /// arm with the model; the clear route with the smallest gravity load is taken.
     async fn goto_pitch(&mut self, target: [f64; 3]) -> CalResult<()> {
-        let now = [self.q(J2).unwrap_or(0.0), self.q(J3).unwrap_or(0.0), self.q(J4).unwrap_or(0.0)];
-        let up = [now[0], now[1], self.model.clamp_angle(J4, -FRAC_PI_2 - now[0] - now[1], deg(3.0))];
-        let routes: [Vec<[f64; 3]>; 3] = [vec![target], vec![HUB_POSE, target], vec![up, HUB_POSE, target]];
+        let now = [
+            self.q(J2).unwrap_or(0.0),
+            self.q(J3).unwrap_or(0.0),
+            self.q(J4).unwrap_or(0.0),
+        ];
+        let up = [
+            now[0],
+            now[1],
+            self.model
+                .clamp_angle(J4, -FRAC_PI_2 - now[0] - now[1], deg(3.0)),
+        ];
+        let routes: [Vec<[f64; 3]>; 3] = [
+            vec![target],
+            vec![HUB_POSE, target],
+            vec![up, HUB_POSE, target],
+        ];
         let mut best: Option<(f64, &Vec<[f64; 3]>)> = None;
         for route in &routes {
             let mut from = now;
@@ -2518,7 +2914,11 @@ impl AnyPose<'_> {
             return Err("No clear path for the planned pose (table or arm in the way)".into());
         };
         for leg in route.clone() {
-            let targets = [(J2, self.u_for(J2, leg[0])), (J3, self.u_for(J3, leg[1])), (J4, self.u_for(J4, leg[2]))];
+            let targets = [
+                (J2, self.u_for(J2, leg[0])),
+                (J3, self.u_for(J3, leg[1])),
+                (J4, self.u_for(J4, leg[2])),
+            ];
             if !self.move_joints(&targets, MOVE_SPEED).await? {
                 return Err("Could not reach a planned pose (a motor stalled on the way)".into());
             }
@@ -2531,7 +2931,8 @@ impl AnyPose<'_> {
     async fn planned_stop(&mut self, master: usize, dir: i64) -> CalResult<()> {
         let pose = self.tables[master - 1].pose(self.q(master).ok_or("angle not known")?);
         self.goto_pitch(pose).await?;
-        self.find_predicted_stop(master, dir, Coupling::Balanced).await
+        self.find_predicted_stop(master, dir, Coupling::Balanced)
+            .await
     }
 
     // ───────────────────────── sequence ─────────────────────────
@@ -2545,14 +2946,22 @@ impl AnyPose<'_> {
 
         // The gripper is free in any pose; it is measured once the arm stands, off the table.
         // On a leader it also serves as the strength test.
-        self.cal.next_step("Motor 8: finding both ends (gripper)").await?;
+        self.cal
+            .next_step("Motor 8: finding both ends (gripper)")
+            .await?;
         self.calibrate_free(J8).await?;
         self.check_strength().await?;
         self.centre_free(J8).await?;
 
         // Wrist: free while the forearm points up.
-        for (j, name) in [(J7, "wrist roll"), (J5, "forearm roll"), (J6, "wrist pitch")] {
-            self.cal.next_step(&format!("Motor {}: finding both ends ({})", j + 1, name)).await?;
+        for (j, name) in [
+            (J7, "wrist roll"),
+            (J5, "forearm roll"),
+            (J6, "wrist pitch"),
+        ] {
+            self.cal
+                .next_step(&format!("Motor {}: finding both ends ({})", j + 1, name))
+                .await?;
             self.calibrate_free(j).await?;
             self.centre_free(j).await?;
         }
@@ -2571,14 +2980,18 @@ impl AnyPose<'_> {
         self.cal.next_step("Motor 3: finding the first end").await?;
         self.first_stop_of_motor3().await?;
 
-        self.cal.next_step("Motor 4: finding the second end").await?;
+        self.cal
+            .next_step("Motor 4: finding the second end")
+            .await?;
         if self.j[J4].u_max.is_none() {
             self.planned_stop(J4, 1).await?;
         } else if self.j[J4].u_min.is_none() {
             self.planned_stop(J4, -1).await?;
         }
 
-        self.cal.next_step("Motor 3: finding the second end").await?;
+        self.cal
+            .next_step("Motor 3: finding the second end")
+            .await?;
         if self.j[J3].u_max.is_none() {
             self.planned_stop(J3, 1).await?;
         }
@@ -2602,9 +3015,18 @@ impl AnyPose<'_> {
                 return Err(format!("Motor {}: range not complete", j + 1).into());
             };
             if !self.check_span(j, max - min)? {
-                return Err(format!("Motor {}: range {} is shorter than expected", j + 1, max - min).into());
+                return Err(format!(
+                    "Motor {}: range {} is shorter than expected",
+                    j + 1,
+                    max - min
+                )
+                .into());
             }
-            arcs.push((j as u8 + 1, min.rem_euclid(4096) as u16, max.rem_euclid(4096) as u16));
+            arcs.push((
+                j as u8 + 1,
+                min.rem_euclid(4096) as u16,
+                max.rem_euclid(4096) as u16,
+            ));
         }
         Ok(arcs)
     }
@@ -2622,7 +3044,11 @@ impl AnyPose<'_> {
         let voltage = self.j.iter().map(|j| j.voltage).sum::<f64>() / JOINTS as f64;
         self.supply = voltage;
         let leader = voltage < LEADER_MAX_VOLTAGE;
-        info!("Supply {:.1} V -> {} torque table", voltage, if leader { "leader" } else { "follower" });
+        info!(
+            "Supply {:.1} V -> {} torque table",
+            voltage,
+            if leader { "leader" } else { "follower" }
+        );
         self.leader = leader;
         // A leader below about 6 V cannot be trusted to lift its own arm, and the strength
         // test (after the stand-up) rests on an estimated torque formula. Stop before anything is written
@@ -2630,7 +3056,10 @@ impl AnyPose<'_> {
         if leader && voltage < MIN_LEADER_VOLTAGE {
             return Err(self.too_weak(
                 J2,
-                &format!("leader arms are calibrated at {:.0} V or more", MIN_LEADER_VOLTAGE),
+                &format!(
+                    "leader arms are calibrated at {:.0} V or more",
+                    MIN_LEADER_VOLTAGE
+                ),
             ));
         }
         if leader {
@@ -2652,14 +3081,30 @@ impl AnyPose<'_> {
         let overload = if leader { 100 } else { 80 };
         let pid = ELROBOT_PID;
         for j in 0..JOINTS {
-            self.ensure_eeprom(j, EepromRegister::PCoef, pid.p as u16, move |v| v == pid.p as u16).await?;
-            self.ensure_eeprom(j, EepromRegister::ICoef, pid.i as u16, move |v| v == pid.i as u16).await?;
-            self.ensure_eeprom(j, EepromRegister::DCoef, pid.d as u16, move |v| v == pid.d as u16).await?;
-            self.ensure_eeprom(j, EepromRegister::Mode, 0, |v| v == 0).await?;
-            self.ensure_eeprom(j, EepromRegister::MinAngleLimit, 0, |v| v == 0).await?;
-            self.ensure_eeprom(j, EepromRegister::MaxAngleLimit, 4095, |v| v == 4095).await?;
-            self.ensure_eeprom(j, EepromRegister::ProtectionCurrent, 500, |v| v >= 400).await?;
-            self.ensure_eeprom(j, EepromRegister::OverloadTorque, overload, move |v| v >= overload).await?;
+            self.ensure_eeprom(j, EepromRegister::PCoef, pid.p as u16, move |v| {
+                v == pid.p as u16
+            })
+            .await?;
+            self.ensure_eeprom(j, EepromRegister::ICoef, pid.i as u16, move |v| {
+                v == pid.i as u16
+            })
+            .await?;
+            self.ensure_eeprom(j, EepromRegister::DCoef, pid.d as u16, move |v| {
+                v == pid.d as u16
+            })
+            .await?;
+            self.ensure_eeprom(j, EepromRegister::Mode, 0, |v| v == 0)
+                .await?;
+            self.ensure_eeprom(j, EepromRegister::MinAngleLimit, 0, |v| v == 0)
+                .await?;
+            self.ensure_eeprom(j, EepromRegister::MaxAngleLimit, 4095, |v| v == 4095)
+                .await?;
+            self.ensure_eeprom(j, EepromRegister::ProtectionCurrent, 500, |v| v >= 400)
+                .await?;
+            self.ensure_eeprom(j, EepromRegister::OverloadTorque, overload, move |v| {
+                v >= overload
+            })
+            .await?;
         }
         // A motor whose present position reads close to 0 or 4095 gets a new offset first
         // (see FRAME_MARGIN).
@@ -2690,14 +3135,30 @@ impl AnyPose<'_> {
                 !m.torque_on || m.error || m.load.abs() > 300 || (m.goal - m.displayed).abs() > 40
             })
             .collect();
-        let off: Vec<(u8, Vec<u8>)> =
-            restart.iter().filter(|&&j| self.j[j].torque_on).map(|&j| (j as u8 + 1, vec![0])).collect();
-        self.cal.sync_write(RamRegister::TorqueEnable.address(), &off).await?;
-        let values: Vec<(u8, Vec<u8>)> =
-            restart.iter().map(|&j| (j as u8 + 1, (self.j[j].displayed as u16).to_le_bytes().to_vec())).collect();
-        self.cal.sync_write(RamRegister::GoalPosition.address(), &values).await?;
+        let off: Vec<(u8, Vec<u8>)> = restart
+            .iter()
+            .filter(|&&j| self.j[j].torque_on)
+            .map(|&j| (j as u8 + 1, vec![0]))
+            .collect();
+        self.cal
+            .sync_write(RamRegister::TorqueEnable.address(), &off)
+            .await?;
+        let values: Vec<(u8, Vec<u8>)> = restart
+            .iter()
+            .map(|&j| {
+                (
+                    j as u8 + 1,
+                    (self.j[j].displayed as u16).to_le_bytes().to_vec(),
+                )
+            })
+            .collect();
+        self.cal
+            .sync_write(RamRegister::GoalPosition.address(), &values)
+            .await?;
         let on: Vec<(u8, Vec<u8>)> = all.iter().map(|&j| (j as u8 + 1, vec![1])).collect();
-        self.cal.sync_write(RamRegister::TorqueEnable.address(), &on).await?;
+        self.cal
+            .sync_write(RamRegister::TorqueEnable.address(), &on)
+            .await?;
         for j in 0..JOINTS {
             self.set_speed(j, SWEEP_SPEED).await?;
             self.cal
@@ -2791,7 +3252,8 @@ impl AnyPose<'_> {
             }
             // After the normal number of rounds only a shoulder that is still creeping uphill
             // with all its torque (it wins, slowly) gets more rounds.
-            let creeping = last[J2] == Raise::Weak && (self.j[J2].u - shoulder_before).abs() >= SHOULDER_CREEP;
+            let creeping =
+                last[J2] == Raise::Weak && (self.j[J2].u - shoulder_before).abs() >= SHOULDER_CREEP;
             if round + 1 >= STAND_UP_ROUNDS && !creeping {
                 break;
             }
@@ -2839,7 +3301,10 @@ impl AnyPose<'_> {
         self.wait_fresh(&[j]).await?;
         let start = self.j[j].u;
         let dir = (target - start).signum();
-        let (a, b) = (start + (target - start) / 4, start + (target - start) * 3 / 4);
+        let (a, b) = (
+            start + (target - start) / 4,
+            start + (target - start) * 3 / 4,
+        );
         self.set_goals(&[(j, target)]).await?;
         let deadline = Instant::now() + Duration::from_secs(4);
         // Timed with the stamps of the position samples themselves.
@@ -2877,18 +3342,26 @@ impl AnyPose<'_> {
         self.ensure_frame(J8, lo, hi).await?;
         self.move_joints(&[(J8, near)], 700.0).await?;
         let id = J8 as u8 + 1;
-        self.cal.send_write_verified(id, RamRegister::Acc.address(), vec![0]).await?;
+        self.cal
+            .send_write_verified(id, RamRegister::Acc.address(), vec![0])
+            .await?;
         self.set_speed(J8, 3400).await?;
         let slow = self.timed_run(J8, far, 0.22).await;
         self.pause(300).await?;
         let fast = self.timed_run(J8, near, 0.34).await;
-        self.cal.send_write_verified(id, RamRegister::Acc.address(), vec![ACCELERATION]).await?;
+        self.cal
+            .send_write_verified(id, RamRegister::Acc.address(), vec![ACCELERATION])
+            .await?;
         self.set_speed(J8, SWEEP_SPEED).await?;
         self.set_limit(J8, self.hold[J8]).await?;
         let (slow, fast) = (slow?, fast?);
         let no_load = (fast - slow) / 0.12 / TICKS_PER_RAD; // rad/s at 100 % duty
         if no_load < 1.0 {
-            log::warn!("Strength test not conclusive (speeds {:.0} and {:.0} steps/s)", slow, fast);
+            log::warn!(
+                "Strength test not conclusive (speeds {:.0} and {:.0} steps/s)",
+                slow,
+                fast
+            );
             return Ok(());
         }
         log::debug!("Strength test speeds: {:.0} and {:.0} steps/s", slow, fast);
@@ -2903,7 +3376,11 @@ impl AnyPose<'_> {
             self.move_joints(&[(J8, (lo + hi) / 2)], 700.0).await?;
             return Err(self.too_weak(
                 J2,
-                &format!("about {:.2} N*m, the shoulder needs {:.2} N*m", stall * self.hold[J2], MIN_COLUMN_TORQUE),
+                &format!(
+                    "about {:.2} N*m, the shoulder needs {:.2} N*m",
+                    stall * self.hold[J2],
+                    MIN_COLUMN_TORQUE
+                ),
             ));
         }
         Ok(())
@@ -2936,7 +3413,11 @@ impl AnyPose<'_> {
         if hi - lo >= longest - RECHECK_SHORT {
             return Ok(());
         }
-        info!("Motor 6: range {} is short of {}; looking at its stops again in the upright pose", hi - lo, longest);
+        info!(
+            "Motor 6: range {} is short of {}; looking at its stops again in the upright pose",
+            hi - lo,
+            longest
+        );
         let reach = 2 * SPAN_TOLERANCE as i64;
         for (dir, expected) in [(-1, lo), (1, hi)] {
             self.wait_fresh(&[J6]).await?;
@@ -2946,7 +3427,9 @@ impl AnyPose<'_> {
             self.slow_at = None;
             let (hit, u) = swept?;
             if !hit {
-                return Err("Motor 6: the stop was not found again; the first measurement was wrong".into());
+                return Err(
+                    "Motor 6: the stop was not found again; the first measurement was wrong".into(),
+                );
             }
             if (u - expected) * dir > 8 {
                 info!("Motor 6: stop corrected by {} steps", (u - expected).abs());
@@ -2992,14 +3475,22 @@ impl AnyPose<'_> {
                     let shift = (deg(50.0) * TICKS_PER_RAD) as i64;
                     let u3 = self.j[J3].u;
                     let u4 = self.j[J4].u;
-                    self.move_joints(&[(J4, u4 - dir * shift)], MOVE_SPEED).await?;
-                    if !self.move_joints(&[(J3, u3 + dir * shift)], MOVE_SPEED).await? {
+                    self.move_joints(&[(J4, u4 - dir * shift)], MOVE_SPEED)
+                        .await?;
+                    if !self
+                        .move_joints(&[(J3, u3 + dir * shift)], MOVE_SPEED)
+                        .await?
+                    {
                         let rest = u3 + dir * shift - self.j[J3].u;
                         let u2 = self.j[J2].u;
                         self.move_joints(&[(J2, u2 + rest)], MOVE_SPEED).await?;
                     }
                 }
-                other => return Err(format!("Motor 4: cannot bring the forearm up ({:?})", other).into()),
+                other => {
+                    return Err(
+                        format!("Motor 4: cannot bring the forearm up ({:?})", other).into(),
+                    )
+                }
             }
         }
         Err("Motor 4: cannot bring the forearm up".into())
@@ -3019,7 +3510,11 @@ impl AnyPose<'_> {
             if self.overloaded.is_none() {
                 return Ok(false);
             }
-            no_progress = if (self.j[j].u - before).abs() < 30 { no_progress + 1 } else { 0 };
+            no_progress = if (self.j[j].u - before).abs() < 30 {
+                no_progress + 1
+            } else {
+                0
+            };
             if no_progress >= 2 || self.raise(J2).await? == Raise::Weak {
                 return Ok(false);
             }
@@ -3035,8 +3530,14 @@ impl AnyPose<'_> {
         self.wait_fresh(&[J4]).await?;
         let up = self.j[J4].u;
         let w = (deg(PLUMB_SWING) * TICKS_PER_RAD) as i64;
-        let lo = self.j[J4].u_min.map_or(up - w, |stop| (stop + 60).max(up - w)).min(up);
-        let hi = self.j[J4].u_max.map_or(up + w, |stop| (stop - 60).min(up + w)).max(up);
+        let lo = self.j[J4]
+            .u_min
+            .map_or(up - w, |stop| (stop + 60).max(up - w))
+            .min(up);
+        let hi = self.j[J4]
+            .u_max
+            .map_or(up + w, |stop| (stop - 60).min(up + w))
+            .max(up);
         for target in [hi, lo, up] {
             if !self.move_joints(&[(J4, target)], PLUMB_SWING_SPEED).await? {
                 self.move_rebalanced(J4, up).await?;
@@ -3080,7 +3581,12 @@ impl AnyPose<'_> {
         let turn_0 = self.forearm_turn();
         if self.j[J3].u_min.is_none() {
             let cap = self.model.span_ticks(J3) as i64 + 200;
-            let coupling = Coupling::Counter { slave: J4, master0: u3_0, slave0: u4_0, spill: None };
+            let coupling = Coupling::Counter {
+                slave: J4,
+                master0: u3_0,
+                slave0: u4_0,
+                spill: None,
+            };
             let (hit, u) = self.sweep_balanced(J3, -1, cap, coupling).await?;
             if !hit {
                 return Err("Motor 3: no stop found".into());
@@ -3114,7 +3620,10 @@ impl AnyPose<'_> {
                 // `forearm_up` is rough, but not that rough.
                 let lean = turn_0 - fit.up;
                 if lean.abs() > PLUMB_MAX_LEAN {
-                    return Err(format!("it puts the balanced forearm {:.0} deg off upright", lean.to_degrees()));
+                    return Err(format!(
+                        "it puts the balanced forearm {:.0} deg off upright",
+                        lean.to_degrees()
+                    ));
                 }
                 Ok(fit)
             });
@@ -3192,7 +3701,9 @@ impl AnyPose<'_> {
             // gets further with more torque, a stop does not give.
             info!("Motor 2: stopped {} steps before the expected stop", u - lo);
             if self.raise_limit(J2).await? {
-                let (hit2, u2) = self.sweep(J2, -1, (u - lo).abs() + near, Coupling::Balanced).await?;
+                let (hit2, u2) = self
+                    .sweep(J2, -1, (u - lo).abs() + near, Coupling::Balanced)
+                    .await?;
                 let at_estimate = (u2 - lo).abs() <= near;
                 let same_place = (u2 - u).abs() <= 2 * STALL_STEPS && u2 - lo <= far;
                 if hit2 && (at_estimate || same_place) {
@@ -3227,7 +3738,8 @@ impl AnyPose<'_> {
             let pose = self.tables[J2 - 1].pose(q2 * k as f64 / 4.0);
             self.goto_pitch(pose).await?;
         }
-        self.goto_pitch([q2, at(&self.model, J3, 0.5), at(&self.model, J4, 0.95)]).await?;
+        self.goto_pitch([q2, at(&self.model, J3, 0.5), at(&self.model, J4, 0.95)])
+            .await?;
         // Lower the gripper until it is just above the table / base, so it has nowhere to
         // drop to when the torque goes off.
         let mut q = self.q_all();
@@ -3242,7 +3754,8 @@ impl AnyPose<'_> {
             }
             park += deg(2.0);
         }
-        self.move_joints(&[(J6, self.u_for(J6, park))], MOVE_SPEED).await?;
+        self.move_joints(&[(J6, self.u_for(J6, park))], MOVE_SPEED)
+            .await?;
         Ok(())
     }
 }
@@ -3299,7 +3812,12 @@ pub(super) mod test_probe {
     }
 
     pub fn estimate(raw: i64, q2: f64, upright: f64, fitted: bool) -> f64 {
-        ESTIMATE.set(Some(Estimate { raw, q2, upright, fitted }));
+        ESTIMATE.set(Some(Estimate {
+            raw,
+            q2,
+            upright,
+            fitted,
+        }));
         q2 + BIAS.get()
     }
 }
@@ -3317,11 +3835,17 @@ mod tests {
                 for displayed in [0, 1, 2047, 2048, 4094, 4095, raw, (raw + 1) % 4096] {
                     let o = pick_offset(id, raw, displayed);
                     assert!((-2047..=2047).contains(&o), "id {id} raw {raw} -> {o}");
-                    assert!(!offset_packet(id, o).repeats_header(), "id {id} raw {raw} -> {o}");
+                    assert!(
+                        !offset_packet(id, o).repeats_header(),
+                        "id {id} raw {raw} -> {o}"
+                    );
                     // Within two steps of the position asked for.
                     let got = (raw - o).rem_euclid(4096);
                     let off = ((got - displayed.clamp(0, 4095)) + 2048).rem_euclid(4096) - 2048;
-                    assert!(off.abs() <= 2, "id {id} raw {raw} displayed {displayed}: {got}");
+                    assert!(
+                        off.abs() <= 2,
+                        "id {id} raw {raw} displayed {displayed}: {got}"
+                    );
                 }
             }
         }
@@ -3335,7 +3859,13 @@ mod tests {
     #[test]
     fn a_swing_that_comes_back_is_not_a_stop() {
         // The arm bounces back 80 steps and returns: first and last sample are the same.
-        let w = window(&[(1000, 900), (960, -600), (920, -900), (950, 300), (1001, 900)]);
+        let w = window(&[
+            (1000, 900),
+            (960, -600),
+            (920, -900),
+            (950, 300),
+            (1001, 900),
+        ]);
         assert_eq!(judge_window(&w, 980.0).0, Contact::Moving);
     }
 
@@ -3365,7 +3895,11 @@ mod tests {
     }
 
     fn mv(to: f64, speed: f64) -> Move {
-        Move { to, speed, counter: false }
+        Move {
+            to,
+            speed,
+            counter: false,
+        }
     }
 
     /// Samples of motor 4 on an arm like the real follower of 2026-12-07: gravity 92,
@@ -3378,7 +3912,9 @@ mod tests {
         let mut samples = Vec::new();
         let (mut t, mut lean, mut u4) = (100.0, start.to_radians(), 0.0f64);
         let mut sample = |t: f64, lean: f64, u4: f64, speed: f64| {
-            noise = noise.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            noise = noise
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let scatter = ((noise >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 70.0;
             let moving = -92.0 * lean.sin() + 40.0 * speed.signum() + 0.26 * speed + scatter;
             PlumbSample {
@@ -3390,7 +3926,11 @@ mod tests {
             }
         };
         for m in moves {
-            let way = if m.counter { m.to.to_radians() } else { m.to.to_radians() - lean };
+            let way = if m.counter {
+                m.to.to_radians()
+            } else {
+                m.to.to_radians() - lean
+            };
             let speed = m.speed * way.signum();
             let mut left = way.abs() * TICKS_PER_RAD;
             while left > 0.0 {
@@ -3423,11 +3963,23 @@ mod tests {
             mv(12.0, 400.0),
             mv(38.0, 160.0),
             mv(20.0, 320.0),
-            Move { to: 60.0, speed: 500.0, counter: true },
+            Move {
+                to: 60.0,
+                speed: 500.0,
+                counter: true,
+            },
         ];
         let fit = plumb_fit(&forearm_samples(up, 12.0, &moves)).expect("a fit");
-        assert!((fit.up - up).abs() < deg(4.0), "upright off by {:.1} deg", (fit.up - up).to_degrees());
-        assert!((fit.gravity - 92.0).abs() < 20.0, "gravity {:.0}", fit.gravity);
+        assert!(
+            (fit.up - up).abs() < deg(4.0),
+            "upright off by {:.1} deg",
+            (fit.up - up).to_degrees()
+        );
+        assert!(
+            (fit.gravity - 92.0).abs() < 20.0,
+            "gravity {:.0}",
+            fit.gravity
+        );
         // (20 deg off upright the load at rest would have said nothing: 92 * sin(20 deg) =
         // 31 is less than the friction.)
     }
@@ -3437,7 +3989,11 @@ mod tests {
         // Friction and the speed term cannot be told apart then; upright can.
         let moves = [mv(-40.0, 400.0), mv(30.0, 400.0), mv(-10.0, 400.0)];
         let fit = plumb_fit(&forearm_samples(1.0, 10.0, &moves)).expect("a fit");
-        assert!((fit.up - 1.0).abs() < deg(4.0), "upright off by {:.1} deg", (fit.up - 1.0).to_degrees());
+        assert!(
+            (fit.up - 1.0).abs() < deg(4.0),
+            "upright off by {:.1} deg",
+            (fit.up - 1.0).to_degrees()
+        );
     }
 
     #[test]
@@ -3446,8 +4002,16 @@ mod tests {
         // looks like a bit of gravity. When such a fit is not refused it is rough, but still
         // far inside the search for the back stop of motor 2.
         for (start, far) in [(10.0, -40.0), (20.0, 75.0), (-15.0, 50.0)] {
-            if let Ok(fit) = plumb_fit(&forearm_samples(-2.0, start, &[mv(far, 500.0), mv(start, 400.0)])) {
-                assert!((fit.up + 2.0).abs() < deg(15.0), "upright off by {:.1} deg", (fit.up + 2.0).to_degrees());
+            if let Ok(fit) = plumb_fit(&forearm_samples(
+                -2.0,
+                start,
+                &[mv(far, 500.0), mv(start, 400.0)],
+            )) {
+                assert!(
+                    (fit.up + 2.0).abs() < deg(15.0),
+                    "upright off by {:.1} deg",
+                    (fit.up + 2.0).to_degrees()
+                );
             }
         }
     }
@@ -3457,7 +4021,9 @@ mod tests {
         // One direction only: friction cannot be told from gravity.
         assert!(plumb_fit(&forearm_samples(0.0, -50.0, &[mv(40.0, 500.0)])).is_err());
         // A few degrees only.
-        let wiggle: Vec<Move> = (0..8).map(|k| mv(if k % 2 == 0 { 12.0 } else { 0.0 }, 300.0)).collect();
+        let wiggle: Vec<Move> = (0..8)
+            .map(|k| mv(if k % 2 == 0 { 12.0 } else { 0.0 }, 300.0))
+            .collect();
         assert!(plumb_fit(&forearm_samples(0.0, 0.0, &wiggle)).is_err());
         // Standing still, and nothing at all.
         let still: Vec<Move> = (0..8).map(|_| mv(5.0, 300.0)).collect();
@@ -3471,16 +4037,29 @@ mod tests {
     /// position of motor 4, load (0.1 % duty), 1 when the motor was below its torque limit.
     /// Returns the samples, and how far the forearm really leaned after `forearm_up` (rad).
     fn recorded_run(text: &str) -> (String, Vec<PlumbSample>, f64, f64) {
-        let mut lines = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty());
+        let mut lines = text
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
         let head: Vec<&str> = lines.next().expect("a head line").split(',').collect();
         let (up, balanced): (f64, f64) = (head[1].parse().unwrap(), head[2].parse().unwrap());
         let samples = lines
             .map(|l| {
                 let v: Vec<f64> = l.split(',').map(|x| x.parse().unwrap()).collect();
-                PlumbSample { t: v[0], turn: v[1] / TICKS_PER_RAD, u4: v[2] as i64, load: v[3], usable: v[4] != 0.0 }
+                PlumbSample {
+                    t: v[0],
+                    turn: v[1] / TICKS_PER_RAD,
+                    u4: v[2] as i64,
+                    load: v[3],
+                    usable: v[4] != 0.0,
+                }
             })
             .collect();
-        (head[0].to_string(), samples, up / TICKS_PER_RAD, (balanced - up) / TICKS_PER_RAD)
+        (
+            head[0].to_string(),
+            samples,
+            up / TICKS_PER_RAD,
+            (balanced - up) / TICKS_PER_RAD,
+        )
     }
 
     /// The fit on the recorded samples of a failed real run (S09, 2026-12-07, steps 7 and 8;
@@ -3492,7 +4071,11 @@ mod tests {
         let (_, samples, up, lean) = recorded_run(include_str!("testdata/plumb_s09.csv"));
         assert!((lean.to_degrees() - 19.7).abs() < 0.1);
         let fit = plumb_fit(&samples).expect("a fit");
-        assert!((fit.up - up).abs() < deg(5.0), "upright off by {:.1} deg", (fit.up - up).to_degrees());
+        assert!(
+            (fit.up - up).abs() < deg(5.0),
+            "upright off by {:.1} deg",
+            (fit.up - up).to_degrees()
+        );
     }
 
     /// The same for every run exported to a folder (`PLUMB_RECORDED=<dir>`, one file per run
@@ -3502,7 +4085,10 @@ mod tests {
     #[ignore]
     fn plumb_fit_on_recorded_runs() {
         let dir = std::env::var("PLUMB_RECORDED").expect("PLUMB_RECORDED=<dir>");
-        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         files.sort();
         let mut errors = Vec::new();
         for file in files {
@@ -3524,7 +4110,12 @@ mod tests {
                     );
                     errors.push((fit.up - up).to_degrees());
                 }
-                Err(why) => println!("{:5} forearm_up left the forearm {:6.1} deg off; no fit: {}", label, lean.to_degrees(), why),
+                Err(why) => println!(
+                    "{:5} forearm_up left the forearm {:6.1} deg off; no fit: {}",
+                    label,
+                    lean.to_degrees(),
+                    why
+                ),
             }
         }
         let worst = errors.iter().fold(0.0f64, |a, e| a.max(e.abs()));
@@ -3570,7 +4161,10 @@ mod tests {
         }
         // The old test alone (difference above the friction band) saw 3 of the 16, all of
         // motor 3 and all within 22 of the band: a coin toss from run to run.
-        let old = lying.iter().filter(|(plus, minus)| plus - minus > FOLLOWER_FRICTION_BAND).count();
+        let old = lying
+            .iter()
+            .filter(|(plus, minus)| plus - minus > FOLLOWER_FRICTION_BAND)
+            .count();
         assert_eq!(old, 3);
 
         let free = [
@@ -3607,17 +4201,25 @@ mod tests {
     fn a_push_that_keeps_growing_is_a_press() {
         let travel = 284;
         // Lifting a weight: the load is there after a few degrees and stays.
-        let lift: Vec<(i64, f64)> = (0..=travel).step_by(4).map(|x| (x, 140.0f64.min(20.0 + 2.0 * x as f64))).collect();
+        let lift: Vec<(i64, f64)> = (0..=travel)
+            .step_by(4)
+            .map(|x| (x, 140.0f64.min(20.0 + 2.0 * x as f64)))
+            .collect();
         assert!(!push_was_a_press(&lift, travel));
         // Pressing on the table through soft neighbours: 1.6 per step (as motor 4 of the real
         // follower read), all the way. (Most presses stall first; this is the second net.)
-        let press: Vec<(i64, f64)> = (0..=travel).step_by(4).map(|x| (x, 40.0 + 1.6 * x as f64)).collect();
+        let press: Vec<(i64, f64)> = (0..=travel)
+            .step_by(4)
+            .map(|x| (x, 40.0 + 1.6 * x as f64))
+            .collect();
         assert!(push_was_a_press(&press, travel));
         // Leaving the balance point: gravity grows with the sine, friction is constant. Also
         // for the shoulder with the whole arm on it and little friction.
         for (friction, gravity) in [(50.0, 150.0), (20.0, 330.0)] {
-            let from_top: Vec<(i64, f64)> =
-                (0..=travel).step_by(4).map(|x| (x, friction + gravity * (x as f64 / TICKS_PER_RAD).sin())).collect();
+            let from_top: Vec<(i64, f64)> = (0..=travel)
+                .step_by(4)
+                .map(|x| (x, friction + gravity * (x as f64 / TICKS_PER_RAD).sin()))
+                .collect();
             assert!(!push_was_a_press(&from_top, travel));
         }
         // Too few samples say nothing.
@@ -3645,7 +4247,10 @@ mod tests {
     /// turns 3869 steps on a follower and 4039 on a leader.
     #[test]
     fn a_range_that_fits_the_other_arm_only_does_not_fit() {
-        let (follower, leader) = (ArmModel::new(ArmVariant::Follower), ArmModel::new(ArmVariant::Leader));
+        let (follower, leader) = (
+            ArmModel::new(ArmVariant::Follower),
+            ArmModel::new(ArmVariant::Leader),
+        );
         // A follower gripper that is blocked 300 steps before its stop is well inside the
         // tolerance of the leader trigger.
         assert!(span_fits(J8, 1136, leader.span_ticks(J8)).unwrap());

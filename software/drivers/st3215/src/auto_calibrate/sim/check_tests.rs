@@ -17,17 +17,37 @@ fn check_geometry_matches_the_kinematic_model() {
         let g = arm_geom(variant);
         let m = ArmModel::new(variant);
         // The base stands on the table plane z = 0.
-        assert!(g.bodies[0].min_z.abs() < 0.0005, "base bottom at {}", g.bodies[0].min_z);
+        assert!(
+            g.bodies[0].min_z.abs() < 0.0005,
+            "base bottom at {}",
+            g.bodies[0].min_z
+        );
         for (b, body) in g.bodies.iter().enumerate() {
-            assert!(!body.spheres.is_empty() && !body.hull.is_empty(), "{:?} body {} has no shape", variant, b);
-            assert!((body.urdf_mass - m.bodies[b].mass).abs() < 1e-4, "{:?} body {} mass", variant, b);
+            assert!(
+                !body.spheres.is_empty() && !body.hull.is_empty(),
+                "{:?} body {} has no shape",
+                variant,
+                b
+            );
+            assert!(
+                (body.urdf_mass - m.bodies[b].mass).abs() < 1e-4,
+                "{:?} body {} mass",
+                variant,
+                b
+            );
             // (The model puts the leader trigger's centre of mass on its axis.)
             if !(variant == ArmVariant::Leader && b == 8) {
                 let d = norm(sub(body.urdf_com, m.bodies[b].com));
-                assert!(d < 0.001, "{:?} body {} centre of mass is {} m off", variant, b, d);
+                assert!(
+                    d < 0.001,
+                    "{:?} body {} centre of mass is {} m off",
+                    variant,
+                    b,
+                    d
+                );
             }
-            for i in 0..3 {
-                assert!(body.inertia[i][i] >= 0.0);
+            for (i, row) in body.inertia.iter().enumerate() {
+                assert!(row[i] >= 0.0);
             }
         }
     }
@@ -49,7 +69,13 @@ fn check_gravity_torques_match_the_kinematic_model() {
             let d = c.dynamics(&world.model, &world.model.fk(&q), &[0.0; JOINTS]);
             let expected = world.model.gravity_torques(&q);
             for i in 0..JOINTS {
-                assert!((d.gravity[i] - expected[i]).abs() < 1e-9, "joint {}: {} vs {}", i + 1, d.gravity[i], expected[i]);
+                assert!(
+                    (d.gravity[i] - expected[i]).abs() < 1e-9,
+                    "joint {}: {} vs {}",
+                    i + 1,
+                    d.gravity[i],
+                    expected[i]
+                );
                 assert!(d.coriolis[i].abs() < 1e-12);
                 for j in 0..JOINTS {
                     assert!((d.mass[i][j] - d.mass[j][i]).abs() < 1e-12);
@@ -99,14 +125,24 @@ fn check_held_arm_stays_and_shows_gravity_in_the_load() {
     let c = world.check.as_ref().unwrap();
     for i in 0..JOINTS {
         let gap = (world.theta[i] - world.q[i]).abs();
-        assert!(gap <= c.backlash_half[i] + 1.0 / c.gear_k[i] + 1e-6, "joint {} gap {}", i + 1, gap);
+        assert!(
+            gap <= c.backlash_half[i] + 1.0 / c.gear_k[i] + 1e-6,
+            "joint {} gap {}",
+            i + 1,
+            gap
+        );
     }
     // Present Load of motor 4 shows the duty (see `present_load`), within the read noise.
     world.sample_registers(3);
     let reg = crate::protocol::RamRegister::PresentLoad.address() as usize;
     let raw = u16::from_le_bytes([world.servos[3].reg[reg], world.servos[3].reg[reg + 1]]);
     let load = crate::auto_calibrate::elrobot_any_pose::present_load(raw) as f64;
-    assert!((load - world.servos[3].duty * 1000.0).abs() < 40.0, "load {} duty {}", load, world.servos[3].duty);
+    assert!(
+        (load - world.servos[3].duty * 1000.0).abs() < 40.0,
+        "load {} duty {}",
+        load,
+        world.servos[3].duty
+    );
 }
 
 #[test]
@@ -126,18 +162,32 @@ fn check_free_arm_falls_and_comes_to_rest_on_the_table() {
     let (table, pairs) = world.check.as_mut().unwrap().overlaps(&model, &q);
     assert!(table > 0.0, "the arm must lie on the table");
     assert!(table < 0.002, "sunk {} m into the table", table);
-    assert!(pairs.iter().all(|p| p.2 < 0.002), "parts inside each other: {:?}", pairs);
+    assert!(
+        pairs.iter().all(|p| p.2 < 0.002),
+        "parts inside each other: {:?}",
+        pairs
+    );
     // Sticking friction: a lying arm does not creep.
     world.advance(5.0);
     for i in 0..JOINTS {
-        assert!((world.q[i] - q[i]).abs() < 1e-3, "joint {} crept by {}", i + 1, world.q[i] - q[i]);
+        assert!(
+            (world.q[i] - q[i]).abs() < 1e-3,
+            "joint {} crept by {}",
+            i + 1,
+            world.q[i] - q[i]
+        );
     }
 }
 
 #[test]
 fn check_energy_is_conserved_without_friction() {
     // No friction, damping, contacts or stops, motors off: a swinging arm keeps its energy.
-    let cfg = CheckConfig { friction: false, contacts: false, stops: false, ..CheckConfig::ideal() };
+    let cfg = CheckConfig {
+        friction: false,
+        contacts: false,
+        stops: false,
+        ..CheckConfig::ideal()
+    };
     let mut world = check_world(0, 5, cfg);
     world.q = [0.3, 0.9, -0.4, 0.5, 0.2, -0.3, 0.1, 0.4];
     world.theta = world.q;
@@ -150,14 +200,27 @@ fn check_energy_is_conserved_without_friction() {
     let moved: f64 = world.qd.iter().map(|v| v.abs()).sum();
     assert!(moved > 0.5, "the arm should be swinging: {:?}", world.qd);
     // Scale: the potential energy of the arm spans about 1 J.
-    assert!(drift < 0.02, "energy drifted by {} J (start {} J)", drift, start);
+    assert!(
+        drift < 0.02,
+        "energy drifted by {} J (start {} J)",
+        drift,
+        start
+    );
 }
 
 #[test]
 fn check_table_friction_sticks_then_slides() {
     // The arm lies on the table; motor 1 (base yaw) is switched on and told to turn. With a
     // weak torque limit the friction of the table holds the arm, with full torque it slides.
-    let mut world = check_world(0, 4, CheckConfig { spread: false, bus_faults: false, ..CheckConfig::full() });
+    let mut world = check_world(
+        0,
+        4,
+        CheckConfig {
+            spread: false,
+            bus_faults: false,
+            ..CheckConfig::full()
+        },
+    );
     world.q = [0.0, 1.45, 0.3, 0.2, 0.0, 0.0, 0.0, 0.0];
     world.theta = world.q;
     world.advance(4.0);
@@ -175,7 +238,11 @@ fn check_table_friction_sticks_then_slides() {
     world.advance(2.0);
     let slid = (world.q[0] - lying).abs();
     assert!(held < 0.02, "the arm slid with 3 % torque: {}", held);
-    assert!(slid > 0.2, "the arm did not slide with full torque: {}", slid);
+    assert!(
+        slid > 0.2,
+        "the arm did not slide with full torque: {}",
+        slid
+    );
 }
 
 /// Prints how the mesh shapes compare with the capsules of the kinematic model.
@@ -192,7 +259,8 @@ fn check_overlap_report() {
         let (t, pairs) = c.overlaps(&model, &[0.0; JOINTS]);
         println!("  zero pose: table {:.4} pairs {:?}", t, pairs);
         let mut rng = Rng(7);
-        let mut worst: std::collections::BTreeMap<(usize, usize), (f64, usize)> = Default::default();
+        let mut worst: std::collections::BTreeMap<(usize, usize), (f64, usize)> =
+            Default::default();
         let (mut n, mut table_n, mut table_worst) = (0, 0, 0.0f64);
         while n < 4000 {
             let mut q = [0.0; JOINTS];
@@ -217,7 +285,10 @@ fn check_overlap_report() {
                 }
             }
         }
-        println!("  capsule-clear random poses: {} of {} overlap the table (worst {:.4})", table_n, n, table_worst);
+        println!(
+            "  capsule-clear random poses: {} of {} overlap the table (worst {:.4})",
+            table_n, n, table_worst
+        );
         for ((a, b), (pen, count)) in worst {
             println!("  pair {}-{}: {} poses, worst {:.4}", a, b, count, pen);
         }

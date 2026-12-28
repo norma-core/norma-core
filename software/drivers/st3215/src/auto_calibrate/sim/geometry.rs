@@ -11,7 +11,10 @@ use crate::auto_calibrate::elrobot_model::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
-const SIM_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../hardware/elrobot/simulation");
+const SIM_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../hardware/elrobot/simulation"
+);
 
 /// Largest sphere radius, and the smallest one that is kept (m).
 const SPHERE_R: f64 = 0.0045;
@@ -38,7 +41,11 @@ pub fn mat_mul(a: &M3, b: &M3) -> M3 {
     r
 }
 pub fn transpose(a: &M3) -> M3 {
-    [[a[0][0], a[1][0], a[2][0]], [a[0][1], a[1][1], a[2][1]], [a[0][2], a[1][2], a[2][2]]]
+    [
+        [a[0][0], a[1][0], a[2][0]],
+        [a[0][1], a[1][1], a[2][1]],
+        [a[0][2], a[1][2], a[2][2]],
+    ]
 }
 const IDENTITY: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -81,9 +88,15 @@ struct Tf {
 }
 
 impl Tf {
-    const ID: Tf = Tf { r: IDENTITY, t: [0.0; 3] };
+    const ID: Tf = Tf {
+        r: IDENTITY,
+        t: [0.0; 3],
+    };
     fn mul(&self, o: &Tf) -> Tf {
-        Tf { r: mat_mul(&self.r, &o.r), t: add(self.t, mat_vec(&self.r, o.t)) }
+        Tf {
+            r: mat_mul(&self.r, &o.r),
+            t: add(self.t, mat_vec(&self.r, o.t)),
+        }
     }
     fn apply(&self, p: V3) -> V3 {
         add(self.t, mat_vec(&self.r, p))
@@ -118,7 +131,9 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 }
 
 fn nums(s: &str) -> Vec<f64> {
-    s.split_whitespace().filter_map(|v| v.parse().ok()).collect()
+    s.split_whitespace()
+        .filter_map(|v| v.parse().ok())
+        .collect()
 }
 
 fn parse_urdf(text: &str) -> (Vec<UrdfLink>, Vec<UrdfJoint>) {
@@ -141,23 +156,41 @@ fn parse_urdf(text: &str) -> (Vec<UrdfLink>, Vec<UrdfJoint>) {
     while let Some(s) = text[pos..].find('<') {
         let start = pos + s;
         if text[start..].starts_with("<!--") {
-            pos = start + text[start..].find("-->").map(|e| e + 3).unwrap_or(text.len() - start);
+            pos = start
+                + text[start..]
+                    .find("-->")
+                    .map(|e| e + 3)
+                    .unwrap_or(text.len() - start);
             continue;
         }
-        let Some(e) = text[start..].find('>') else { break };
+        let Some(e) = text[start..].find('>') else {
+            break;
+        };
         let tag = text[start + 1..start + e].trim();
         pos = start + e + 1;
-        let name = tag.split(|c: char| c.is_whitespace() || c == '/').find(|t| !t.is_empty()).unwrap_or("");
+        let name = tag
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .find(|t| !t.is_empty())
+            .unwrap_or("");
         let closing = tag.starts_with('/');
         match (name, closing) {
             ("link", false) => {
-                link = Some(UrdfLink { name: attr(tag, "name").unwrap_or("").to_string(), inertial: None, meshes: Vec::new() });
+                link = Some(UrdfLink {
+                    name: attr(tag, "name").unwrap_or("").to_string(),
+                    inertial: None,
+                    meshes: Vec::new(),
+                });
                 section = Section::None;
             }
             ("link", true) => links.extend(link.take()),
             ("joint", false) => {
                 joint = Some((
-                    UrdfJoint { moves_body: false, origin: Tf::ID, parent: String::new(), child: String::new() },
+                    UrdfJoint {
+                        moves_body: false,
+                        origin: Tf::ID,
+                        parent: String::new(),
+                        child: String::new(),
+                    },
                     attr(tag, "type").unwrap_or("").to_string(),
                     false,
                 ));
@@ -210,24 +243,34 @@ fn parse_urdf(text: &str) -> (Vec<UrdfLink>, Vec<UrdfJoint>) {
             ("origin", false) => {
                 let xyz = nums(attr(tag, "xyz").unwrap_or("0 0 0"));
                 let a = nums(attr(tag, "rpy").unwrap_or("0 0 0"));
-                let tf = Tf { r: rpy(a[0], a[1], a[2]), t: [xyz[0], xyz[1], xyz[2]] };
+                let tf = Tf {
+                    r: rpy(a[0], a[1], a[2]),
+                    t: [xyz[0], xyz[1], xyz[2]],
+                };
                 if let Some(j) = &mut joint {
                     j.0.origin = tf;
                 } else if section == Section::Inertial || section == Section::Visual {
                     origin = tf;
                 }
             }
-            ("mass", false) => inertial.0 = attr(tag, "value").and_then(|v| v.parse().ok()).unwrap_or(0.0),
+            ("mass", false) => {
+                inertial.0 = attr(tag, "value")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0)
+            }
             ("inertia", false) => {
-                let g = |n: &str| attr(tag, n).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
-                let (xx, yy, zz, xy, xz, yz) = (g("ixx"), g("iyy"), g("izz"), g("ixy"), g("ixz"), g("iyz"));
+                let g = |n: &str| {
+                    attr(tag, n)
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .unwrap_or(0.0)
+                };
+                let (xx, yy, zz, xy, xz, yz) =
+                    (g("ixx"), g("iyy"), g("izz"), g("ixy"), g("ixz"), g("iyz"));
                 inertial.1 = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
             }
-            ("mesh", false) => {
-                if section == Section::Visual {
-                    let scale = nums(attr(tag, "scale").unwrap_or("1 1 1"))[0];
-                    mesh = Some((attr(tag, "filename").unwrap_or("").to_string(), scale));
-                }
+            ("mesh", false) if section == Section::Visual => {
+                let scale = nums(attr(tag, "scale").unwrap_or("1 1 1"))[0];
+                mesh = Some((attr(tag, "filename").unwrap_or("").to_string(), scale));
             }
             _ => {}
         }
@@ -241,7 +284,8 @@ fn read_stl(path: &str) -> Vec<[V3; 3]> {
     assert!(data.len() >= 84, "{} is not a binary STL", path);
     let count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
     assert!(data.len() >= 84 + count * 50, "{} is cut short", path);
-    let f = |at: usize| f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as f64;
+    let f =
+        |at: usize| f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as f64;
     (0..count)
         .map(|i| {
             let base = 84 + i * 50 + 12;
@@ -291,7 +335,11 @@ pub struct ArmGeom {
 
 type Cell = (i32, i32, i32);
 fn cell(p: V3, size: f64) -> Cell {
-    ((p[0] / size).floor() as i32, (p[1] / size).floor() as i32, (p[2] / size).floor() as i32)
+    (
+        (p[0] / size).floor() as i32,
+        (p[1] / size).floor() as i32,
+        (p[2] / size).floor() as i32,
+    )
 }
 
 /// Spheres inside one closed mesh, each touching the surface from the inside.
@@ -314,7 +362,13 @@ fn fit_spheres(tris: &[[V3; 3]]) -> Vec<Sphere> {
         let k = ((longest / SAMPLE_H).ceil() as usize).clamp(1, 400);
         for i in 0..=k {
             for j in 0..=k - i {
-                let p = add(t[0], add(scale(e1, i as f64 / k as f64), scale(e2, j as f64 / k as f64)));
+                let p = add(
+                    t[0],
+                    add(
+                        scale(e1, i as f64 / k as f64),
+                        scale(e2, j as f64 / k as f64),
+                    ),
+                );
                 if seen.insert(cell(p, SAMPLE_H * 0.75)) {
                     cloud.push((p, n));
                 }
@@ -381,7 +435,10 @@ fn fit_spheres(tris: &[[V3; 3]]) -> Vec<Sphere> {
                 }
             }
             if !covered {
-                by_cell.entry((cx, cy, cz)).or_default().push(spheres.len() as u32);
+                by_cell
+                    .entry((cx, cy, cz))
+                    .or_default()
+                    .push(spheres.len() as u32);
                 spheres.push(Sphere { c, r });
             }
             break;
@@ -411,11 +468,16 @@ fn finish_body(spheres: Vec<Sphere>) -> (Vec<u32>, Vec<Cluster>, V3, f64) {
             }
         }
     }
-    let hull = (0..spheres.len() as u32).filter(|&i| on_hull[i as usize]).collect();
+    let hull = (0..spheres.len() as u32)
+        .filter(|&i| on_hull[i as usize])
+        .collect();
 
     let mut cells: BTreeMap<Cell, Vec<u32>> = BTreeMap::new();
     for (i, s) in spheres.iter().enumerate() {
-        cells.entry(cell(s.c, CLUSTER_CELL)).or_default().push(i as u32);
+        cells
+            .entry(cell(s.c, CLUSTER_CELL))
+            .or_default()
+            .push(i as u32);
     }
     let bound = |members: &[u32]| -> (V3, f64) {
         let mut c = [0.0; 3];
@@ -423,7 +485,10 @@ fn finish_body(spheres: Vec<Sphere>) -> (Vec<u32>, Vec<Cluster>, V3, f64) {
             c = add(c, spheres[i as usize].c);
         }
         let c = scale(c, 1.0 / members.len() as f64);
-        let r = members.iter().map(|&i| norm(sub(spheres[i as usize].c, c)) + spheres[i as usize].r).fold(0.0, f64::max);
+        let r = members
+            .iter()
+            .map(|&i| norm(sub(spheres[i as usize].c, c)) + spheres[i as usize].r)
+            .fold(0.0, f64::max);
         (c, r)
     };
     let clusters = cells
@@ -449,7 +514,10 @@ fn build(variant: ArmVariant) -> ArmGeom {
 
     // Zero-pose placement and body number of every link.
     let mut placed: HashMap<&str, (Tf, usize)> = HashMap::new();
-    let root = links.iter().find(|l| !joints.iter().any(|j| j.child == l.name)).expect("root link");
+    let root = links
+        .iter()
+        .find(|l| !joints.iter().any(|j| j.child == l.name))
+        .expect("root link");
     placed.insert(&root.name, (Tf::ID, 0));
     loop {
         let mut progress = false;
@@ -473,9 +541,15 @@ fn build(variant: ArmVariant) -> ArmGeom {
         b.min_z = f64::INFINITY;
     }
     for l in &links {
-        let Some(&(tf, body)) = placed.get(l.name.as_str()) else { continue };
+        let Some(&(tf, body)) = placed.get(l.name.as_str()) else {
+            continue;
+        };
         assert!(body < BODIES, "link {} is behind too many joints", l.name);
-        let anchor = if body == 0 { [0.0; 3] } else { model.joints[body - 1].pos };
+        let anchor = if body == 0 {
+            [0.0; 3]
+        } else {
+            model.joints[body - 1].pos
+        };
         if let Some((origin, mass, inertia)) = &l.inertial {
             let frame = tf.mul(origin);
             let com = frame.t;
@@ -483,7 +557,10 @@ fn build(variant: ArmVariant) -> ArmGeom {
             let g = &mut bodies[body];
             // Collected about the ArmModel centre of mass of the body.
             let d = sub(com, model.bodies[body].com);
-            g.inertia = mat_add(&g.inertia, &mat_add(&world_inertia, &point_inertia(*mass, d)));
+            g.inertia = mat_add(
+                &g.inertia,
+                &mat_add(&world_inertia, &point_inertia(*mass, d)),
+            );
             g.urdf_com = add(g.urdf_com, scale(com, *mass));
             g.urdf_mass += mass;
         }
@@ -498,7 +575,10 @@ fn build(variant: ArmVariant) -> ArmGeom {
                     bodies[body].min_z = bodies[body].min_z.min(p[2]);
                 }
             }
-            spheres[body].extend(fit_spheres(&tris).into_iter().map(|s| Sphere { c: sub(s.c, anchor), r: s.r }));
+            spheres[body].extend(fit_spheres(&tris).into_iter().map(|s| Sphere {
+                c: sub(s.c, anchor),
+                r: s.r,
+            }));
         }
     }
     for (b, list) in spheres.into_iter().enumerate() {

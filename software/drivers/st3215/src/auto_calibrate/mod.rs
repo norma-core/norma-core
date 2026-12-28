@@ -98,9 +98,11 @@ pub async fn calibrate(
     log::info!("Found {} motor(s): {:?}", found_motors.len(), found_motors);
 
     // Detect robot type and apply appropriate calibration
-    let is_so101_6 = found_motors.len() == 6 && found_motors.iter().all(|&id| id >= 1 && id <= 6);
+    let is_so101_6 =
+        found_motors.len() == 6 && found_motors.iter().all(|&id| (1..=6).contains(&id));
 
-    let is_elrobot_8 = found_motors.len() == 8 && found_motors.iter().all(|&id| id >= 1 && id <= 8);
+    let is_elrobot_8 =
+        found_motors.len() == 8 && found_motors.iter().all(|&id| (1..=8).contains(&id));
 
     if is_so101_6 {
         let comm = meta.get_communicator().clone();

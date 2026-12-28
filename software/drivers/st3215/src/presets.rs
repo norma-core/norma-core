@@ -1,4 +1,4 @@
-/// ST3215 motor settings presets
+//! ST3215 motor settings presets
 
 // ============================================================================
 // Default Motor Settings

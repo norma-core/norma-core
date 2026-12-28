@@ -134,7 +134,8 @@ impl Outcome {
     /// The first stand-up step ended with the arm still down: the wrist lower than
     /// `STANDING_WRIST_HEIGHT` above the table.
     pub fn stayed_down(&self) -> bool {
-        self.stood.is_some_and(|s| s.wrist_height < STANDING_WRIST_HEIGHT)
+        self.stood
+            .is_some_and(|s| s.wrist_height < STANDING_WRIST_HEIGHT)
     }
 }
 
@@ -152,7 +153,16 @@ fn circular_diff(a: f64, b: f64) -> f64 {
 /// "intended" start pose: its fixed shifts only make sense from there.
 pub fn rest_pose(model: &ArmModel) -> [f64; JOINTS] {
     let at = |j: usize, f: f64| model.joints[j].lower + f * model.joints[j].span();
-    [at(0, 0.5), at(1, 0.01), at(2, 0.5), at(3, 0.95), 0.0, 0.0, 0.0, at(7, 0.5)]
+    [
+        at(0, 0.5),
+        at(1, 0.01),
+        at(2, 0.5),
+        at(3, 0.95),
+        0.0,
+        0.0,
+        0.0,
+        at(7, 0.5),
+    ]
 }
 
 fn random_valid_pose(model: &ArmModel, rng: &mut Rng) -> [f64; JOINTS] {
@@ -172,7 +182,16 @@ fn random_valid_pose(model: &ArmModel, rng: &mut Rng) -> [f64; JOINTS] {
 pub fn lying_flat_pose(model: &ArmModel) -> [f64; JOINTS] {
     let mid = |j: usize| 0.5 * (model.joints[j].lower + model.joints[j].upper);
     let at = |j: usize, position: f64| mid(j) + (position - 2048.0) / TICKS_PER_RAD;
-    [at(0, 2083.0), model.joints[1].upper - 0.03, at(2, 1763.0), at(3, 1357.0), at(4, 1316.0), at(5, 1919.0), at(6, 2208.0), mid(7)]
+    [
+        at(0, 2083.0),
+        model.joints[1].upper - 0.03,
+        at(2, 1763.0),
+        at(3, 1357.0),
+        at(4, 1316.0),
+        at(5, 1919.0),
+        at(6, 2208.0),
+        mid(7),
+    ]
 }
 
 /// See `Start::Positions`: a displayed position is 2048 at the middle of the joint's range,
@@ -273,14 +292,17 @@ pub fn run_trial(trial: &Trial) -> Outcome {
     run_trial_inner(trial, None).0
 }
 
+/// The found and the true arc of every motor (raw steps): found min, found max, true min, true max.
+pub type Arcs = Vec<(u32, u32, f64, f64)>;
+
 /// Runs a trial and records the true arm pose every `period` seconds (for the animations).
 /// Also returns the found and the true arc of every motor (raw steps), when there is a result.
-pub fn record_trial(trial: &Trial, period: f64) -> (Outcome, Recording, Vec<(u32, u32, f64, f64)>) {
+pub fn record_trial(trial: &Trial, period: f64) -> (Outcome, Recording, Arcs) {
     let (out, rec, arcs) = run_trial_inner(trial, Some(period));
     (out, rec.unwrap_or_default(), arcs)
 }
 
-fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recording>, Vec<(u32, u32, f64, f64)>) {
+fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recording>, Arcs) {
     let world = build_world(trial);
     // (The run and this function share one thread, see `rt` below.)
     elrobot_any_pose::test_probe::BIAS.set(trial.estimate_bias_deg.to_radians());
@@ -299,7 +321,13 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         let stop = Arc::new(AtomicBool::new(false));
         let dyn_bus: Arc<dyn CalibrationBus> = bus.clone();
         let overload_reg = EepromRegister::OverloadTorque.address() as usize;
-        let overload_start: Vec<u8> = bus.world.lock().servos.iter().map(|s| s.reg[overload_reg]).collect();
+        let overload_start: Vec<u8> = bus
+            .world
+            .lock()
+            .servos
+            .iter()
+            .map(|s| s.reg[overload_reg])
+            .collect();
         if let Some(after) = trial.stop_after_s {
             let stop = stop.clone();
             tokio::spawn(async move {
@@ -309,9 +337,18 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         }
         let run = async {
             match trial.algo {
-                Algo::Old => elrobot::run_elrobot_calibration(SIM_SERIAL.to_string(), dyn_bus, rx, stop).await,
+                Algo::Old => {
+                    elrobot::run_elrobot_calibration(SIM_SERIAL.to_string(), dyn_bus, rx, stop)
+                        .await
+                }
                 Algo::AnyPose => {
-                    elrobot_any_pose::run_any_pose_calibration(SIM_SERIAL.to_string(), dyn_bus, rx, stop).await
+                    elrobot_any_pose::run_any_pose_calibration(
+                        SIM_SERIAL.to_string(),
+                        dyn_bus,
+                        rx,
+                        stop,
+                    )
+                    .await
                 }
             }
         };
@@ -321,7 +358,10 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         let torque_off_after_fail: Vec<u8> = if failed && trial.stop_after_s.is_none() {
             let w = bus.world.lock();
             let switch = RamRegister::TorqueEnable.address() as usize;
-            (0..JOINTS).filter(|&i| w.servos[i].reg[switch] == 0).map(|i| i as u8 + 1).collect()
+            (0..JOINTS)
+                .filter(|&i| w.servos[i].reg[switch] == 0)
+                .map(|i| i as u8 + 1)
+                .collect()
         } else {
             Vec::new()
         };
@@ -346,16 +386,23 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         let verbose = std::env::var("SIM_VERBOSE").is_ok();
         if verbose {
             let w = bus.world.lock();
-            println!("  pose at end (deg): {:?}  clearance {:.3}", w.q.map(|v| v.to_degrees().round()), w.clearance());
+            println!(
+                "  pose at end (deg): {:?}  clearance {:.3}",
+                w.q.map(|v| v.to_degrees().round()),
+                w.clearance()
+            );
         }
         // Let the freeze command run and the arm settle without torque.
         tokio::time::sleep(Duration::from_secs(3)).await;
         bus.shutdown();
         let _ = driver.await;
 
-        let recording = bus.recording.as_ref().map(|r| std::mem::take(&mut *r.lock()));
+        let recording = bus
+            .recording
+            .as_ref()
+            .map(|r| std::mem::take(&mut *r.lock()));
         let world = bus.world.lock();
-        let arcs: Vec<(u32, u32, f64, f64)> = match &world.frozen_arcs {
+        let arcs: Arcs = match &world.frozen_arcs {
             Some(found) => found
                 .iter()
                 .map(|&(id, min, max)| {
@@ -368,17 +415,28 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         if verbose {
             println!(
                 "  largest stop torque {:.1} N*m on motor {} at t={:.1}s",
-                world.metrics.max_stop_torque, world.metrics.max_stop_at.0, world.metrics.max_stop_at.1
+                world.metrics.max_stop_torque,
+                world.metrics.max_stop_at.0,
+                world.metrics.max_stop_at.1
             );
             println!(
                 "  largest table force {:.1} N at t={:.1}s",
                 world.metrics.max_table_force, world.metrics.max_table_at
             );
-            println!("  pose after freeze (deg): {:?}", world.q.map(|v| v.to_degrees().round()));
+            println!(
+                "  pose after freeze (deg): {:?}",
+                world.q.map(|v| v.to_degrees().round())
+            );
             if let Some(c) = &world.check {
                 let (a, b, force, t) = c.worst_self;
-                println!("  largest self-contact force {:.1} N between bodies {} and {} at t={:.1}s", force, a, b, t);
-                println!("    in phase {:?}, pose (deg) {:?}", c.worst_self_when.0, c.worst_self_when.1);
+                println!(
+                    "  largest self-contact force {:.1} N between bodies {} and {} at t={:.1}s",
+                    force, a, b, t
+                );
+                println!(
+                    "    in phase {:?}, pose (deg) {:?}",
+                    c.worst_self_when.0, c.worst_self_when.1
+                );
             }
         }
         let mut out = Outcome {
@@ -398,7 +456,8 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         match result {
             Err(_) => out.reasons.push("timeout".to_string()),
             Ok(Err(e)) => {
-                out.reasons.push(format!("error: {}", short(&e.to_string())));
+                out.reasons
+                    .push(format!("error: {}", short(&e.to_string())));
                 out.error = Some(e.to_string());
             }
             Ok(Ok(())) => {}
@@ -407,7 +466,11 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
             // True angle of motor 2 where the estimate was made, from its true lower stop.
             let jd = &world.model.joints[1];
             let from_lower = (e.raw as f64 - world.servos[1].horn).rem_euclid(TICKS_PER_REV);
-            let from_lower = if from_lower > jd.span_ticks() + 600.0 { from_lower - TICKS_PER_REV } else { from_lower };
+            let from_lower = if from_lower > jd.span_ticks() + 600.0 {
+                from_lower - TICKS_PER_REV
+            } else {
+                from_lower
+            };
             let truth = jd.lower + jd.enc_dir * from_lower / TICKS_PER_RAD;
             out.estimate_error_deg = Some((e.q2 - truth).to_degrees());
             out.upright_error_deg = Some((e.upright - truth).to_degrees());
@@ -418,7 +481,8 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
                 Some(arcs) if arcs.len() == JOINTS => {
                     for &(id, min, max) in arcs {
                         let (true_min, true_max) = world.true_arc(id as usize - 1);
-                        let err = circular_diff(min as f64, true_min).max(circular_diff(max as f64, true_max));
+                        let err = circular_diff(min as f64, true_min)
+                            .max(circular_diff(max as f64, true_max));
                         out.max_error_ticks = out.max_error_ticks.max(err);
                         if std::env::var("SIM_VERBOSE").is_ok() {
                             println!(
@@ -437,7 +501,10 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         if let Some((id, t)) = world.metrics.fell {
             out.fell = true;
             if std::env::var("SIM_VERBOSE").is_ok() {
-                println!("  fell m{} at t={:.1}s (run ended at {:.1}s)", id, t, time_s);
+                println!(
+                    "  fell m{} at t={:.1}s (run ended at {:.1}s)",
+                    id, t, time_s
+                );
             }
             out.reasons.push(format!("fell m{}", id));
         }
@@ -457,7 +524,13 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
 fn short(msg: &str) -> String {
     let cleaned: String = msg
         .chars()
-        .map(|c| if c.is_ascii_digit() || c == '-' || c == '.' { '#' } else { c })
+        .map(|c| {
+            if c.is_ascii_digit() || c == '-' || c == '.' {
+                '#'
+            } else {
+                c
+            }
+        })
         .collect();
     let mut s = String::new();
     let mut last_hash = false;
@@ -485,10 +558,15 @@ pub fn run_trials(trials: &[Trial]) -> Vec<Outcome> {
 pub fn run_trials_labelled(trials: &[Trial], label: Option<&str>) -> Vec<Outcome> {
     let label = label.filter(|_| std::env::var("SIM_PROGRESS").is_ok());
     let done = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(trials.len().max(1));
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(trials.len().max(1));
     let next = AtomicUsize::new(0);
-    let results: Vec<parking_lot::Mutex<Option<Outcome>>> =
-        trials.iter().map(|_| parking_lot::Mutex::new(None)).collect();
+    let results: Vec<parking_lot::Mutex<Option<Outcome>>> = trials
+        .iter()
+        .map(|_| parking_lot::Mutex::new(None))
+        .collect();
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| loop {
@@ -499,14 +577,17 @@ pub fn run_trials_labelled(trials: &[Trial], label: Option<&str>) -> Vec<Outcome
                 *results[i].lock() = Some(run_trial(&trials[i]));
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 if let Some(label) = label {
-                    if n % 10 == 0 || n == trials.len() {
+                    if n.is_multiple_of(10) || n == trials.len() {
                         eprintln!("PROGRESS {} {}/{}", label, n, trials.len());
                     }
                 }
             });
         }
     });
-    results.into_iter().map(|m| m.into_inner().unwrap()).collect()
+    results
+        .into_iter()
+        .map(|m| m.into_inner().unwrap())
+        .collect()
 }
 
 fn median(values: &mut [f64]) -> f64 {
@@ -523,7 +604,10 @@ pub fn report(title: &str, trials: &[Trial], outcomes: &[Outcome]) -> String {
     // (Stage 1 and stage 2 are never mixed in one table, so the model is not part of the key.)
     let mut groups: BTreeMap<(Algo, usize, Start), Vec<&Outcome>> = BTreeMap::new();
     for (t, o) in trials.iter().zip(outcomes) {
-        groups.entry((t.algo, t.profile, t.start)).or_default().push(o);
+        groups
+            .entry((t.algo, t.profile, t.start))
+            .or_default()
+            .push(o);
     }
     let mut s = format!("\n=== {} ===\n", title);
     s.push_str(&format!(
@@ -539,10 +623,16 @@ pub fn report(title: &str, trials: &[Trial], outcomes: &[Outcome]) -> String {
         let mut times: Vec<f64> = outs.iter().map(|o| o.time_s).collect();
         let t_max = times.iter().cloned().fold(0.0, f64::max);
         let err_max = outs.iter().map(|o| o.max_error_ticks).fold(0.0, f64::max);
-        let f_max = outs.iter().map(|o| o.max_table_force.max(o.max_self_force)).fold(0.0, f64::max);
+        let f_max = outs
+            .iter()
+            .map(|o| o.max_table_force.max(o.max_self_force))
+            .fold(0.0, f64::max);
         let stop_max = outs.iter().map(|o| o.max_stop_torque).fold(0.0, f64::max);
         let mut writes: Vec<f64> = outs.iter().map(|o| o.offset_writes as f64).collect();
-        let mut stand_ups: Vec<f64> = outs.iter().filter_map(|o| o.stood.map(|s| s.seconds)).collect();
+        let mut stand_ups: Vec<f64> = outs
+            .iter()
+            .filter_map(|o| o.stood.map(|s| s.seconds))
+            .collect();
         let stand_up_max = stand_ups.iter().cloned().fold(0.0, f64::max);
         let down = outs.iter().filter(|o| o.stayed_down()).count();
         s.push_str(&format!(
@@ -572,8 +662,12 @@ pub fn report(title: &str, trials: &[Trial], outcomes: &[Outcome]) -> String {
         }
         if !reasons.is_empty() {
             let mut list: Vec<_> = reasons.into_iter().collect();
-            list.sort_by(|a, b| b.1.cmp(&a.1));
-            let text: Vec<String> = list.iter().take(6).map(|(r, c)| format!("{}x {}", c, r)).collect();
+            list.sort_by_key(|r| std::cmp::Reverse(r.1));
+            let text: Vec<String> = list
+                .iter()
+                .take(6)
+                .map(|(r, c)| format!("{}x {}", c, r))
+                .collect();
             s.push_str(&format!("         failures: {}\n", text.join("; ")));
         }
     }

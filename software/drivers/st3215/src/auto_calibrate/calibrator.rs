@@ -345,7 +345,7 @@ impl ST3215Calibrator {
                             for motor in &bus.motors {
                                 if let Some(last_command) = &motor.last_command {
                                     if let Some(cmd) = &last_command.command {
-                                        if &cmd.command_id == command_id {
+                                        if cmd.command_id == command_id {
                                             return Ok(());
                                         }
                                     }
@@ -894,7 +894,7 @@ impl ST3215Calibrator {
                             ((displayed_position as i32 + offset as i32 + 4096) % 4096) as u16;
                         self.motor_positions
                             .entry(motor_id)
-                            .or_insert_with(BTreeSet::new)
+                            .or_default()
                             .insert(encoder_position);
 
                         if start_position.is_none() {
@@ -965,9 +965,9 @@ impl ST3215Calibrator {
         let mut new_offset = (current_encoder as i32 - (4095 - SAFE_OFFSET as i32)) as i16;
 
         if new_offset < -2047 {
-            new_offset = new_offset + 4096;
+            new_offset += 4096;
         } else if new_offset > 2047 {
-            new_offset = new_offset - 4096;
+            new_offset -= 4096;
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
@@ -982,11 +982,7 @@ impl ST3215Calibrator {
         let mut final_pos;
 
         while current_target > 0 {
-            let next_target = if current_target >= CALIBRATION_STEP {
-                current_target - CALIBRATION_STEP
-            } else {
-                0
-            };
+            let next_target = current_target.saturating_sub(CALIBRATION_STEP);
 
             self.set_position(motor_id, next_target).await?;
             final_pos = self.wait_for_stall(motor_id).await?;
@@ -1017,9 +1013,9 @@ impl ST3215Calibrator {
         let mut new_offset = (current_encoder as i32 - SAFE_OFFSET as i32) as i16;
 
         if new_offset > 2047 {
-            new_offset = new_offset - 4096;
+            new_offset -= 4096;
         } else if new_offset < -2047 {
-            new_offset = new_offset + 4096;
+            new_offset += 4096;
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
@@ -1074,9 +1070,9 @@ impl ST3215Calibrator {
         let mut new_offset = (current_encoder as i32 - start_position) as i16;
 
         if new_offset > 2047 {
-            new_offset = new_offset - 4096;
+            new_offset -= 4096;
         } else if new_offset < -2047 {
-            new_offset = new_offset + 4096;
+            new_offset += 4096;
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
@@ -1087,7 +1083,7 @@ impl ST3215Calibrator {
         )
         .await?;
 
-        let target_displayed = (start_position as i32 + steps as i32).clamp(0, 4095) as u16;
+        let target_displayed = (start_position + steps as i32).clamp(0, 4095) as u16;
         let step_size = CALIBRATION_STEP as i32;
         let mut current_pos = start_position as u16;
         let direction = if steps > 0 { 1 } else { -1 };
@@ -1155,7 +1151,7 @@ impl ST3215Calibrator {
         } else {
             // Wraparound range
             let range = (4096 - arc.min) + arc.max;
-            let midpoint = ((arc.min + range / 2) & 0xFFF) as u16;
+            let midpoint = (arc.min + range / 2) & 0xFFF;
             (midpoint, range)
         };
 
