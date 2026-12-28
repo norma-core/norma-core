@@ -414,7 +414,8 @@
       \prover("alt-ergo","cvc5",5),
       \prover("alt-ergo","cvc5",30);
 */
-/*@ proof place_seg: step_high_model, step_high_fields, step_high_vertices; */
+/*@ proof place_seg: step_high_model, step_high_fields, step_high_vertices, step_end_model,
+    step_end_fields, step_end_vertices; */
 /* The leaves of walk_apart, with a longer try for a loaded machine. */
 /*@ strategy walk_apart_leaf:
       \prover("alt-ergo","cvc5",5),
@@ -450,7 +451,8 @@
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,2)[q]), \select(e), \children(walk_compose)),
       sample_default;
 */
-/*@ proof walk_compose: low_layout, step_high_pair, step_high, step_model, step_pair_shapes, step_shapes, sample_kept, sample_shapes_kept, sample_low_inputs, sample_high_inputs; */
+/*@ proof walk_compose: low_layout, step_high_pair, step_high, step_model, step_pair_shapes, step_shapes, sample_kept, sample_shapes_kept, sample_low_inputs, sample_high_inputs,
+    high_layout, high_shapes, high_path, step_end_pair, place_end_model, place_end_shapes, place_end_path; */
 /*@ strategy capture_equal:
       \tactic("Wp.unfold", \pattern(P_fk_trace_equal((..))), \children(capture_equal)),
       \tactic("Wp.unfold", \pattern(EqS1((..))), \children(capture_equal)),
@@ -608,6 +610,18 @@
       sample_default;
 */
 /*@ proof walk_fk: sample_q_kept, sample_ends_kept, sample_path_fk_kept; */
+/* The path cells across the two placements, which write only the walk's poses. */
+/*@ strategy path_seg:
+      \tactic("Wp.unfold", \incontext(h:P_motion_path_walk_apart((..))), \select(h), \children(path_seg)),
+      \tactic("Wp.unfold", \goal(g:P_motion_path_kept((..))), \select(g), \children(path_seg)),
+      place_seg_peel;
+*/
+/*@ proof path_seg: step_end_path, step_high_path; */
+/*@ strategy kept_whole:
+      \tactic("Wp.unfold", \goal(g:P_motion_inputs_kept((..))), \select(g), \children(walk_compose)),
+      walk_compose;
+*/
+/*@ proof kept_whole: place_end_kept, place_kept; */
 /*@ strategy walk_anchor_cells:
       \tactic("Wp.unfold", \incontext(h:P_motion_anchors((..))), \select(h), \children(sample_default)),
       sample_default;

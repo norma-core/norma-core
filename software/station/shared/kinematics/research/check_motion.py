@@ -110,6 +110,10 @@ FUNCTIONS = {
     "base_open": MOTION,
     "base_fold": MOTION,
     "base_apart_of": MOTION,
+    "path_walk_apart_of": MOTION,
+    "row_cells_apart_of": MOTION,
+    "shape_cells_apart_of": MOTION,
+    "inputs_cells_apart_of": MOTION,
     "direction_near_fold": MOTION,
     "direction_widen": MOTION,
     "vec_open_64": MOTION,
@@ -568,6 +572,45 @@ CHECK_PAIR_SAMPLING.update(
                 "contact_in_2",
             ),
         ),
+        "walk_place_kept": (
+            "walk_place",
+            (
+                "path_walk_in",
+                "step_high_path",
+                "high_path",
+                "high_layout",
+                "high_shapes",
+                "step_end_model",
+                "step_end_fields",
+                "step_end_vertices",
+                "step_end_pair",
+                "step_end_path",
+                "place_end_model",
+                "place_end_shapes",
+                "place_end_path",
+                "place_end_kept",
+                "place_kept",
+            ),
+        ),
+        "check_pair_kept": (
+            "check_pair",
+            (
+                "pair_kept",
+                "iter_d_path",
+                "iter_slots_path",
+                "kept_iter",
+                "kept_place",
+                "call_direction_walk",
+                "call_direction_path",
+                "direction_in_path",
+                "kept_direction",
+                "gap_in_track",
+                "kept_gap",
+                "kept_travel",
+                "overlap_in_track",
+                "kept_overlap",
+            ),
+        ),
         "check_pair_contacts": (
             "check_pair",
             (
@@ -685,6 +728,8 @@ DEPTH = {
     "check_pair_base": 400,
     "check_pair_calls": 400,
     "check_pair_contacts": 400,
+    "check_pair_kept": 400,
+    "walk_place_kept": 400,
     "check_pair_ensures": 400,
     "check_pair_quality": 400,
     "check_pair_cells": 400,
@@ -816,6 +861,77 @@ CONTROLS = {
         "contact_in_6",
         "                /*@ assert step_c_overlap: out->contacts < 4294967295u; */\n",
         "",
+    ),
+    "place_kept_unstated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "kept_place",
+        (
+            "    ensures place_kept: \\result == 1 ==> motion_inputs_kept{Post,Pre}((nc_model*)m,(double*)start,\n"
+            "      (double*)goal,(nc_shape*)\\old(walk->low.shape),(nc_shape*)\\old(walk->high.shape));\n"
+        ),
+        "",
+    ),
+    "direction_inputs_unstated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "kept_direction",
+        (
+            "    ensures direction_inputs: motion_inputs_kept{Post,Pre}(m,start,goal,\n"
+            "      (nc_shape*)\\old(walk->low.shape),(nc_shape*)\\old(walk->high.shape));\n"
+        ),
+        "",
+    ),
+    "gap_inputs_unstated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "kept_gap",
+        (
+            "/*@ ensures pair_gap_inputs: track != 0 ==> motion_inputs_kept{Post,Pre}(m,start,goal,\n"
+            "      (nc_shape*)low->shape,(nc_shape*)high->shape);\n"
+        ),
+        "/*@ ensures pair_gap_inputs: \\true;\n",
+    ),
+    "trip_inputs_unstated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "kept_travel",
+        (
+            "    ensures trip_inputs: motion_inputs_kept{Post,Pre}((nc_model*)m,(double*)start,(double*)goal,\n"
+            "      (nc_shape*)walk->low.shape,(nc_shape*)walk->high.shape);\n"
+        ),
+        "",
+    ),
+    "overlap_inputs_unstated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "kept_overlap",
+        (
+            "/*@ ensures overlap_inputs: motion_inputs_kept{Post,Pre}(m,start,goal,\n"
+            "      (nc_shape*)low->shape,(nc_shape*)high->shape);\n"
+        ),
+        "/*@ ensures overlap_inputs: \\true;\n",
+    ),
+    "path_walk_uncalled": (
+        MOTION_SOURCE,
+        PAIR,
+        "walk_place",
+        "step_end_path",
+        "    /*@ ghost path_walk_apart_of((double *)start, (double *)goal, walk); */\n",
+        "",
+    ),
+    "gap_track_unseparated": (
+        MOTION_SOURCE,
+        MOTION,
+        "pair_gap",
+        "cells_range_in",
+        "    requires gap_in_track: track != 0 ==> m->count <= 16 && \\separated(sum,m) && \\separated(radius,m) &&\n",
+        "    requires gap_in_track: track != 0 ==> m->count <= 16 && \\separated(radius,m) &&\n",
     ),
     "near_without_first": (
         MOTION_SOURCE,
@@ -1846,6 +1962,13 @@ CONTROL_LIMITS = {
     "direction_base_unseparated": (3600, 400),
     "base_apart_uncalled": (3600, 400),
     "contacts_bound_unstated": (3600, 400),
+    "place_kept_unstated": (3600, 400),
+    "direction_inputs_unstated": (3600, 400),
+    "gap_inputs_unstated": (3600, 400),
+    "trip_inputs_unstated": (3600, 400),
+    "overlap_inputs_unstated": (3600, 400),
+    "path_walk_uncalled": (3600, 400),
+    "gap_track_unseparated": (3600, 400),
     "overlap_direction_unfolded": (3600, 400),
     "place_fraction_maybe_infinite": (3600, 400),
     "shapes_invariant_gap": (3600, 400),
