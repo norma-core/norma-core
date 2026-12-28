@@ -114,6 +114,8 @@ pub struct Outcome {
     pub raised_after_fail: Vec<u8>,
     /// Of those, the motors that were not holding a load (> 18 %) when the run ended.
     pub raised_without_load: Vec<u8>,
+    /// After a failed run that was not stopped by the user: motors left with their torque off.
+    pub torque_off_after_fail: Vec<u8>,
     /// Largest P gain any motor ran with while its torque was on (the run and the freeze).
     pub max_p_with_torque: u8,
     /// The run's estimate of the shoulder angle minus the true angle (deg), and the same for
@@ -316,6 +318,13 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         let result = tokio::time::timeout(Duration::from_secs(RUN_TIMEOUT_S), run).await;
         let time_s = bus.world.lock().t;
         let failed = !matches!(result, Ok(Ok(())));
+        let torque_off_after_fail: Vec<u8> = if failed && trial.stop_after_s.is_none() {
+            let w = bus.world.lock();
+            let switch = RamRegister::TorqueEnable.address() as usize;
+            (0..JOINTS).filter(|&i| w.servos[i].reg[switch] == 0).map(|i| i as u8 + 1).collect()
+        } else {
+            Vec::new()
+        };
         let (raised_after_fail, raised_without_load) = if failed {
             let w = bus.world.lock();
             let raised: Vec<u8> = (0..JOINTS)
@@ -383,6 +392,7 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
             stood: world.metrics.stood,
             raised_after_fail,
             raised_without_load,
+            torque_off_after_fail,
             ..Default::default()
         };
         match result {

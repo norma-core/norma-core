@@ -525,18 +525,6 @@ impl ArmModel {
     }
 }
 
-/// Plausible hard-stop spans (encoder steps) of a motor, for either arm variant.
-/// A measured range is accepted when it matches one of them.
-pub fn expected_spans(joint: usize) -> Vec<f64> {
-    let a = ArmModel::new(ArmVariant::Follower).span_ticks(joint);
-    let b = ArmModel::new(ArmVariant::Leader).span_ticks(joint);
-    if (a - b).abs() < 1.0 {
-        vec![a]
-    } else {
-        vec![a, b]
-    }
-}
-
 /// Closest points between segments p1-q1 and p2-q2.
 fn closest_points(p1: V3, q1: V3, p2: V3, q2: V3) -> (V3, V3) {
     let d1 = sub(q1, p1);
@@ -681,9 +669,14 @@ mod tests {
     }
 
     #[test]
-    fn expected_spans_cover_both_variants() {
-        assert_eq!(expected_spans(1).len(), 1);
-        assert_eq!(expected_spans(6).len(), 2);
-        assert!((expected_spans(1)[0] - 2102.0).abs() < 2.0);
+    fn spans_of_both_variants() {
+        let (follower, leader) = (ArmModel::new(ArmVariant::Follower), ArmModel::new(ArmVariant::Leader));
+        assert!((follower.span_ticks(1) - 2102.0).abs() < 2.0);
+        assert!((follower.span_ticks(1) - leader.span_ticks(1)).abs() < 1.0);
+        // The wrist roll and motor 8 (gripper / trigger) differ.
+        assert!((follower.span_ticks(6) - 3869.0).abs() < 2.0);
+        assert!((leader.span_ticks(6) - 4039.0).abs() < 2.0);
+        assert!((follower.span_ticks(7) - 1436.0).abs() < 2.0);
+        assert!((leader.span_ticks(7) - 1252.0).abs() < 2.0);
     }
 }

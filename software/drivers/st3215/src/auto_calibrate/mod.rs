@@ -29,9 +29,11 @@ pub enum ElrobotAlgorithm {
 /// It is read each time a calibration starts.
 pub const ELROBOT_ALGORITHM_ENV: &str = "ST3215_ELROBOT_CALIBRATION";
 
-/// The default. It stays on the old script until the any-pose calibration has been checked
-/// on a real arm (in the simulator it passes on the 12 V follower and the 7 V leaders; leaders
-/// below 6 V stop before moving).
+/// The default. It stays on the old script while the any-pose calibration is still being
+/// tested: it has run on a real follower and a real leader (see the comments in
+/// `elrobot_any_pose.rs`), and in the simulator it passes on the 12 V follower and most 7 V
+/// leader starts, but a 1:147 leader can still fall while it stands up (`sim/tests.rs`).
+/// Leaders below 6 V stop before moving.
 pub const ELROBOT_ALGORITHM_DEFAULT: ElrobotAlgorithm = ElrobotAlgorithm::FixedScript;
 
 impl ElrobotAlgorithm {

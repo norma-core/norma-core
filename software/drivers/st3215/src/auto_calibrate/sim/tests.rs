@@ -369,6 +369,21 @@ fn elrobot_sim_any_pose_sends_a_lost_offset_write_again() {
     assert!(o.error.as_deref().is_some_and(|e| e.contains("offset write was not accepted")), "{:?}", o.error);
 }
 
+/// An Offset write that fails on the bus after the torque was switched off, followed by a
+/// read that fails too: the run ends with that error, and the motor holds again. (It used to
+/// return with the torque of a motor that carries the arm still off.)
+#[test]
+fn elrobot_sim_any_pose_puts_the_torque_back_after_a_broken_offset_write() {
+    use crate::auto_calibrate::elrobot_any_pose::test_probe::BREAK_OFFSET_WRITES;
+    BREAK_OFFSET_WRITES.set(1);
+    let o = run_trial(&trial(80_005, FOLLOWER, Start::RandomResting, Algo::AnyPose));
+    let left = BREAK_OFFSET_WRITES.replace(0);
+    assert_eq!(left, 0, "the run made no offset write on a pitch motor that holds");
+    assert!(!o.pass && !o.fell, "{:?}", o.reasons);
+    assert!(o.error.as_deref().is_some_and(|e| e.contains("not updating (test)")), "{:?}", o.error);
+    assert!(o.torque_off_after_fail.is_empty(), "torque off on motors {:?}", o.torque_off_after_fail);
+}
+
 #[test]
 fn elrobot_sim_any_pose_accepts_ranges_like_the_real_follower() {
     // Ranges of a real follower (median of 10 runs, 2026-12-07) are a little longer than the

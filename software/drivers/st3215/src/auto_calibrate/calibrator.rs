@@ -20,6 +20,25 @@ const MAX_READS_WITHOUT_DISPLACEMENT: u32 = 100;
 const CALIBRATION_STEP: u16 = 1020;
 const SAFE_OFFSET: u16 = 60;
 
+/// Midpoint of an arc for the FreezeCalibration command (raw encoder steps; `min > max`
+/// means the arc goes through the 4095 -> 0 wrap).
+///
+/// Never 0: the freeze reads a midpoint of 0 as "none given" (`port.rs`) and falls back to the
+/// midpoint of the positions it has tracked itself, which is wrong after a run that moved the
+/// EEPROM Offset. One step off is harmless.
+fn arc_midpoint(arc_min: u16, arc_max: u16) -> u32 {
+    const FULL_RANGE: u32 = 4096;
+    const MAX_ANGLE_STEP: u32 = 4095;
+    let (arc_min, arc_max) = (arc_min as u32, arc_max as u32);
+    let midpoint = if arc_max >= arc_min {
+        arc_min + (arc_max - arc_min) / 2
+    } else {
+        let range_size = (FULL_RANGE - arc_min) + arc_max;
+        (arc_min + range_size / 2) & MAX_ANGLE_STEP
+    };
+    midpoint.max(1)
+}
+
 pub struct ST3215Calibrator {
     target_bus_serial: String,
     comm: Arc<dyn CalibrationBus>,
@@ -141,22 +160,12 @@ impl ST3215Calibrator {
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Saving calibration for bus {}", self.target_bus_serial);
 
-        const FULL_RANGE: u32 = 4096;
-        const MAX_ANGLE_STEP: u32 = 4095;
-
         let mut motor_arcs: Vec<FreezeMotorArc> = Vec::new();
 
         for &(motor_id, arc_min, arc_max) in arcs {
+            let midpoint = arc_midpoint(arc_min, arc_max);
             let arc_min = arc_min as u32;
             let arc_max = arc_max as u32;
-
-            let midpoint = if arc_max >= arc_min {
-                let range_size = arc_max - arc_min;
-                arc_min + range_size / 2
-            } else {
-                let range_size = (FULL_RANGE - arc_min) + arc_max;
-                (arc_min + range_size / 2) & MAX_ANGLE_STEP
-            };
 
             info!(
                 "Motor {}: Sending arc min={} max={} midpoint={}",
@@ -1191,5 +1200,21 @@ impl ST3215Calibrator {
 
         self.set_torque(motor_id, torque_after).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arc_midpoint;
+
+    #[test]
+    fn arc_midpoint_handles_the_wrap_and_is_never_zero() {
+        assert_eq!(arc_midpoint(1000, 3000), 2000);
+        // Through the wrap: 3596 .. 4095, 0 .. 1500 (2000 steps), middle at 500.
+        assert_eq!(arc_midpoint(3596, 1500), 500);
+        // A midpoint of exactly 0 would be read as "no midpoint" by the freeze.
+        assert_eq!(arc_midpoint(3096, 1000), 1);
+        assert_eq!(arc_midpoint(0, 0), 1);
+        assert_eq!(arc_midpoint(0, 1), 1);
     }
 }

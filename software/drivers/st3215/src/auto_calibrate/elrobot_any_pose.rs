@@ -52,7 +52,7 @@
 //! where it was, and looks like a stop if only two samples are compared. The goals of the
 //! sweeping motor and of the motors that follow it depend on time, not on the measured
 //! position, so the bus loop cannot feed a swing. The pitch motors of a leader sweep slower,
-//! by the stall torque measured in step 2.
+//! by the stall torque measured in step 3; until then (the stand-up) they use the slowest speed.
 //!
 //! The shoulder of a leader has little torque to spare. While it holds the arm in free air
 //! and another motor moves, it never "gives way" (that is only for a holder that fights the
@@ -88,7 +88,7 @@
 
 use super::bus::CalibrationBus;
 use super::calibrator::ST3215Calibrator;
-use super::elrobot_model::{expected_spans, ArmModel, ArmVariant, BalanceTable, HUB_POSE, JOINTS, PITCH, TICKS_PER_RAD};
+use super::elrobot_model::{ArmModel, ArmVariant, BalanceTable, HUB_POSE, JOINTS, PITCH, TICKS_PER_RAD};
 use crate::presets::ELROBOT_PID;
 use crate::protocol::{EepromRegister, RamRegister, ST3215Request};
 use crate::st3215_proto::InferenceState;
@@ -104,8 +104,9 @@ use tokio::time::{Duration, Instant};
 
 type CalResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// The run stops before any lift when the shoulder motor (2) of a leader arm is estimated
-/// below this torque (N*m, at the torque limit used). Folded as well as it can be, the arm
+/// The run stops after the stand-up, with the arm held upright, when the shoulder motor (2)
+/// of a leader arm is estimated below this torque (N*m, at the torque limit used; see
+/// `check_strength`). Folded as well as it can be, the arm
 /// needs about 0.36 N*m at the forward stop of motor 2, more while it stands up from a bad
 /// pose, plus friction and a reserve to stop a moving arm.
 const MIN_COLUMN_TORQUE: f64 = 0.60;
@@ -120,7 +121,8 @@ const LEADER_MAX_VOLTAGE: f64 = 9.5;
 const MIN_LEADER_VOLTAGE: f64 = 6.0;
 /// After a failed run, a motor with torque on and a load above this (0.1 % units, so 18 %)
 /// counts as holding the arm and keeps its raised overload setting (see `restore_eeprom`).
-const RESTORE_HOLD_LOAD: i64 = 180;/// A measured range may differ from the URDF span by this many steps (~7 deg): printed parts
+const RESTORE_HOLD_LOAD: i64 = 180;
+/// A measured range may differ from the URDF span by this many steps (~7 deg): printed parts
 /// and horn play differ a little from the model.
 const SPAN_TOLERANCE: f64 = 80.0;
 /// The same for the gripper (~18 deg): its stops are the printed jaws closing on each other
@@ -134,12 +136,13 @@ const RECHECK_SHORT: i64 = 30;
 /// position right at the edge and sags across it sees an error of a full turn and runs off
 /// with all its torque, so the motors that carry weight get a wide margin.
 const FRAME_MARGIN: i64 = 40;
+/// The same for the motors that carry weight (2, 3, 4 and the wrist pitch, see `margin`).
+const FRAME_MARGIN_LOADED: i64 = 150;
 /// An Offset write that the servo did not take is sent again, this many times in all. It
 /// counts as not taken when the Offset is not there after this many fresh reads of the motor
 /// (about 25 ms each).
 const OFFSET_WRITE_TRIES: u32 = 3;
 const OFFSET_READS: u32 = 4;
-const FRAME_MARGIN_LOADED: i64 = 150;
 /// The goal runs this many steps ahead of the present position during a sweep, so a motor that
 /// hits something pushes with the torque limit only and stops pushing at once when told.
 const LOOKAHEAD: i64 = 100;
@@ -320,6 +323,10 @@ const LEADER_OUTWARD: f64 = 75.0;
 /// with its probe torque limit.
 const LIFT_OFF: f64 = 25.0;
 
+/// A joint that cannot get back from a free lift-off with its probe torque is taken back to
+/// where it stood with its holding torque (see `raise`).
+const TAKE_BACK_LIFT_OFF: bool = true;
+
 /// The RegWrite packet that sets motor `id`'s EEPROM Offset to `offset`.
 fn offset_packet(id: u8, offset: i64) -> ST3215Request {
     ST3215Request::RegWrite {
@@ -424,9 +431,6 @@ enum Contact {
     Stop,
 }
 
-/// Judges one window of `(time, position, load in sweep direction)` samples. `limit` is the
-/// torque limit of the motor in the units of the load (0.1 %). Returns the verdict and the
-/// mean push.
 /// Present Load (0.1 % of full duty) signed like the drive: positive while the motor drives
 /// towards higher positions. The servo sets the sign bit (bit 10) the other way round: it is
 /// set while the motor drives towards higher positions (measured on an ST3215, firmware 3.10).
@@ -444,27 +448,30 @@ fn span_tolerance(j: usize) -> f64 {
     }
 }
 
-/// Measured range of joint `j` against the URDF span: `Ok(true)` = fits, `Ok(false)` = too
-/// short, `Err` = too long.
-fn span_fits(j: usize, span: i64) -> CalResult<bool> {
+/// Measured range of joint `j` against `expected`, the URDF span of that joint on this arm
+/// (follower or leader; steps): `Ok(true)` = fits, `Ok(false)` = too short, `Err` = too long.
+/// The span of the other arm does not count: a follower gripper that stops 180 steps short
+/// has the range of a leader trigger, and is blocked all the same.
+fn span_fits(j: usize, span: i64, expected: f64) -> CalResult<bool> {
     let tolerance = span_tolerance(j);
-    let spans = expected_spans(j);
-    if spans.iter().any(|s| (span as f64 - s).abs() <= tolerance) {
+    if (span as f64 - expected).abs() <= tolerance {
         return Ok(true);
     }
-    let longest = spans.iter().cloned().fold(0.0, f64::max);
-    if span as f64 > longest + tolerance {
+    if span as f64 > expected + tolerance {
         return Err(format!(
             "Motor {}: range of {} steps is longer than expected ({:.0}); wrong joint or broken stop?",
             j + 1,
             span,
-            longest
+            expected
         )
         .into());
     }
     Ok(false)
 }
 
+/// Judges one window of `(time, position, load in sweep direction)` samples. `limit` is the
+/// torque limit of the motor in the units of the load (0.1 %). Returns the verdict and the
+/// mean push.
 fn judge_window(samples: &VecDeque<(Instant, i64, i64)>, limit: f64) -> (Contact, f64) {
     let lowest = samples.iter().map(|s| s.1).min().unwrap_or(0);
     let highest = samples.iter().map(|s| s.1).max().unwrap_or(0);
@@ -690,8 +697,6 @@ struct AnyPose<'a> {
     hold: [f64; JOINTS],
     limit_cap: f64,
     offset_writes: u32,
-    /// Torque switch of every motor when the run started.
-    initial_torque: [bool; JOINTS],
     /// Supply voltage (V) and the estimated stall torque of a leader motor (N*m).
     supply: f64,
     stall_estimate: Option<f64>,
@@ -816,7 +821,6 @@ pub(super) async fn run_any_pose_calibration(
         hold: FOLLOWER_HOLD_LIMITS,
         limit_cap: FOLLOWER_LIMIT_CAP,
         offset_writes: 0,
-        initial_torque: [true; JOINTS],
         supply: 0.0,
         stall_estimate: None,
         leader: false,
@@ -1257,24 +1261,58 @@ impl AnyPose<'_> {
         // the run gave up 3 s later. So the Offset is read back right after the write; when
         // it is not there, the goal is put back for the frame the servo is really in, and
         // the write (the same every time) is sent again.
+        //
+        // The write switches the torque off for a moment (`send_offset`). No way out of this
+        // function may leave it off on a motor that was holding: a failed read after a failed
+        // write used to return at once, and a pitch motor would have dropped the arm. So the
+        // torque is put back first and the error is returned after that. `holding` is true
+        // while the motor is known to be back as it was (or never held).
+        let mut holding = true;
         for attempt in 1..=OFFSET_WRITE_TRIES {
+            let stamp = self.j[j].stamp;
             let sent = self.send_offset(j, offset, goal_raw, was_on).await;
             let mut taken = false;
+            let mut read: CalResult<()> = Ok(());
             for _ in 0..OFFSET_READS {
-                self.wait_fresh(&[j]).await?;
+                read = self.wait_fresh(&[j]).await;
+                if read.is_err() {
+                    break;
+                }
                 if self.j[j].offset == offset {
                     taken = true;
                     break;
                 }
             }
-            if was_on && (!taken || sent.is_err()) {
-                let goal = (goal_raw - self.j[j].offset).rem_euclid(4096);
-                self.cal
-                    .send_write(id, RamRegister::GoalPosition.address(), (goal as u16).to_le_bytes().to_vec())
-                    .await?;
-                self.cal.send_write(id, RamRegister::TorqueEnable.address(), vec![1]).await?;
+            #[cfg(test)]
+            if sent.is_err() && test_probe::read_fails_after_broken_offset_write() {
+                (taken, read) = (false, Err("Motor state is not updating (test)".into()));
             }
-            if taken {
+            holding = !was_on || (taken && sent.is_ok());
+            // The frame the servo is in is known only from a sample taken after the write.
+            // (After a stop the torque is off on purpose.)
+            let fresh = self.j[j].stamp != stamp;
+            if !holding && fresh && !self.cal.is_stopped() {
+                let goal = (goal_raw - self.j[j].offset).rem_euclid(4096);
+                let mut back = self
+                    .cal
+                    .send_write(id, RamRegister::GoalPosition.address(), (goal as u16).to_le_bytes().to_vec())
+                    .await;
+                if back.is_ok() {
+                    back = self.cal.send_write(id, RamRegister::TorqueEnable.address(), vec![1]).await;
+                }
+                match back {
+                    Ok(()) => holding = true,
+                    Err(e) => log::warn!("Motor {}: could not switch the torque back on ({})", id, e),
+                }
+            }
+            if let Err(e) = read {
+                return Err(if holding || self.cal.is_stopped() {
+                    e
+                } else {
+                    format!("{}. Motor {} is left with its torque off", e, id).into()
+                });
+            }
+            if taken && holding {
                 if sent.is_err() {
                     let _ = self.cal.lock_eeprom(id).await;
                 }
@@ -1286,7 +1324,13 @@ impl AnyPose<'_> {
                 Ok(()) => log::warn!("Motor {}: offset write was not accepted, try {}/{}", id, attempt, OFFSET_WRITE_TRIES),
             }
         }
-        Err(format!("Motor {}: offset write was not accepted ({} tries)", id, OFFSET_WRITE_TRIES).into())
+        Err(format!(
+            "Motor {}: offset write was not accepted ({} tries){}",
+            id,
+            OFFSET_WRITE_TRIES,
+            if holding { "" } else { "; the motor is left with its torque off" }
+        )
+        .into())
     }
 
     /// One try of the Offset write of `rewrite_offset`.
@@ -1300,6 +1344,10 @@ impl AnyPose<'_> {
         // the servo does with its old goal number in the new frame.
         if was_on {
             self.cal.send_write(id, RamRegister::TorqueEnable.address(), vec![0]).await?;
+            #[cfg(test)]
+            if test_probe::break_offset_write(j) {
+                return Err("Command timeout (test)".into());
+            }
         }
         #[cfg(test)]
         let lost = test_probe::lose_offset_write();
@@ -1970,6 +2018,9 @@ impl AnyPose<'_> {
         // The side the joint was last lifted off a support to, and the direction of a climb
         // that stalled at the torque limit.
         let mut lifted: Option<i64> = None;
+        // Set by a free lift-off, for the wiggle right after it: the side it went to and the
+        // position it started from.
+        let mut just_lifted: Option<(i64, i64)> = None;
         let mut stalled: Option<i64> = None;
         let mut both_free = false;
         // A weak arm must creep: a big step of the column past its balance point cannot be
@@ -1993,6 +2044,55 @@ impl AnyPose<'_> {
                 j + 1, u, m.l_plus, m.plus_ok, m.l_minus, m.minus_ok
             );
             let band = if self.leader { LEADER_FRICTION_BAND } else { FOLLOWER_FRICTION_BAND };
+            if let Some((side, from)) = just_lifted.take() {
+                // Off a support the way is uphill: the joint has to hold against gravity
+                // towards the side it was lifted to. When it moved there freely and gravity
+                // pulls it further that way, the lift-off went downhill: nothing held the
+                // joint where it was, and the loads of that wiggle were its own friction.
+                //
+                // Without this, a joint with much gearbox friction that stands balanced close
+                // to a stop is never cleared ("free both ways" needs a free lift-off to both
+                // sides, and one side ends at the stop): every later wiggle sends it 25 deg
+                // off balance again. In the simulator (friction 1.7 times the model's) that
+                // walked a shoulder that stood upright back down onto the table, and the run
+                // ended with "cannot lift the arm off its support".
+                // (Follower only: one leader start of the A/B/C sets on the check model went
+                // from a clean error to a fall with it.)
+                let g = 0.5 * (m.l_plus + m.l_minus);
+                let friction = 0.5 * (m.l_plus - m.l_minus).abs();
+                let downhill = both_free && g * side as f64 <= -(0.35 * friction).max(14.0);
+                if downhill && !self.leader && !self.outward_is_friction[j] {
+                    info!("Motor {}: the lift-off {:+} went downhill; the loads of its wiggle were friction", j + 1, side);
+                    self.outward_is_friction[j] = true;
+                }
+                // The joint came here freely a moment ago, and now the way back is shut:
+                // that is no obstacle, there was none on the way here. It is the weight of
+                // the arm, more than the probe torque limit lifts. Read as "uphill is
+                // blocked" below, it would get a step of 30 deg "away from the block", which
+                // is further down: a shoulder that stood upright went onto the table that
+                // way. So the joint goes back to where it stood, with the torque it holds
+                // with, and is looked at there again (its loads there were friction).
+                let (onward_ok, back_ok) = if side > 0 { (m.plus_ok, m.minus_ok) } else { (m.minus_ok, m.plus_ok) };
+                if TAKE_BACK_LIFT_OFF && !self.leader && onward_ok && !back_ok {
+                    info!(
+                        "Motor {}: cannot go back from the lift-off {:+} with its probe torque; back to {} with the holding torque",
+                        j + 1, side, from
+                    );
+                    self.raise_moves += 1;
+                    let back = self.move_joints(&[(j, from)], MOVE_SPEED).await?;
+                    if let Some(holder) = self.overloaded {
+                        return Ok(Raise::HolderWeak(holder));
+                    }
+                    if !back {
+                        return Ok(Raise::Weak);
+                    }
+                    self.outward_is_friction[j] = true;
+                    lifted = None;
+                    prev = None;
+                    uphill = -side;
+                    continue;
+                }
+            }
             let outward = match (self.outward_is_friction[j], self.leader) {
                 (true, _) => f64::INFINITY,
                 (false, true) => LEADER_OUTWARD,
@@ -2045,6 +2145,7 @@ impl AnyPose<'_> {
                                 self.outward_is_friction[j] = true;
                             }
                             lifted = Some(side);
+                            just_lifted = Some((side, u));
                             uphill = side;
                             break;
                         }
@@ -2246,7 +2347,7 @@ impl AnyPose<'_> {
 
     /// `Ok(true)` = fits, `Ok(false)` = too short, `Err` = too long.
     fn check_span(&self, j: usize, span: i64) -> CalResult<bool> {
-        span_fits(j, span)
+        span_fits(j, span, self.model.span_ticks(j))
     }
 
     async fn raise_limit(&mut self, j: usize) -> CalResult<bool> {
@@ -2262,7 +2363,7 @@ impl AnyPose<'_> {
 
     /// Full sweep to both stops for a joint that is free where the arm is now.
     async fn calibrate_free(&mut self, j: usize) -> CalResult<()> {
-        let cap = expected_spans(j).iter().cloned().fold(0.0, f64::max) as i64 + 300;
+        let cap = self.model.span_ticks(j) as i64 + 300;
         for attempt in 0..2 {
             let (hit_a, a) = self.sweep(j, -1, cap, Coupling::None).await?;
             let (hit_b, b) = self.sweep(j, 1, cap, Coupling::None).await?;
@@ -2311,7 +2412,7 @@ impl AnyPose<'_> {
                 return Ok(());
             }
             if hit && past > 0 {
-                let longest = expected_spans(j).iter().cloned().fold(0.0, f64::max);
+                let longest = self.model.span_ticks(j);
                 return Err(format!(
                     "Motor {}: stop found {} steps past the expected place: range of {} steps is longer than \
                      expected ({:.0}, tolerance {}); wrong joint, broken stop, or a stop that gives way under the push?",
@@ -2520,14 +2621,11 @@ impl AnyPose<'_> {
         }
         let voltage = self.j.iter().map(|j| j.voltage).sum::<f64>() / JOINTS as f64;
         self.supply = voltage;
-        for j in 0..JOINTS {
-            self.initial_torque[j] = self.j[j].torque_on;
-        }
         let leader = voltage < LEADER_MAX_VOLTAGE;
         info!("Supply {:.1} V -> {} torque table", voltage, if leader { "leader" } else { "follower" });
         self.leader = leader;
         // A leader below about 6 V cannot be trusted to lift its own arm, and the strength
-        // test below rests on an estimated torque formula. Stop before anything is written
+        // test (after the stand-up) rests on an estimated torque formula. Stop before anything is written
         // or moved: the stop positions do not depend on the supply, so calibrate at 7 V.
         if leader && voltage < MIN_LEADER_VOLTAGE {
             return Err(self.too_weak(
@@ -2834,7 +2932,7 @@ impl AnyPose<'_> {
         // An obstacle can only shorten the range. A range that is (nearly) as long as the
         // model's has lost nothing worth 11 s of a second look. (A real follower measured
         // 2038-2042 steps for 2048 in 66 runs, and the second look never moved a stop.)
-        let longest = expected_spans(J6).iter().cloned().fold(0.0, f64::max) as i64;
+        let longest = self.model.span_ticks(J6) as i64;
         if hi - lo >= longest - RECHECK_SHORT {
             return Ok(());
         }
@@ -3171,6 +3269,10 @@ pub(super) mod test_probe {
     thread_local! {
         /// The next so many Offset writes are lost on the bus (the Action packet is not sent).
         pub static LOSE_OFFSET_WRITES: Cell<u32> = const { Cell::new(0) };
+        /// The next so many Offset writes of a pitch motor (2, 3, 4) that holds fail on the
+        /// bus right after the torque was switched off, and the read after each fails too.
+        pub static BREAK_OFFSET_WRITES: Cell<u32> = const { Cell::new(0) };
+        static OFFSET_WRITE_BROKEN: Cell<bool> = const { Cell::new(false) };
         /// Added to the estimate (rad).
         pub static BIAS: Cell<f64> = const { Cell::new(0.0) };
         pub static ESTIMATE: Cell<Option<Estimate>> = const { Cell::new(None) };
@@ -3180,6 +3282,20 @@ pub(super) mod test_probe {
         let left = LOSE_OFFSET_WRITES.get();
         LOSE_OFFSET_WRITES.set(left.saturating_sub(1));
         left > 0
+    }
+
+    pub fn break_offset_write(joint: usize) -> bool {
+        let left = BREAK_OFFSET_WRITES.get();
+        let broken = left > 0 && (1..=3).contains(&joint);
+        if broken {
+            BREAK_OFFSET_WRITES.set(left - 1);
+            OFFSET_WRITE_BROKEN.set(true);
+        }
+        broken
+    }
+
+    pub fn read_fails_after_broken_offset_write() -> bool {
+        OFFSET_WRITE_BROKEN.replace(false)
     }
 
     pub fn estimate(raw: i64, q2: f64, upright: f64, fitted: bool) -> f64 {
@@ -3513,17 +3629,32 @@ mod tests {
     /// joints keep the tight tolerance.
     #[test]
     fn gripper_span_fits_a_real_gripper() {
-        // (Motor 8 has two spans: the follower gripper and the leader trigger.)
-        let spans = expected_spans(J8);
-        let longest = spans.iter().cloned().fold(0.0, f64::max).round() as i64;
-        let shortest = spans.iter().cloned().fold(f64::MAX, f64::min).round() as i64;
-        assert_eq!(longest, 1436);
-        assert_eq!(span_fits(J8, 1568).unwrap(), true);
-        assert!(span_fits(J8, longest + 201).is_err());
-        assert_eq!(span_fits(J8, shortest - 201).unwrap(), false);
-        let shoulder = expected_spans(J1)[0].round() as i64;
-        assert_eq!(span_fits(J1, shoulder + 80).unwrap(), true);
-        assert!(span_fits(J1, shoulder + 81 + 1).is_err());
+        let follower = ArmModel::new(ArmVariant::Follower);
+        let gripper = follower.span_ticks(J8);
+        assert_eq!(gripper.round() as i64, 1436);
+        assert!(span_fits(J8, 1568, gripper).unwrap());
+        assert!(span_fits(J8, 1436 + 201, gripper).is_err());
+        assert!(!span_fits(J8, 1436 - 201, gripper).unwrap());
+        let shoulder = follower.span_ticks(J1);
+        assert!(span_fits(J1, shoulder.round() as i64 + 80, shoulder).unwrap());
+        assert!(span_fits(J1, shoulder.round() as i64 + 81 + 1, shoulder).is_err());
+    }
+
+    /// A range is judged against the span of the arm that is being calibrated only. Motor 8
+    /// is the gripper on a follower (1436 steps) and the trigger on a leader (1252); motor 7
+    /// turns 3869 steps on a follower and 4039 on a leader.
+    #[test]
+    fn a_range_that_fits_the_other_arm_only_does_not_fit() {
+        let (follower, leader) = (ArmModel::new(ArmVariant::Follower), ArmModel::new(ArmVariant::Leader));
+        // A follower gripper that is blocked 300 steps before its stop is well inside the
+        // tolerance of the leader trigger.
+        assert!(span_fits(J8, 1136, leader.span_ticks(J8)).unwrap());
+        assert!(!span_fits(J8, 1136, follower.span_ticks(J8)).unwrap());
+        // A leader wrist roll that stops 170 steps short has the range of a follower's.
+        assert!(span_fits(J7, 3869, follower.span_ticks(J7)).unwrap());
+        assert!(!span_fits(J7, 3869, leader.span_ticks(J7)).unwrap());
+        assert!(span_fits(J7, 4039, leader.span_ticks(J7)).unwrap());
+        assert!(span_fits(J7, 4039, follower.span_ticks(J7)).is_err());
     }
 
     /// Present Load as read from an ElRobot follower (ST3215, firmware 3.10) on 2026-12-07:
