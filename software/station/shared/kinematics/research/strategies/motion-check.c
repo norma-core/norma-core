@@ -761,6 +761,39 @@
       \prover("alt-ergo","z3","cvc5",10);
 */
 /*@ proof walk_chain: motion_path_chain, motion_path_sampled_kept; */
+/* The whole-inputs chain from the chains of its three parts. */
+/*@ strategy inputs_chain:
+      \tactic("Wp.unfold", \pattern(P_motion_inputs_kept((..))), \children(inputs_chain)),
+      \tactic("Wp.split", \goal(a && b), \children(inputs_chain)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof inputs_chain: motion_inputs_chain; */
+/* The inputs across a call that writes vectors or cells apart from them. */
+/*@ strategy kept_frame:
+      \tactic("Wp.unfold", \goal(g:P_motion_inputs_kept((..))), \select(g), \children(kept_frame)),
+      \tactic("Wp.unfold", \goal(g:P_motion_model_kept((..))), \select(g), \children(kept_frame)),
+      \tactic("Wp.unfold", \goal(g:P_motion_shape_kept((..))), \select(g), \children(kept_frame)),
+      \tactic("Wp.unfold", \goal(g:P_motion_path_kept((..))), \select(g), \children(kept_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_inputs_cells_apart((..))), \select(h), \children(kept_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_shape_cells_apart((..))), \select(h), \children(kept_frame)),
+      \tactic("Wp.split", \goal(a && b), \children(kept_frame)),
+      \tactic("Wp.unfold", \goal(g:P_motion_value_kept((..))), \select(g), \children(kept_frame)),
+      \tactic("Wp.unfold", \goal(g:P_fk_pose_numeric_equal((..))), \select(g), \children(kept_frame)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(kept_frame)),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ strategy cells_range:
+      \tactic("Wp.unfold", \goal(g:P_inputs_cells_apart((..))), \select(g), \children(cells_range)),
+      \tactic("Wp.unfold", \goal(g:P_shape_cells_apart((..))), \select(g), \children(cells_range)),
+      \tactic("Wp.split", \goal(a && b), \children(cells_range)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof cells_range: cells_range_out, shape_range_out; */
+/*@ proof kept_frame: direction_inputs_here, direction_inputs, pair_gap_inputs, trip_inputs_here,
+    trip_inputs, overlap_inputs; */
 
 /* The walk helpers: their goals are small but sit under the whole axiom set, so the provers
  * get a longer first try before the filter. */
@@ -1905,6 +1938,28 @@
       \prover("alt-ergo","z3","cvc5",120);
 */
 /*@ proof trip_kept: trip_kept, trip_joints; */
+/* The inputs unchanged between two states: every cell of the model, the shapes and the path,
+ * one by one. */
+/*@ strategy inputs_kept:
+      \tactic("Wp.unfold", \goal(g:P_motion_inputs_kept((..))), \select(g), \children(inputs_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_model_kept((..))), \select(g), \children(inputs_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_shape_kept((..))), \select(g), \children(inputs_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_path_kept((..))), \select(g), \children(inputs_kept)),
+      \tactic("Wp.split", \goal(a && b), \children(inputs_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(inputs_kept)),
+      \tactic("Wp.unfold", \pattern(P_fk_pose_numeric_equal((..))), \children(inputs_kept)),
+      \prover("alt-ergo", "cvc5", "z3", 10),
+      \prover("alt-ergo", "cvc5", "z3", 60);
+*/
+/*@ proof inputs_kept: pair_kept; */
+/* One hop of the inputs: the callee's postcondition and the fact before the call, by
+ * motion_inputs_chain. */
+/*@ strategy kept_hop:
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",90);
+*/
+/*@ proof kept_hop: kept_iter, kept_place, kept_direction, kept_gap, kept_travel,
+    kept_overlap; */
 /*@ strategy ready_carried:
       \tactic("Wp.unfold", \incontext(h:P_ready_carry((..))), \select(h), \children(ready_carried)),
       \prover("alt-ergo","cvc5",10),
@@ -2038,7 +2093,7 @@
       \prover("alt-ergo","cvc5",60),
       \prover("alt-ergo","cvc5",180);
 */
-/*@ proof call_d: iter_d_apart, call_direction_d, call_link_in, call_base_in,
+/*@ proof call_d: iter_d_apart, iter_d_path, iter_slots_path, call_direction_path, call_direction_d, call_link_in, call_base_in,
       call_direction_base; */
 /* bound_travel's requires, each restated before the call, over the pair that iter_pick
  * ties to a and b. */
@@ -2426,6 +2481,8 @@
       \tactic("Wp.clear", \incontext(h:P_motion_anchors((..))), \select(h), \children(path_hop)),
       \tactic("Wp.clear", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(path_hop)),
       \tactic("Wp.clear", \incontext(h:P_joints_ready((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_base_rows((..))), \select(h), \children(path_hop)),
+      \tactic("Wp.clear", \incontext(h:P_vec_cells((..))), \select(h), \children(path_hop)),
       \tactic("Wp.unfold", \goal(g:P_path_ready((..))), \select(g), \children(path_hop)),
       \tactic("Wp.unfold", \incontext(h:P_path_ready((..))), \select(h), \children(path_hop)),
       \tactic("Wp.split", \goal(a && b), \children(path_hop)),
@@ -2606,3 +2663,10 @@
 */
 /*@ proof joints_apart_open: pose_apart_out, pair_apart_out, links_apart_out, cells_apart_out,
       path_apart_out, value_apart_out, path_cells_out; */
+/*@ strategy range_plain:
+      \tactic("Wp.clear", \incontext(h:P_inputs_cells_apart((..))), \select(h), \children(range_plain)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells_apart((..))), \select(h), \children(range_plain)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",90);
+*/
+/*@ proof range_plain: overlap_range; */
