@@ -114,6 +114,8 @@ FUNCTIONS = {
     "row_cells_apart_of": MOTION,
     "shape_cells_apart_of": MOTION,
     "inputs_cells_apart_of": MOTION,
+    "flip_cells_of": MOTION,
+    "walk_release": MOTION,
     "direction_near_fold": MOTION,
     "direction_widen": MOTION,
     "vec_open_64": MOTION,
@@ -208,7 +210,6 @@ CHECK_PAIR_SAMPLING = {
             "side_high",
             "side_parts",
             "walk_shape_init",
-            "flip_index",
             "walk_low_placed",
             "walk_high_placed",
             "walk_output",
@@ -249,12 +250,7 @@ CHECK_PAIR_SAMPLING = {
             "step_out_first",
             "step_s_first",
             "flip_s",
-            "flip_init",
-            "flip_counts",
-            "flip_fraction",
-            "flip_value",
-            "flip_release",
-            "flip_out",
+            "flip_done",
             "step_out_flip",
             "advance_out",
             "step_out_advance",
@@ -503,7 +499,6 @@ CHECK_PAIR_SAMPLING.update(
         "check_pair_step_flip": (
             "check_pair",
             (
-                "flip_vectors",
                 "step_walk_flip",
                 "step_vec_flip",
                 "step_vec_advance",
@@ -609,6 +604,34 @@ CHECK_PAIR_SAMPLING.update(
                 "kept_travel",
                 "overlap_in_track",
                 "kept_overlap",
+            ),
+        ),
+        "check_pair_track": (
+            "check_pair",
+            (
+                "pair_track",
+                "pair_snap",
+                "contact_placed",
+                "contact_in_track",
+                "kept_contact",
+                "kept_first",
+                "first_shapes",
+                "first_track",
+                "first_snap",
+                "release_in_1",
+                "release_in_2",
+                "release_in_3",
+                "release_out",
+                "release_track",
+                "flip_shapes",
+                "flip_hop",
+                "kept_flip",
+                "flip_snap",
+                "flip_track",
+                "advance_snap",
+                "advance_in_track",
+                "kept_advance",
+                "walk_kept",
             ),
         ),
         "check_pair_contacts": (
@@ -729,6 +752,7 @@ DEPTH = {
     "check_pair_calls": 400,
     "check_pair_contacts": 400,
     "check_pair_kept": 400,
+    "check_pair_track": 400,
     "walk_place_kept": 400,
     "check_pair_ensures": 400,
     "check_pair_quality": 400,
@@ -933,6 +957,67 @@ CONTROLS = {
         "    requires gap_in_track: track != 0 ==> m->count <= 16 && \\separated(sum,m) && \\separated(radius,m) &&\n",
         "    requires gap_in_track: track != 0 ==> m->count <= 16 && \\separated(radius,m) &&\n",
     ),
+    "contact_inputs_unstated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "kept_contact",
+        (
+            "    ensures contact_inputs: motion_inputs_kept{Post,Pre}(m,start,goal,\n"
+            "      (nc_shape*)walk->low.shape,(nc_shape*)walk->high.shape);\n"
+        ),
+        "",
+    ),
+    "advance_inputs_unstated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "kept_advance",
+        (
+            "    ensures advance_inputs: motion_inputs_kept{Post,Pre}(m,start,goal,\n"
+            "      (nc_shape*)walk->low.shape,(nc_shape*)walk->high.shape);\n"
+        ),
+        "",
+    ),
+    "release_inputs_unstated": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "flip_hop",
+        (
+            "    ensures release_inputs: motion_inputs_kept{Post,Pre}(m,start,goal,low,high);\n"
+        ),
+        "",
+    ),
+    "track_unstated_at_entry": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "first_track",
+        (
+            "    /*@ assert pair_track: walk_track{Pre}((nc_model*)m,(double*)start,(double*)goal,gl,gh,&walk,out); */\n"
+        ),
+        "",
+    ),
+    "snap_unstated_at_entry": (
+        MOTION_SOURCE,
+        PAIR,
+        "check_pair",
+        "first_snap",
+        ("    /*@ assert pair_snap: shape_snaps{Pre}(gl,kl,nl,vl,gh,kh,nh,vh); */\n"),
+        "",
+    ),
+    "release_track_unrequired": (
+        MOTION_SOURCE,
+        MOTION,
+        "walk_release",
+        "flip_cells_in",
+        (
+            "    requires release_track: walk_track(m,start,goal,low,high,walk,out) &&\n"
+            "      shape_snaps(low,kl,nl,vl,high,kh,nh,vh);\n"
+        ),
+        "",
+    ),
     "near_without_first": (
         MOTION_SOURCE,
         MOTION,
@@ -1046,11 +1131,11 @@ CONTROLS = {
     ),
     "flip_release_past_one": (
         MOTION_SOURCE,
-        PAIR,
-        "check_pair",
+        MOTION,
+        "walk_release",
         "flip_value",
-        "            const double release = fmax(out->release, walk.s);\n",
-        "            const double release = fmax(out->release, 2.0);\n",
+        "    release = fmax(out->release, walk->s);\n",
+        "    release = fmax(out->release, 2.0);\n",
     ),
     "direction_ready_unrequired": (
         MOTION_SOURCE,
@@ -1962,6 +2047,12 @@ CONTROL_LIMITS = {
     "direction_base_unseparated": (3600, 400),
     "base_apart_uncalled": (3600, 400),
     "contacts_bound_unstated": (3600, 400),
+    "contact_inputs_unstated": (3600, 400),
+    "advance_inputs_unstated": (3600, 400),
+    "release_inputs_unstated": (3600, 400),
+    "track_unstated_at_entry": (3600, 400),
+    "snap_unstated_at_entry": (3600, 400),
+    "release_track_unrequired": (3600, 400),
     "place_kept_unstated": (3600, 400),
     "direction_inputs_unstated": (3600, 400),
     "gap_inputs_unstated": (3600, 400),

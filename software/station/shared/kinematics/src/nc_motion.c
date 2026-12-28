@@ -3207,6 +3207,55 @@ static void walk_travel(const nc_model *m, const double *start, const double *go
       walk_shape_pick(a,b,k) ==> walk_shape_placed_d(k,d);
 */
 
+/* The inputs apart from the state of the walk, for the helpers that write its fields. It reads
+ * the shapes only for their vertex rows, so it carries over wherever the inputs are unchanged.
+ * The block contains no axioms. */
+/*@ axiomatic WalkTrack {
+    predicate shape_rows_walk{L}(nc_shape *s, pair_walk *k, nc_motion_result *out) =
+      \separated(k,s) && \separated(out,s) && (s->kind == NC_CONVEX ==>
+        \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \separated(s->mesh.vertices[j]+(0..2),k) &&
+          \separated(s->mesh.vertices[j]+(0..2),out));
+    predicate walk_track{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+        nc_shape *high, pair_walk *k, nc_motion_result *out) =
+      m->count <= 16 && \separated(k,m) && \separated(k,start+(0..15)) &&
+      \separated(k,goal+(0..15)) && \separated(out,m) && \separated(out,start+(0..15)) &&
+      \separated(out,goal+(0..15)) && shape_rows_walk(low,k,out) && shape_rows_walk(high,k,out);
+    predicate shape_snaps{L}(nc_shape *low, integer kl, integer nl, double (*vl)[3],
+        nc_shape *high, integer kh, integer nh, double (*vh)[3]) =
+      (kl != 0 <==> low->kind == NC_CONVEX) && nl == low->mesh.vertex_count &&
+      vl == low->mesh.vertices && (kh != 0 <==> high->kind == NC_CONVEX) &&
+      nh == high->mesh.vertex_count && vh == high->mesh.vertices;
+    lemma shape_snaps_kept{A,B}: \forall nc_model *m, double *start, *goal, nc_shape *low, *high,
+        integer kl, nl, kh, nh, double (*vl)[3], (*vh)[3];
+      shape_snaps{B}(low,kl,nl,vl,high,kh,nh,vh) &&
+      motion_inputs_kept{A,B}(m,start,goal,low,high) ==>
+      shape_snaps{A}(low,kl,nl,vl,high,kh,nh,vh);
+    lemma walk_track_kept{A,B}: \forall nc_model *m, double *start, *goal, nc_shape *low, *high,
+        pair_walk *k, nc_motion_result *out;
+      walk_track{B}(m,start,goal,low,high,k,out) &&
+      motion_inputs_kept{A,B}(m,start,goal,low,high) ==>
+      walk_track{A}(m,start,goal,low,high,k,out);
+    }
+*/
+/* The cells that check_pair writes itself when a contact ends, apart from the inputs. */
+/*@ ghost
+  /@ requires flip_cells_in: walk_track(m,start,goal,low,high,k,out) &&
+       shape_snaps(low,kl,nl,vl,high,kh,nh,vh);
+     assigns \nothing;
+     ensures flip_cells_out: inputs_cells_apart(m,start,goal,low,high,&k->direction[0],3) &&
+       inputs_cells_apart(m,start,goal,low,high,&out->release,1); @/
+  void flip_cells_of(nc_model *m, double *start, double *goal, nc_shape *low, nc_shape *high,
+                     pair_walk *k, nc_motion_result *out, int kl, uint32_t nl, double (*vl)[3],
+                     int kh, uint32_t nh, double (*vh)[3]) {
+    shape_cells_apart_of(low, &k->direction[0], 3, kl, nl, vl);
+    shape_cells_apart_of(high, &k->direction[0], 3, kh, nh, vh);
+    inputs_cells_apart_of(m, start, goal, low, high, &k->direction[0], 3);
+    shape_cells_apart_of(low, &out->release, 1, kl, nl, vl);
+    shape_cells_apart_of(high, &out->release, 1, kh, nh, vh);
+    inputs_cells_apart_of(m, start, goal, low, high, &out->release, 1);
+  }
+*/
 /*@ predicate walk_pair{L}(pair_walk *walk) =
       \initialized(&walk->pair.radius) && \initialized(&walk->pair.rate) &&
       \initialized(&walk->pair.drift) &&
@@ -3640,6 +3689,9 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
     requires contact_in_5: \is_finite(sum) && -1.4e10 <= sum;
     requires contact_in_6: \initialized(&out->contacts) && out->contacts < 4294967295u;
     requires contact_ready: motion_ready(&walk->low) && motion_ready(&walk->high);
+    requires contact_placed: motion_placed(&walk->low) && motion_placed(&walk->high);
+    requires contact_in_track: walk_track(m,start,goal,(nc_shape*)walk->low.shape,
+      (nc_shape*)walk->high.shape,walk,out);
     terminates \true; exits \false;
     assigns walk->contact, walk->least, walk->direction[0..2], walk->fixed[0..2], out->contacts;
     ensures contact_status: \result == 0 || \result == 1;
@@ -3654,12 +3706,32 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
       motion_direction(&walk->fixed[0],12.2);
     ensures contact_ready_low: motion_ready(&walk->low);
     ensures contact_ready_high: motion_ready(&walk->high);
+    ensures contact_inputs: motion_inputs_kept{Post,Pre}(m,start,goal,
+      (nc_shape*)walk->low.shape,(nc_shape*)walk->high.shape);
 */
 /* The start of a pair measured along d: blocked if it overlaps too much, in contact if it is
  * closer than NC_MOTION_CLEARANCE. In contact, d stays fixed to the lower link. */
 static int walk_contact(pair_walk *walk, const double *base, const double d[3], double sum,
-                        nc_motion_result *out) {
+                        nc_motion_result *out)
+/*@ ghost (nc_model *m, double *start, double *goal) */ {
     /*@ ghost base_fold((double *)base); */
+    /*@ ghost
+      shape_cells_apart_of((nc_shape *)walk->low.shape, &walk->least, 1, walk->low.shape->kind == NC_CONVEX,
+                           walk->low.shape->mesh.vertex_count, (double (*)[3])walk->low.shape->mesh.vertices);
+      shape_cells_apart_of((nc_shape *)walk->high.shape, &walk->least, 1, walk->high.shape->kind == NC_CONVEX,
+                           walk->high.shape->mesh.vertex_count, (double (*)[3])walk->high.shape->mesh.vertices);
+      inputs_cells_apart_of(m, start, goal, (nc_shape *)walk->low.shape, (nc_shape *)walk->high.shape, &walk->least, 1);
+      shape_cells_apart_of((nc_shape *)walk->low.shape, &walk->direction[0], 3, walk->low.shape->kind == NC_CONVEX,
+                           walk->low.shape->mesh.vertex_count, (double (*)[3])walk->low.shape->mesh.vertices);
+      shape_cells_apart_of((nc_shape *)walk->high.shape, &walk->direction[0], 3, walk->high.shape->kind == NC_CONVEX,
+                           walk->high.shape->mesh.vertex_count, (double (*)[3])walk->high.shape->mesh.vertices);
+      inputs_cells_apart_of(m, start, goal, (nc_shape *)walk->low.shape, (nc_shape *)walk->high.shape, &walk->direction[0], 3);
+      shape_cells_apart_of((nc_shape *)walk->low.shape, &walk->fixed[0], 3, walk->low.shape->kind == NC_CONVEX,
+                           walk->low.shape->mesh.vertex_count, (double (*)[3])walk->low.shape->mesh.vertices);
+      shape_cells_apart_of((nc_shape *)walk->high.shape, &walk->fixed[0], 3, walk->high.shape->kind == NC_CONVEX,
+                           walk->high.shape->mesh.vertex_count, (double (*)[3])walk->high.shape->mesh.vertices);
+      inputs_cells_apart_of(m, start, goal, (nc_shape *)walk->low.shape, (nc_shape *)walk->high.shape, &walk->fixed[0], 3);
+    */
     /*@ ghost vec_fold_4((double *)d); */
     if (!(sum <= NC_MOTION_START_OVERLAP))
         return 0;
@@ -3726,11 +3798,17 @@ static int walk_contact(pair_walk *walk, const double *base, const double d[3], 
     requires advance_in_4: \is_finite(sum) && -1.4e10 <= sum;
     requires advance_in_5: \is_finite(radius);
     requires advance_out: \separated(walk,out) && walk_out_state(out,s0,c0,rel0,r);
+    requires advance_snap: low == walk->low.shape && high == walk->high.shape &&
+      shape_snaps(low,kl,nl,vl,high,kh,nh,vh);
+    requires advance_in_track: walk_track(m,start,goal,(nc_shape*)walk->low.shape,
+      (nc_shape*)walk->high.shape,walk,out);
     terminates \true; exits \false;
     assigns walk->s, walk->least;
     ensures advance_status: \result == 0 || \result == 1;
     ensures advance_phase: walk_phase(walk);
     ensures advance_out_state: walk_out_state(out,s0,c0,rel0,r);
+    ensures advance_inputs: motion_inputs_kept{Post,Pre}(m,start,goal,
+      (nc_shape*)walk->low.shape,(nc_shape*)walk->high.shape);
     ensures advance_moved: \result == 1 ==> \old(walk->s) < walk->s;
     ensures advance_radius: \result == 1 ==> radius <= walk->pair.radius;
     ensures advance_free: \result == 1 && walk->contact == 0 ==> \exists real dn;
@@ -3743,8 +3821,19 @@ static int walk_contact(pair_walk *walk, const double *base, const double d[3], 
         0.0066*0.999;
 */
 static int walk_advance(pair_walk *walk, const double d[3], double sum, double radius)
-/*@ ghost (nc_motion_result *out, uint32_t s0, uint32_t c0, double rel0, double r) */ {
+/*@ ghost (nc_motion_result *out, uint32_t s0, uint32_t c0, double rel0, double r, nc_model *m,
+           double *start, double *goal, nc_shape *low, nc_shape *high, int kl, uint32_t nl,
+           double (*vl)[3], int kh, uint32_t nh, double (*vh)[3]) */
+{
     double norm = 0.0, step = 0.0, end = 0.0, least = 0.0;
+    /*@ ghost
+      shape_cells_apart_of(low, &walk->s, 1, kl, nl, vl);
+      shape_cells_apart_of(high, &walk->s, 1, kh, nh, vh);
+      inputs_cells_apart_of(m, start, goal, low, high, &walk->s, 1);
+      shape_cells_apart_of(low, &walk->least, 1, kl, nl, vl);
+      shape_cells_apart_of(high, &walk->least, 1, kh, nh, vh);
+      inputs_cells_apart_of(m, start, goal, low, high, &walk->least, 1);
+    */
     norm = nc_upper_norm(d);
     /*@ assert advance_norm: 0 <= norm <= 200 &&
           (real)d[0]*d[0]+(real)d[1]*d[1]+(real)d[2]*d[2] <= (real)norm*norm; */
@@ -3830,6 +3919,59 @@ static int walk_advance(pair_walk *walk, const double d[3], double sum, double r
           (real)sum+(((real)walk->s-\at(walk->s,Pre))*walk->pair.rate+walk->pair.drift)*norm <
             0.0066*0.999; */
     return 1;
+}
+
+/* The end of a contact phase: the pair has come apart at walk->s, so the result records how far
+ * the contact reached and the walk goes on along -d. It is a function of its own so that the
+ * proof crosses its three stores in a small context. */
+/*@ requires release_in_1: \valid(walk) && \valid(out) && \separated(walk,out) &&
+      \valid_read(d+(0..2)) && \separated(walk,d+(0..2)) && \separated(out,d+(0..2));
+    requires release_in_2: vec_cells((double*)d,64);
+    requires release_in_3: walk_s_state(walk);
+    requires release_out: walk_out_state(out,s0,c0,rel0,r);
+    requires release_track: walk_track(m,start,goal,low,high,walk,out) &&
+      shape_snaps(low,kl,nl,vl,high,kh,nh,vh);
+    terminates \true; exits \false;
+    assigns walk->contact, out->release, walk->direction[0..2];
+    ensures release_contact: \initialized(&walk->contact) && walk->contact == 0;
+    ensures release_out_state: walk_out_state(out,s0,c0,rel0,walk->s);
+    ensures release_vectors: vec_cells(&walk->direction[0],64);
+    ensures release_direction: \forall integer i; 0 <= i < 3 ==>
+      (real)walk->direction[i] == -(real)d[i];
+    ensures release_inputs: motion_inputs_kept{Post,Pre}(m,start,goal,low,high);
+*/
+static void walk_release(pair_walk *walk, const double d[3], nc_motion_result *out)
+/*@ ghost (uint32_t s0, uint32_t c0, double rel0, double r, nc_model *m, double *start,
+           double *goal, nc_shape *low, nc_shape *high, int kl, uint32_t nl, double (*vl)[3],
+           int kh, uint32_t nh, double (*vh)[3]) */
+{
+    double release = 0.0;
+    /*@ ghost flip_cells_of(m, start, goal, low, high, walk, out, kl, nl, vl, kh, nh, vh); */
+    walk->contact = 0;
+    release = fmax(out->release, walk->s);
+    out->release = release;
+    /* walk_out_state field by field after the raise, then whole for the loop below. */
+    /*@ assert flip_init: \initialized(&out->fraction) && \initialized(&out->samples) &&
+          \initialized(&out->contacts) && \initialized(&out->release); */
+    /*@ assert flip_counts: s0 <= out->samples <= NC_MOTION_MAX_SAMPLES &&
+          c0 <= out->contacts <= c0 + 1; */
+    /*@ assert flip_fraction: \is_finite(out->fraction) && 0 <= out->fraction <= 1; */
+    /*@ assert flip_value: \is_finite(out->release) && rel0 <= out->release <= 1 &&
+          walk->s <= out->release; */
+    /*@ assert flip_release: walk_out_state(out,s0,c0,rel0,walk->s); */
+    /*@ assert flip_d: \forall integer k; 0 <= k < 3 ==> \initialized(&d[k]) &&
+          \is_finite(d[k]) && \abs((real)d[k]) <= 64; */
+    /*@ loop invariant flip_index: 0 <= i <= 3;
+        loop invariant flip_out: walk_out_state(out,s0,c0,rel0,walk->s);
+        loop invariant flip_source: \forall integer k; 0 <= k < 3 ==> \initialized(&d[k]) &&
+          \is_finite(d[k]) && \abs((real)d[k]) <= 64;
+        loop invariant flip_cells: \forall integer k; 0 <= k < i ==>
+          \initialized(&walk->direction[k]) && \is_finite(walk->direction[k]) &&
+          (real)walk->direction[k] == -(real)d[k] && \abs((real)walk->direction[k]) <= 64;
+        loop assigns i, walk->direction[0..2];
+        loop variant 3 - i; */
+    for (int i = 0; i < 3; i++)
+        walk->direction[i] = -d[i];
 }
 
 /*@ logic nc_shape *motion_low{L}(nc_shape *a, nc_shape *b) = a->link > b->link ? b : a;
@@ -4538,7 +4680,15 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
 /*@ ghost (double (*va)[3], double (*vb)[3]) */ {
     /*@ ghost int swapped = a->link > b->link;
         double (*vl)[3] = pick_rows(swapped, va, vb);
-        double (*vh)[3] = pick_rows(swapped, vb, va); */
+        double (*vh)[3] = pick_rows(swapped, vb, va);
+        int ka = a->kind == NC_CONVEX;
+        int kb = b->kind == NC_CONVEX;
+        uint32_t na = a->mesh.vertex_count;
+        uint32_t nb = b->mesh.vertex_count;
+        int kl = swapped ? kb : ka;
+        int kh = swapped ? ka : kb;
+        uint32_t nl = swapped ? nb : na;
+        uint32_t nh = swapped ? na : nb; */
     pair_walk walk = {.pair = {a, b, 0.0, 0.0, 0.0}, .direction = {0.0, 0.0, 1.0}};
     /*@ assert pick_start: walk.pair.low == a && walk.pair.high == b; */
     /*@ assert pair_shape_start: placed_shape_parts{Pre}((nc_shape*)a) &&
@@ -4586,6 +4736,10 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
     /*@ assert step_out_start: walk_out_state(out,s0,c0,rel0,r); */
     /*@ assert pair_kept: motion_inputs_kept{Here,Pre}((nc_model*)m,(double*)start,(double*)goal,
           (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape); */
+    /*@ ghost nc_shape *gl = (nc_shape *)walk.low.shape; */
+    /*@ ghost nc_shape *gh = (nc_shape *)walk.high.shape; */
+    /*@ assert pair_track: walk_track{Pre}((nc_model*)m,(double*)start,(double*)goal,gl,gh,&walk,out); */
+    /*@ assert pair_snap: shape_snaps{Pre}(gl,kl,nl,vl,gh,kh,nh,vh); */
     /*@ loop invariant walk_shapes: walk.low.shape == motion_low{Pre}((nc_shape*)a,(nc_shape*)b) &&
           walk.high.shape == motion_high{Pre}((nc_shape*)a,(nc_shape*)b) &&
           walk.pair.low == walk.low.shape && walk.pair.high == walk.high.shape &&
@@ -4910,8 +5064,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
                  * only on the shape, so it equals the first measurement. */
                 if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius)
                     /*@ ghost ((nc_model*)m, jn, 0, (double *)base, (double *)start, (double *)goal, 1) */
-                    || !walk_contact(&walk, base, d, sum, out))
+                    || !walk_contact(&walk, base, d, sum, out)
+                    /*@ ghost ((nc_model*)m, (double *)start, (double *)goal) */)
                     return NC_MOTION_BLOCKED;
+                /*@ assert kept_contact: motion_inputs_kept{Here,Pre}((nc_model*)m,(double*)start,(double*)goal,
+              (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape); */
                 /*@ ghost direction_widen(&walk.direction[0]); */
                 /*@ ghost vec_open_64(&walk.direction[0]); */
                 /*@ ghost vec_open_12(&walk.fixed[0]); */
@@ -4921,6 +5078,12 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             }
         }
         /*@ assert step_out_first: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert kept_first: motion_inputs_kept{Here,Pre}((nc_model*)m,(double*)start,(double*)goal,
+              (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape); */
+        /*@ assert first_shapes: walk.low.shape == gl && walk.high.shape == gh; */
+        /*@ assert first_track: walk_track((nc_model*)m,(double*)start,(double*)goal,gl,gh,&walk,out); */
+        /*@ assert first_snap: shape_snaps(gl,kl,nl,vl,gh,kh,nh,vh); */
+        /*@ ghost First: ; */
         /*@ assert step_s_first: walk_s_state(&walk); */
         /*@ assert step_walk_first: walk_phase(&walk) && walk.s < 1 && walk_pair(&walk); */
         /*@ assert step_vec_first: vec_cells(&walk.direction[0],64) &&
@@ -4935,36 +5098,32 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               ul+uh <= sum; */
         /*@ assert flip_s: walk_s_state(&walk); */
         if (walk.contact && sum < -NC_MOTION_CLEARANCE) {
-            walk.contact = 0;
-            const double release = fmax(out->release, walk.s);
-            out->release = release;
+            walk_release(&walk, d, out)
+                /*@ ghost (s0, c0, rel0, r, (nc_model *)m, (double *)start, (double *)goal, gl, gh,
+                           kl, nl, vl, kh, nh, vh) */
+                ;
             /*@ ghost r = walk.s; */
-            /* walk_out_state field by field after the raise, then whole for the loop below. */
-            /*@ assert flip_init: \initialized(&out->fraction) && \initialized(&out->samples) &&
-                  \initialized(&out->contacts) && \initialized(&out->release); */
-            /*@ assert flip_counts: s0 <= out->samples <= NC_MOTION_MAX_SAMPLES &&
-                  c0 <= out->contacts <= c0 + 1; */
-            /*@ assert flip_fraction: \is_finite(out->fraction) && 0 <= out->fraction <= 1; */
-            /*@ assert flip_value: \is_finite(out->release) && rel0 <= out->release <= 1 &&
-                  r <= out->release; */
-            /*@ assert flip_release: walk_out_state(out,s0,c0,rel0,r); */
-            /*@ loop invariant flip_index: 0 <= i <= 3;
-                loop invariant flip_out: walk_out_state(out,s0,c0,rel0,r);
-                loop invariant flip_vectors: vec_cells(&walk.direction[0],64);
-                loop assigns i, walk.direction[0..2];
-                loop variant 3 - i; */
-            for (int i = 0; i < 3; i++)
-                walk.direction[i] = -d[i];
+            /*@ assert flip_done: walk_out_state(out,s0,c0,rel0,r); */
         }
         /*@ assert step_out_flip: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert flip_shapes: walk.low.shape == gl && walk.high.shape == gh; */
+        /*@ assert flip_hop: motion_inputs_kept{Here,First}((nc_model*)m,(double*)start,(double*)goal,gl,gh); */
+        /*@ assert kept_flip: motion_inputs_kept{Here,Pre}((nc_model*)m,(double*)start,(double*)goal,
+              (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape); */
+        /*@ assert flip_snap: shape_snaps(gl,kl,nl,vl,gh,kh,nh,vh); */
+        /*@ assert flip_track: walk_track((nc_model*)m,(double*)start,(double*)goal,gl,gh,&walk,out); */
         /*@ assert step_walk_flip: walk_phase(&walk) && walk.s < 1 && walk_pair(&walk); */
         /*@ assert step_vec_flip: vec_cells(&walk.direction[0],64) &&
               vec_cells(&walk.fixed[0],12.2) && vec_cells(&d[0],64); */
         /*@ ghost vec_fold_64(d); */
         /*@ ghost Measured: ; */
-        if (!walk_advance(&walk, d, sum, radius) /*@ ghost (out, s0, c0, rel0, r) */)
+        if (!walk_advance(
+                &walk, d, sum,
+                radius) /*@ ghost (out, s0, c0, rel0, r, (nc_model*)m, (double *)start, (double *)goal, gl, gh, kl, nl, vl, kh, nh, vh) */)
             return NC_MOTION_BLOCKED;
         /*@ assert step_out_advance: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert kept_advance: motion_inputs_kept{Here,Pre}((nc_model*)m,(double*)start,(double*)goal,
+              (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape); */
         /*@ assert step_vec_advance: vec_cells(&walk.direction[0],64) &&
               vec_cells(&walk.fixed[0],12.2); */
         /*@ ghost vec_fold_64(&walk.direction[0]); */

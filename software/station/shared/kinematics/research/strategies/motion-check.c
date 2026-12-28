@@ -775,6 +775,7 @@
       \tactic("Wp.unfold", \goal(g:P_motion_model_kept((..))), \select(g), \children(kept_frame)),
       \tactic("Wp.unfold", \goal(g:P_motion_shape_kept((..))), \select(g), \children(kept_frame)),
       \tactic("Wp.unfold", \goal(g:P_motion_path_kept((..))), \select(g), \children(kept_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_track((..))), \select(h), \children(kept_frame)),
       \tactic("Wp.unfold", \incontext(h:P_inputs_cells_apart((..))), \select(h), \children(kept_frame)),
       \tactic("Wp.unfold", \incontext(h:P_shape_cells_apart((..))), \select(h), \children(kept_frame)),
       \tactic("Wp.split", \goal(a && b), \children(kept_frame)),
@@ -792,7 +793,14 @@
       \prover("alt-ergo","z3","cvc5",60);
 */
 /*@ proof cells_range: cells_range_out, shape_range_out; */
-/*@ proof kept_frame: direction_inputs_here, direction_inputs, pair_gap_inputs, trip_inputs_here,
+/*@ strategy walk_range:
+      \tactic("Wp.unfold", \incontext(h:P_walk_track((..))), \select(h), \children(walk_range)),
+      \tactic("Wp.unfold", \incontext(h:P_shape_rows_walk((..))), \select(h), \children(walk_range)),
+      \tactic("Wp.split", \goal(a && b), \children(walk_range)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof kept_frame: direction_inputs_here, direction_inputs, release_inputs, contact_inputs, advance_inputs, pair_gap_inputs, trip_inputs_here,
     trip_inputs, overlap_inputs; */
 
 /* The walk helpers: their goals are small but sit under the whole axiom set, so the provers
@@ -1959,7 +1967,7 @@
       \prover("alt-ergo","z3","cvc5",90);
 */
 /*@ proof kept_hop: kept_iter, kept_place, kept_direction, kept_gap, kept_travel,
-    kept_overlap; */
+    kept_overlap, kept_contact, kept_first, first_shapes, first_track, first_snap, flip_snap, pair_snap, flip_cells_in, advance_snap, flip_shapes, kept_flip, flip_hop, flip_track, kept_advance, contact_in_track, advance_in_track; */
 /*@ strategy ready_carried:
       \tactic("Wp.unfold", \incontext(h:P_ready_carry((..))), \select(h), \children(ready_carried)),
       \prover("alt-ergo","cvc5",10),
@@ -1968,7 +1976,7 @@
 /*@ proof ready_carried: ready_carried; */
 /*@ proof step_near: step_near_direction, step_near_gap, step_c_iter, step_c_place, step_c_gap,
     step_c_travel, step_c_overlap, contact_in_6; */
-/*@ proof step_cells: flip_vectors, again_d, contact_in_3; */
+/*@ proof step_cells: again_d, contact_in_3; */
 /* The base rows of the lower link and the contact count from step to step of the first
  * iteration, and walk_contact's preconditions after the second pair_gap. */
 /*@ strategy step_base:
@@ -2308,6 +2316,10 @@
       \tactic("Wp.clear", \incontext(h:P_scene_chain((..))), \select(h),
         \children(place_joints_open)),
       \tactic("Wp.clear", \incontext(h:P_scene_local_pose((..))), \select(h),
+        \children(place_joints_open)),
+      \tactic("Wp.clear", \incontext(h:P_motion_inputs_kept((..))), \select(h),
+        \children(place_joints_open)),
+      \tactic("Wp.clear", \incontext(h:P_motion_path_walk_apart((..))), \select(h),
         \children(place_joints_open)),
       \tactic("Wp.clear", \incontext(h:P_scene_placement((..))), \select(h),
         \children(place_joints_open)),
@@ -2670,3 +2682,29 @@
       \prover("alt-ergo","z3","cvc5",90);
 */
 /*@ proof range_plain: overlap_range; */
+/*@ strategy track_kept:
+      \tactic("Wp.unfold", \pattern(P_walk_track((..))), \children(track_kept)),
+      \tactic("Wp.unfold", \pattern(P_shape_rows_walk((..))), \children(track_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_inputs_kept((..))), \children(track_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_kept((..))), \children(track_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_model_kept((..))), \children(track_kept)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof track_kept: walk_track_kept; */
+/*@ strategy track_start:
+      \tactic("Wp.unfold", \goal(g:P_walk_track((..))), \select(g), \children(track_start)),
+      \tactic("Wp.unfold", \goal(g:P_shape_rows_walk((..))), \select(g), \children(track_start)),
+      \tactic("Wp.split", \goal(a && b), \children(track_start)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",120);
+*/
+/*@ proof track_start: pair_track; */
+/*@ strategy snaps_kept:
+      \tactic("Wp.unfold", \pattern(P_shape_snaps((..))), \children(snaps_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_inputs_kept((..))), \children(snaps_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_kept((..))), \children(snaps_kept)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof snaps_kept: shape_snaps_kept; */
