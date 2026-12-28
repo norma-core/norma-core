@@ -1911,8 +1911,28 @@
       \prover("alt-ergo","cvc5",60);
 */
 /*@ proof ready_carried: ready_carried; */
-/*@ proof step_near: step_near_direction, step_near_gap; */
-/*@ proof step_cells: flip_vectors, again_d; */
+/*@ proof step_near: step_near_direction, step_near_gap, step_c_iter, step_c_place, step_c_gap,
+    step_c_travel, step_c_overlap, contact_in_6; */
+/*@ proof step_cells: flip_vectors, again_d, contact_in_3; */
+/* The base rows of the lower link and the contact count from step to step of the first
+ * iteration, and walk_contact's preconditions after the second pair_gap. */
+/*@ strategy step_base:
+      \tactic("Wp.unfold", \goal(g:P_base_rows((..))), \select(g), \children(step_base)),
+      \tactic("Wp.unfold", \incontext(h:P_base_rows((..))), \select(h), \children(step_base)),
+      \tactic("Wp.split", \goal(a && b), \children(step_base)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \tactic("Wp.unfold", \goal(g:P_base_cell((..))), \select(g), \children(step_base_cell)),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ strategy step_base_cell:
+      \tactic("Wp.unfold", \incontext(h:P_base_cell((..))), \select(h), \children(step_base_cell)),
+      \tactic("Wp.split", \goal(a && b), \children(step_base_cell)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ proof step_base: step_base_open, step_base_gap, step_base_travel, step_base_overlap,
+    contact_in_2, trip_rows, trip_base, trip_in_base, gap_in_base, pair_gap_base, overlap_in_base,
+    overlap_base, overlap_rows, overlap_done_rows, direction_base, direction_rows; */
 /* Before walk_place: walk_out_state from the invariants at the head of the iteration, with
  * s0, c0 and rel0 the values at Pre; the call hands it back in place_out_state. At the flip,
  * walk_out_state from its fields. */

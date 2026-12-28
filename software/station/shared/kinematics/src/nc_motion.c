@@ -1201,6 +1201,14 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
         \separated(p,s->shape->mesh.vertices[j]+(0..2)));
 */
 
+/* The nine base cells one by one: the form check_pair carries from step to step. */
+/*@ predicate base_cell{L}(double *c) =
+      \initialized(c) && \is_finite(*c) && \abs((real)*c) <= 1.01;
+    predicate base_rows{L}(double *b) =
+      b != \null ==> (\valid_read(b+(0..8)) && \separated(b+(0..8),&__fc_errno) &&
+        base_cell(b+0) && base_cell(b+1) && base_cell(b+2) && base_cell(b+3) &&
+        base_cell(b+4) && base_cell(b+5) && base_cell(b+6) && base_cell(b+7) && base_cell(b+8));
+*/
 /*@ requires gap_in_1: motion_placed((placed_shape*)low);
     requires gap_in_2: motion_placed((placed_shape*)high);
     requires gap_in_3: motion_ready((placed_shape*)low);
@@ -1211,6 +1219,8 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
     requires gap_in_8: \separated(sum,d+(0..2)) && \separated(radius,d+(0..2));
     requires gap_in_9: motion_slot((placed_shape*)low,sum) && motion_slot((placed_shape*)high,sum);
     requires gap_in_10: motion_slot((placed_shape*)low,radius) && motion_slot((placed_shape*)high,radius);
+    requires gap_in_base: base_rows(base) && (base != \null ==>
+      \separated(base+(0..8),sum) && \separated(base+(0..8),radius));
     requires gap_in_11: keep != 0 ==> joints_ready(m,n) && n <= 16 && \separated(sum,m) &&
       \separated(radius,m);
     terminates \true; exits \false;
@@ -1231,9 +1241,11 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
     ensures pair_gap_ready_low: motion_ready((placed_shape*)low);
     ensures pair_gap_ready_high: motion_ready((placed_shape*)high);
     ensures pair_gap_joints: keep != 0 ==> joints_ready(m,n);
+    ensures pair_gap_base: base_rows(base);
 */
 static int pair_gap(const placed_shape *low, const placed_shape *high, const double d[3],
-                    double *sum, double *radius) /*@ ghost (nc_model *m, unsigned n, int keep) */ {
+                    double *sum, double *radius)
+/*@ ghost (nc_model *m, unsigned n, int keep, double *base) */ {
     int measured = 0;
     measured = nc_pair_projection(low->shape, &low->world, low->allowance, high->shape,
                                   &high->world, high->allowance, d, sum, radius);
@@ -1422,7 +1434,7 @@ static void overlap_turn(overlap_state *s, const placed_shape *from, double leng
 */
 static int overlap_try(const placed_shape *low, const placed_shape *high, overlap_state *s)
 /*@ ghost (double *d) */ {
-    return pair_gap(low, high, s->t, &s->value, &s->radius) /*@ ghost (NULL, 0, 0) */;
+    return pair_gap(low, high, s->t, &s->value, &s->radius) /*@ ghost (NULL, 0, 0, NULL) */;
 }
 
 /*@ requires \valid_read(s) && motion_direction((double*)&s->t[0],4);
@@ -1485,6 +1497,8 @@ static void overlap_store(double *sum, double best)
     requires overlap_in_7: \valid(sum) && \initialized(sum) && \is_finite(*sum) && -1.4e10 <= *sum;
     requires overlap_in_8: \separated(sum,d+(0..2));
     requires overlap_in_9: motion_slot((placed_shape*)low,sum) && motion_slot((placed_shape*)high,sum);
+    requires overlap_in_base: base_rows(base) && (base != \null ==>
+      \separated(base+(0..8),sum) && \separated(base+(0..8),d+(0..2)));
     terminates \true; exits \false;
     assigns d[0..2], *sum;
     ensures overlap_range: motion_direction(d,4) && \initialized(sum) && \is_finite(*sum) &&
@@ -1493,9 +1507,10 @@ static void overlap_store(double *sum, double best)
     ensures overlap_kept_high: motion_placed((placed_shape*)high);
     ensures overlap_kept_ready: motion_ready((placed_shape*)low) &&
       motion_ready((placed_shape*)high);
+    ensures overlap_base: base_rows(base);
 */
 static void least_overlap(const placed_shape *low, const placed_shape *high, double d[3],
-                          double *sum) {
+                          double *sum) /*@ ghost (double *base) */ {
     overlap_state s = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 0.0, 0.0};
     double best = *sum;
     /*@ ghost placed_shape *a = (placed_shape*)low, *b = (placed_shape*)high; */
@@ -1508,6 +1523,7 @@ static void least_overlap(const placed_shape *low, const placed_shape *high, dou
           motion_apart((placed_shape*)high,&s.t[0]) && motion_slot((placed_shape*)high,&s.value) &&
           motion_slot((placed_shape*)high,&s.radius); */
     /*@ assert overlap_state_apart: \separated(&s,d+(0..2)); */
+    /*@ assert overlap_rows_apart: base != \null ==> \separated(&s,base+(0..8)); */
     /*@ loop invariant 0 <= k <= 54;
         loop invariant overlap_first: motion_placed((placed_shape*)low);
         loop invariant overlap_second: motion_placed((placed_shape*)high);
@@ -1531,9 +1547,11 @@ static void least_overlap(const placed_shape *low, const placed_shape *high, dou
             overlap_aim(d, &s) /*@ ghost (a, b) */;
         }
     }
+    /*@ assert overlap_rows: base_rows(base); */
     overlap_store(sum, best) /*@ ghost (a, b) */;
     /*@ assert overlap_done_low: motion_placed((placed_shape*)low); */
     /*@ assert overlap_done_high: motion_placed((placed_shape*)high); */
+    /*@ assert overlap_done_rows: base_rows(base); */
 }
 
 /*@ requires \valid_read(pair) && \initialized(&pair->rate) && \initialized(&pair->drift);
@@ -2197,6 +2215,7 @@ typedef struct {
     requires trip_in_low: motion_placed(&walk->low) && motion_ready(&walk->low) &&
       motion_slot(&walk->low,&walk->pair.radius) && motion_slot(&walk->low,&walk->pair.rate) &&
       motion_slot(&walk->low,&walk->pair.drift);
+    requires trip_in_base: base_rows(base) && \separated(base+(0..8),walk);
     requires trip_in_high: motion_placed(&walk->high) && motion_ready(&walk->high) &&
       motion_slot(&walk->high,&walk->pair.radius) && motion_slot(&walk->high,&walk->pair.rate) &&
       motion_slot(&walk->high,&walk->pair.drift);
@@ -2214,9 +2233,10 @@ typedef struct {
         walk->pair.low->link+1,reach,walk->pair.rate,walk->pair.drift);
     ensures trip_low: motion_placed(&walk->low) && motion_ready(&walk->low);
     ensures trip_high: motion_placed(&walk->high) && motion_ready(&walk->high);
+    ensures trip_base: base_rows(base);
 */
 static void walk_travel(const nc_model *m, const double *start, const double *goal, pair_walk *walk,
-                        double radius) {
+                        double radius) /*@ ghost (double *base) */ {
     walk->pair.radius = radius;
     /*@ assert trip_kept: motion_model_kept{Pre,Here}((nc_model*)m) &&
           motion_path_kept{Pre,Here}((double*)start,(double*)goal) &&
@@ -2238,6 +2258,7 @@ static void walk_travel(const nc_model *m, const double *start, const double *go
     /*@ assert trip_carry: ready_carry{Pre,Here}(&walk->low) &&
           ready_carry{Pre,Here}(&walk->high); */
     /*@ assert trip_ready: motion_ready(&walk->low) && motion_ready(&walk->high); */
+    /*@ assert trip_rows: base_rows(base); */
 }
 
 /* The model and shape cells apart from the walk, one cell each, for the placement calls that
@@ -3282,6 +3303,21 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
     side[2] = above > projected_gap(low, high, down, point) ? 1.0 : -1.0;
 }
 
+/* walk_base and its cell-by-cell form base_rows, either way, each in a context of its own:
+ * check_pair carries the cell form from step to step, as it does vec_cells. */
+/*@ ghost
+  /@ requires rows_open_in: walk_base(b);
+     assigns \nothing;
+     ensures rows_open_out: base_rows(b); @/
+  void base_open(double *b) {
+  }
+  /@ requires rows_fold_in: base_rows(b);
+     assigns \nothing;
+     ensures rows_fold_out: walk_base(b); @/
+  void base_fold(double *b) {
+  }
+*/
+
 /* The direction along which the pair is measured at this sample. Only its size is claimed:
  * the certificate of pair_gap holds for any direction. */
 /*@ requires direction_in_1: \valid(walk);
@@ -3310,9 +3346,11 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
     ensures direction_ready_low: motion_ready(&walk->low);
     ensures direction_ready_high: motion_ready(&walk->high);
     ensures direction_joints: joints_ready(m,n);
+    ensures direction_base: base_rows((double*)base);
 */
 static void walk_direction(pair_walk *walk, const double *base, int first, double d[3])
 /*@ ghost (nc_model *m, unsigned n) */ {
+    /*@ ghost base_open((double *)base); */
     if (first)
         walk_side(&walk->low, &walk->high, walk->direction);
     if (!walk->contact)
@@ -3322,6 +3360,7 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
           \initialized(&d[k]) && \is_finite(d[k]) && \abs((real)d[k]) <= 64;
         loop invariant direction_copied: walk->contact == 0 ==> \forall integer k; 0 <= k < i ==>
           d[k] == -walk->direction[k];
+        loop invariant direction_rows: base_rows((double*)base);
         loop assigns i, d[0..2];
         loop variant 3 - i;
     */
@@ -3384,10 +3423,51 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
       \initialized(p) && \is_finite(*p) && -bound <= *p <= bound;
 */
 
+/* motion_direction and its cell-by-cell form vec_cells, either way, each in a context of its
+ * own. check_pair carries the cell form from step to step: a fact on three named cells reads
+ * back past a call's writes directly, the quantified form does not. */
+/*@ ghost
+  /@ requires open_in: motion_direction(d,64);
+     assigns \nothing;
+     ensures open_out: vec_cells(d,64); @/
+  void vec_open_64(double *d) {
+  }
+  /@ requires open_in: motion_direction(d,12.2);
+     assigns \nothing;
+     ensures open_out: vec_cells(d,12.2); @/
+  void vec_open_12(double *d) {
+  }
+  /@ requires open_in: motion_direction(d,4);
+     assigns \nothing;
+     ensures open_out: vec_cells(d,4); @/
+  void vec_open_4(double *d) {
+  }
+  /@ requires open_in: motion_direction(d,2);
+     assigns \nothing;
+     ensures open_out: vec_cells(d,2); @/
+  void vec_open_2(double *d) {
+  }
+  /@ requires fold_cells: vec_cells(d,64);
+     assigns \nothing;
+     ensures fold_whole: motion_direction(d,64); @/
+  void vec_fold_64(double *d) {
+  }
+  /@ requires fold_cells: vec_cells(d,12.2);
+     assigns \nothing;
+     ensures fold_whole: motion_direction(d,12.2); @/
+  void vec_fold_12(double *d) {
+  }
+  /@ requires fold_cells: vec_cells(d,4);
+     assigns \nothing;
+     ensures fold_whole: motion_direction(d,4); @/
+  void vec_fold_4(double *d) {
+  }
+*/
+
 /*@ requires contact_in_1: \valid(walk) && \valid(out) && \separated(walk,out);
-    requires contact_in_2: walk_base((double*)base) && \separated(base+(0..8),walk) &&
+    requires contact_in_2: base_rows((double*)base) && \separated(base+(0..8),walk) &&
       \separated(base+(0..8),out);
-    requires contact_in_3: \valid_read(d+(0..2)) && motion_direction((double*)d,4) &&
+    requires contact_in_3: \valid_read(d+(0..2)) && vec_cells((double*)d,4) &&
       \separated(d+(0..2),walk) && \separated(d+(0..2),out) &&
       \separated(d+(0..2),&__fc_errno);
     requires contact_in_4: \separated(walk,&__fc_errno) && \separated(out,&__fc_errno);
@@ -3413,6 +3493,8 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
  * closer than NC_MOTION_CLEARANCE. In contact, d stays fixed to the lower link. */
 static int walk_contact(pair_walk *walk, const double *base, const double d[3], double sum,
                         nc_motion_result *out) {
+    /*@ ghost base_fold((double *)base); */
+    /*@ ghost vec_fold_4((double *)d); */
     if (!(sum <= NC_MOTION_START_OVERLAP))
         return 0;
     walk->contact = !(sum < -NC_MOTION_CLEARANCE);
@@ -4124,6 +4206,11 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
      ensures link_valid_out: j >= 0 ==> \valid_read(&w->links[j].r[0]+(0..8)); @/
   void link_valid(nc_ik_workspace *w, int j) {
   }
+  /@ requires rows_apart_in: \separated(out,w) && j < 16;
+     assigns \nothing;
+     ensures rows_apart_out: j >= 0 ==> \separated(&w->links[j].r[0]+(0..8),out); @/
+  void base_apart_of(nc_ik_workspace *w, int j, nc_motion_result *out) {
+  }
 */
 
 /* walk_direction's base from the cells walk_place ensures and the validity check_pair
@@ -4180,47 +4267,6 @@ static int walk_place(const nc_model *m, const double *start, const double *goal
      assigns \nothing;
      ensures widen_out: motion_direction(d,64); @/
   void direction_widen(double *d) {
-  }
-*/
-
-/* motion_direction and its cell-by-cell form vec_cells, either way, each in a context of its
- * own. check_pair carries the cell form from step to step: a fact on three named cells reads
- * back past a call's writes directly, the quantified form does not. */
-/*@ ghost
-  /@ requires open_in: motion_direction(d,64);
-     assigns \nothing;
-     ensures open_out: vec_cells(d,64); @/
-  void vec_open_64(double *d) {
-  }
-  /@ requires open_in: motion_direction(d,12.2);
-     assigns \nothing;
-     ensures open_out: vec_cells(d,12.2); @/
-  void vec_open_12(double *d) {
-  }
-  /@ requires open_in: motion_direction(d,4);
-     assigns \nothing;
-     ensures open_out: vec_cells(d,4); @/
-  void vec_open_4(double *d) {
-  }
-  /@ requires open_in: motion_direction(d,2);
-     assigns \nothing;
-     ensures open_out: vec_cells(d,2); @/
-  void vec_open_2(double *d) {
-  }
-  /@ requires fold_cells: vec_cells(d,64);
-     assigns \nothing;
-     ensures fold_whole: motion_direction(d,64); @/
-  void vec_fold_64(double *d) {
-  }
-  /@ requires fold_cells: vec_cells(d,12.2);
-     assigns \nothing;
-     ensures fold_whole: motion_direction(d,12.2); @/
-  void vec_fold_12(double *d) {
-  }
-  /@ requires fold_cells: vec_cells(d,4);
-     assigns \nothing;
-     ensures fold_whole: motion_direction(d,4); @/
-  void vec_fold_4(double *d) {
   }
 */
 
@@ -4460,11 +4506,13 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
               out->samples <= NC_MOTION_MAX_SAMPLES && \initialized(&out->contacts) &&
               \initialized(&out->release); */
         /*@ assert step_out_iter: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert step_c_iter: first == 1 ==> out->contacts < 4294967295u; */
         /*@ assert step_s_iter: walk_s_state(&walk); */
         /*@ ghost Iter: ; */
         if (!walk_place(m, start, goal, w, &walk, out) /*@ ghost (first, s0, c0, rel0, r, jn) */)
             return NC_MOTION_BLOCKED;
         /*@ assert step_out_place: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert step_c_place: first == 1 ==> out->contacts < 4294967295u; */
         /*@ assert step_s_place: walk_s_state(&walk); */
         /*@ assert step_walk_place: walk_phase(&walk) && walk.s < 1 &&
               (first == 1 ==> walk.contact == 0) && (first == 0 ==> walk_pair(&walk)); */
@@ -4512,11 +4560,16 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         base = walk.low.shape->link < 0 ? NULL : w->links[walk.low.shape->link].r;
         /*@ assert call_link_in: walk.low.shape->link < 16; */
         /*@ ghost link_valid(w, walk.low.shape->link); */
+        /*@ ghost base_apart_of(w, walk.low.shape->link, out); */
+        /*@ assert call_base_apart: \separated(base+(0..8),out); */
         /*@ assert call_base_in: base == \null || (walk_base_cells((double*)base) &&
               \valid_read(base+(0..8)) && \separated(base+(0..8),&__fc_errno)); */
         /*@ ghost base_valid((double*)base); */
         /*@ assert call_direction_base: walk_base((double*)base) &&
               \separated(base+(0..8),&walk); */
+        /*@ ghost base_open((double *)base); */
+        /*@ assert step_base_open: base_rows((double*)base) && \separated(base+(0..8),&walk) &&
+              \separated(base+(0..8),out); */
         /*@ assert call_gap_slots: motion_slot(&walk.low,&sum) && motion_slot(&walk.high,&sum) &&
               motion_slot(&walk.low,&radius) && motion_slot(&walk.high,&radius); */
         /*@ assert call_gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
@@ -4538,9 +4591,13 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         /*@ assert gap_ready: motion_ready(&walk.low) && motion_ready(&walk.high); */
         /*@ assert gap_slots: motion_slot(&walk.low,&sum) && motion_slot(&walk.high,&sum) &&
               motion_slot(&walk.low,&radius) && motion_slot(&walk.high,&radius); */
-        if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius) /*@ ghost ((nc_model*)m, jn, 1) */)
+        if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius)
+            /*@ ghost ((nc_model*)m, jn, 1, (double *)base) */)
             return NC_MOTION_BLOCKED;
         /*@ assert step_out_gap: walk_out_state(out,s0,c0,rel0,r); */
+        /*@ assert step_c_gap: first == 1 ==> out->contacts < 4294967295u; */
+        /*@ assert step_base_gap: base_rows((double*)base) && \separated(base+(0..8),&walk) &&
+              \separated(base+(0..8),out); */
         /*@ assert step_s_gap: walk_s_state(&walk); */
         /*@ assert joints_gap: joints_ready((nc_model*)m,jn); */
         /*@ assert step_walk_gap: walk_phase(&walk) && walk.s < 1 &&
@@ -4590,7 +4647,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             /*@ assert call_travel_12: \separated(&walk.pair,m) &&
                   \separated(&walk.pair,walk.pair.low) && \separated(&walk.pair,walk.pair.high) &&
                   \separated(&walk.pair,start+(0..15)) && \separated(&walk.pair,goal+(0..15)); */
-            walk_travel(m, start, goal, &walk, radius);
+            walk_travel(m, start, goal, &walk, radius) /*@ ghost ((double *)base) */;
             /*@ assert travel_shapes: motion_placed(&walk.low) && motion_placed(&walk.high) &&
                   motion_ready(&walk.low) && motion_ready(&walk.high); */
             /*@ assert travel_output: motion_output(&walk.low,&d[0]) &&
@@ -4598,11 +4655,14 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
                   motion_slot(&walk.high,&sum); */
             /*@ assert step_walk_travel: walk_phase(&walk) && walk.s < 1 && walk.contact == 0 &&
                   walk_pair(&walk); */
+            /*@ assert step_c_travel: out->contacts < 4294967295u; */
+            /*@ assert step_base_travel: base_rows((double*)base) && \separated(base+(0..8),&walk) &&
+                  \separated(base+(0..8),out); */
             /*@ assert step_vec_travel: vec_cells(&walk.direction[0],64) &&
                   vec_cells(&walk.fixed[0],12.2) && vec_cells(&d[0],2); */
             if (!(sum < -NC_MOTION_CLEARANCE)) {
                 /*@ ghost vec_fold_4(d); */
-                least_overlap(&walk.low, &walk.high, d, &sum);
+                least_overlap(&walk.low, &walk.high, d, &sum) /*@ ghost ((double *)base) */;
                 /*@ assert step_d_overlap: motion_direction(&d[0],4); */
                 /*@ ghost vec_open_4(d); */
                 /*@ assert again_shapes: motion_placed(&walk.low) && motion_placed(&walk.high) &&
@@ -4610,14 +4670,18 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
                 /*@ assert again_d: \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]); */
                 /*@ assert step_walk_overlap: walk_phase(&walk) && walk.s < 1 && walk.contact == 0 &&
                       walk_pair(&walk); */
+                /*@ assert step_c_overlap: out->contacts < 4294967295u; */
+                /*@ assert step_base_overlap: base_rows((double*)base) && \separated(base+(0..8),&walk) &&
+                      \separated(base+(0..8),out); */
                 /*@ assert step_vec_overlap: vec_cells(&walk.direction[0],64) &&
                       vec_cells(&walk.fixed[0],12.2) && vec_cells(&d[0],4); */
                 /* Measured again along the d it chose, so that the values used are the ones
                  * that pair_gap certifies. The inputs are those of the call that gave
                  * least_overlap its value, so the result is the same. The radius depends
                  * only on the shape, so it equals the first measurement. */
-                if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius) /*@ ghost (NULL, 0, 0) */ ||
-                    !walk_contact(&walk, base, d, sum, out))
+                if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius)
+                    /*@ ghost (NULL, 0, 0, (double *)base) */
+                    || !walk_contact(&walk, base, d, sum, out))
                     return NC_MOTION_BLOCKED;
                 /*@ ghost direction_widen(&walk.direction[0]); */
                 /*@ ghost vec_open_64(&walk.direction[0]); */
