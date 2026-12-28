@@ -167,12 +167,22 @@
 
 /*@ strategy sample_inputs:
       \tactic("Wp.unfold", \goal(g:P_budget_value_inputs((..))), \select(g), \children(sample_inputs)),
-      \tactic("Wp.split", \goal(g), \children(sample_default)),
+      \tactic("Wp.split", \goal(g), \children(sample_inputs_peel)),
+      sample_inputs_peel;
+*/
+/* In walk_place q is read through the low placement's writes, its world pose (12 cells) and
+ * allowance (2), which place_q_apart separates from q; only those are peeled, not the writes
+ * of nc_fk and sample_path below them. */
+/*@ strategy sample_inputs_peel:
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,12)[q]), \select(e), \children(sample_inputs_peel)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,2)[q]), \select(e), \children(sample_inputs_peel)),
       sample_default;
 */
 /*@ proof sample_inputs: placed_inputs; */
 /*@ strategy sample_placed:
       \tactic("Wp.unfold", \goal(g:P_sample_placement((..))), \select(g), \children(sample_placed)),
+      \tactic("Wp.unfold", \incontext(h:P_placed_compose_if((..))), \select(h), \children(sample_placed)),
+      \tactic("Wp.unfold", \incontext(h:P_placed_budget_if((..))), \select(h), \children(sample_placed)),
       \tactic("Wp.split", \goal(g), \children(sample_default)),
       sample_default;
 */
@@ -181,6 +191,9 @@
  * are cleared first: with them the provers miss the one the placement states. */
 /*@ strategy sample_placed_entry:
       \tactic("Wp.clear", \incontext(h:P_fk_trace_compose((..))), \select(h), \children(sample_placed_entry)),
+      \tactic("Wp.clear", \incontext(h:P_placed_compose_if((..))), \select(h), \children(sample_placed_entry)),
+      \tactic("Wp.unfold", \goal(g:P_placed_compose_if((..))), \select(g), \children(sample_placed_part)),
+      \tactic("Wp.unfold", \goal(g:P_placed_budget_if((..))), \select(g), \children(sample_placed_part)),
       sample_placed_part;
 */
 /*@ strategy sample_placed_part:
@@ -401,17 +414,27 @@
       \prover("alt-ergo","cvc5",5),
       \prover("alt-ergo","cvc5",30);
 */
-/*@ proof place_seg: step_high_model, step_high_fields, step_high_vertices; */
+/*@ proof place_seg: step_high_model, step_high_fields, step_high_vertices, step_end_model,
+    step_end_fields, step_end_vertices; */
+/* The leaves of walk_apart, with a longer try for a loaded machine. */
+/*@ strategy walk_apart_leaf:
+      \prover("alt-ergo","cvc5",5),
+      \prover("alt-ergo","cvc5",60),
+      sample_default;
+*/
 /*@ strategy walk_apart:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(walk_apart)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(walk_apart)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(walk_apart)),
       \tactic("Wp.lemma", \goal(P_motion_model_walk_apart(m,k)),
         \param("lemma","motion_model_walk_apart_cells"), \param("P1",m), \param("P2",k),
-        \children(sample_default)),
+        \children(walk_apart_leaf)),
       \tactic("Wp.split", \goal(g), \children(walk_apart)),
       \tactic("Wp.lemma", \goal(P_motion_shape_fields_walk_apart(s,k)),
         \param("lemma","motion_shape_fields_walk_apart_cells"), \param("P1",s), \param("P2",k),
-        \children(sample_default)),
-      \tactic("Wp.unfold", \goal(g:P_motion_shape_vertices_walk_apart((..))), \select(g), \children(sample_default)),
-      sample_default;
+        \children(walk_apart_leaf)),
+      \tactic("Wp.unfold", \goal(g:P_motion_shape_vertices_walk_apart((..))), \select(g), \children(walk_apart_leaf)),
+      walk_apart_leaf;
 */
 /*@ strategy links_walk_apart:
       \tactic("Wp.lemma", \goal(P_motion_links_walk_apart(w,k)),
@@ -428,7 +451,8 @@
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,2)[q]), \select(e), \children(walk_compose)),
       sample_default;
 */
-/*@ proof walk_compose: low_layout, step_high_pair, step_high, step_model, step_pair_shapes, step_shapes, sample_kept, sample_shapes_kept, sample_low_inputs, sample_high_inputs; */
+/*@ proof walk_compose: low_layout, step_high_pair, step_high, step_model, step_pair_shapes, step_shapes, sample_kept, sample_shapes_kept, sample_low_inputs, sample_high_inputs,
+    high_layout, high_shapes, high_path, step_end_pair, place_end_model, place_end_shapes, place_end_path; */
 /*@ strategy capture_equal:
       \tactic("Wp.unfold", \pattern(P_fk_trace_equal((..))), \children(capture_equal)),
       \tactic("Wp.unfold", \pattern(EqS1((..))), \children(capture_equal)),
@@ -553,7 +577,11 @@
 /*@ proof walk_path_at: sample_path_at; */
 /* The stores of nc_fk apart from the walk, the path and q, one region at a time. */
 /*@ strategy fk_apart:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(fk_apart)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(fk_apart)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(fk_apart)),
       \tactic("Wp.split", \goal(g), \children(fk_apart)),
+      \prover("alt-ergo","cvc5",30),
       sample_default;
 */
 /*@ proof fk_apart: iter_apart, iter_out_apart, fk_apart_walk, fk_apart_start, fk_apart_goal, fk_apart_q, fk_apart_s; */
@@ -582,6 +610,18 @@
       sample_default;
 */
 /*@ proof walk_fk: sample_q_kept, sample_ends_kept, sample_path_fk_kept; */
+/* The path cells across the two placements, which write only the walk's poses. */
+/*@ strategy path_seg:
+      \tactic("Wp.unfold", \incontext(h:P_motion_path_walk_apart((..))), \select(h), \children(path_seg)),
+      \tactic("Wp.unfold", \goal(g:P_motion_path_kept((..))), \select(g), \children(path_seg)),
+      place_seg_peel;
+*/
+/*@ proof path_seg: step_end_path, step_high_path; */
+/*@ strategy kept_whole:
+      \tactic("Wp.unfold", \goal(g:P_motion_inputs_kept((..))), \select(g), \children(walk_compose)),
+      walk_compose;
+*/
+/*@ proof kept_whole: place_end_kept, place_kept; */
 /*@ strategy walk_anchor_cells:
       \tactic("Wp.unfold", \incontext(h:P_motion_anchors((..))), \select(h), \children(sample_default)),
       sample_default;
@@ -606,6 +646,9 @@
 /*@ proof init_step: sample_fk_cells; */
 /* Initialization of the model, cell by cell, from before the loop through its havoc. */
 /*@ strategy init_kept:
+      \tactic("Wp.clear", \incontext(h:P_shape_apart((..))), \select(h), \children(init_kept)),
+      \tactic("Wp.clear", \incontext(h:P_shape_cells((..))), \select(h), \children(init_kept)),
+      \tactic("Wp.clear", \incontext(h:P_placed_shape_parts((..))), \select(h), \children(init_kept)),
       \tactic("Wp.unfold", \incontext(h:P_motion_model_cells((..))), \select(h), \children(init_kept)),
       \tactic("Wp.unfold", \incontext(h:P_motion_pose_cells((..))), \select(h), \children(init_kept)),
       \tactic("Wp.unfold", \incontext(h:P_motion_joint_cells((..))), \select(h), \children(init_kept)),
@@ -616,6 +659,8 @@
       \tactic("Wp.unfold", \goal(g:P_motion_joint_cells((..))), \select(g), \children(init_kept)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(init_kept)),
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(init_kept)),
+      \prover("alt-ergo","cvc5",5),
+      \prover("alt-ergo","cvc5",60),
       sample_default;
 */
 /*@ proof init_kept: sample_init_iter; */
@@ -629,7 +674,7 @@
         \children(sample_default)),
       sample_default;
 */
-/*@ proof init_lemma: pair_cells, sample_fk_ready; */
+/*@ proof init_lemma: pair_cells, sample_fk_ready, call_model_ready; */
 /*@ strategy init_pre:
       \tactic("Wp.unfold", \goal(g:P_motion_model_ready((..))), \select(g), \children(init_pre)),
       \tactic("Wp.split", \goal(g), \children(init_pre)),

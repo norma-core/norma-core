@@ -1,0 +1,241 @@
+diff -ru a/src/libraries/qed/logic.ml b/src/libraries/qed/logic.ml
+--- a/src/libraries/qed/logic.ml
++++ b/src/libraries/qed/logic.ml
+@@ -198,6 +198,8 @@
+   val add_var : pool -> var -> unit
+   val add_vars : pool -> Vars.t -> unit
+   val add_term : pool -> term -> unit
++  val fresh_hook : unit -> (var -> unit) option
++  val set_fresh_hook : (var -> unit) option -> unit
+ 
+   val fresh : pool -> ?basename:string -> tau -> var
+   val alpha : pool -> var -> var
+diff -ru a/src/libraries/qed/pool.ml b/src/libraries/qed/pool.ml
+--- a/src/libraries/qed/pool.ml
++++ b/src/libraries/qed/pool.ml
+@@ -88,9 +88,15 @@
+     let c = counter pool base in
+     let k = !c in incr c ; k
+ 
++  let hook : (var -> unit) option ref = ref None
++  let fresh_hook () = !hook
++  let set_fresh_hook h = hook := h
++
+   let fresh pool base tau =
+     let rank = next pool base in
+-    insert base rank tau
++    let x = insert base rank tau in
++    (match !hook with None -> () | Some f -> f x) ;
++    x
+ 
+   let alpha pool x = fresh pool x.vbase x.vtau
+ 
+diff -ru a/src/libraries/qed/pool.mli b/src/libraries/qed/pool.mli
+--- a/src/libraries/qed/pool.mli
++++ b/src/libraries/qed/pool.mli
+@@ -44,6 +44,9 @@
+   type pool
+   val create : ?copy:pool -> unit -> pool
+   val add : pool -> var -> unit
++  val fresh_hook : unit -> (var -> unit) option
++  val set_fresh_hook : (var -> unit) option -> unit
++  (** Called with every variable [fresh] or [alpha] returns, from any pool. *)
+   val fresh : pool -> string -> T.t -> var
+   val alpha : pool -> var -> var
+ 
+diff -ru a/src/libraries/qed/term.ml b/src/libraries/qed/term.ml
+--- a/src/libraries/qed/term.ml
++++ b/src/libraries/qed/term.ml
+@@ -105,6 +105,8 @@
+   let add_var pool x = POOL.add pool x
+   let add_vars pool xs = Vars.iter (POOL.add pool) xs
+   let add_term pool t = Vars.iter (POOL.add pool) t.vars
++  let fresh_hook = POOL.fresh_hook
++  let set_fresh_hook = POOL.set_fresh_hook
+ 
+   let fresh pool ?basename tau =
+     let base = match basename with
+diff -ru a/src/plugins/wp/Lang.ml b/src/plugins/wp/Lang.ml
+--- a/src/plugins/wp/Lang.ml
++++ b/src/plugins/wp/Lang.ml
+@@ -1004,6 +1004,32 @@
+   let gamma = match gamma with None -> { hyps=[] } | Some g -> g in
+   Context.bind cpool pool (Context.bind cgamma gamma f)
+ 
++let drawn_in ~vars f x =
++  let previous = F.fresh_hook () in
++  let hits = ref Vars.empty in
++  let hook y =
++    (match previous with None -> () | Some g -> g y) ;
++    if Vars.mem y vars then hits := Vars.add y !hits in
++  F.set_fresh_hook (Some hook) ;
++  let r =
++    try f x with exn -> F.set_fresh_hook previous ; raise exn in
++  F.set_fresh_hook previous ;
++  r , !hits
++
++let covering ?(goal="?") ~tactic ~pool ~vars f x =
++  F.add_vars pool vars ;
++  let r , hits = drawn_in ~vars (local ~pool f) x in
++  if Vars.is_empty hits then r else
++    begin
++      Vars.iter
++        (fun v ->
++           Wp_parameters.warning ~current:false
++             "WP-CAPTURE-ASSERT: tactic '%s' goal '%s' variable %a"
++             tactic goal F.pp_var v)
++        hits ;
++      raise Not_found
++    end
++
+ let sigma () = F.sigma ~pool:(Context.get cpool) ()
+ 
+ let alpha () =
+diff -ru a/src/plugins/wp/Lang.mli b/src/plugins/wp/Lang.mli
+--- a/src/plugins/wp/Lang.mli
++++ b/src/plugins/wp/Lang.mli
+@@ -255,6 +255,8 @@
+   val alpha : pool -> var -> var
+   val add_var : pool -> var -> unit
+   val add_vars : pool -> Vars.t -> unit
++  val fresh_hook : unit -> (var -> unit) option
++  val set_fresh_hook : (var -> unit) option -> unit
+ 
+   val tau_of_var : var -> tau
+ 
+@@ -653,6 +655,24 @@
+ 
+ val local : ?pool:pool -> ?vars:Vars.t -> ?gamma:gamma -> ('a -> 'b) -> 'a -> 'b
+ 
++(** [covering ~pool ~vars f x] adds [vars], the free variables of the
++    sequent a tactic is selected on, to the proof-tree [pool] and runs
++    [local ~pool f x]. The proof-tree pool is built from the root sequent
++    only, while each child sequent introduces its own variables from a
++    separate pool; without this, a fresh variable drawn by the tactic can
++    equal a free variable of the sequent and capture it. *)
++val covering :
++  ?goal:string -> tactic:string ->
++  pool:pool -> vars:Vars.t -> ('a -> 'b) -> 'a -> 'b
++(** Run-time check of the above: while [f] runs, every fresh variable drawn
++    from any pool is compared with [vars]. A hit means the fix is incomplete:
++    a warning tagged WP-CAPTURE-ASSERT is emitted and [Not_found] is raised,
++    so the tactic is refused. *)
++
++val drawn_in : vars:Vars.t -> ('a -> 'b) -> 'a -> 'b * Vars.t
++(** [drawn_in ~vars f x] runs [f x] and also returns the variables of [vars]
++    that were drawn as fresh variables meanwhile. *)
++
+ val freshvar : ?basename:string -> tau -> var
+ val freshen : var -> var
+ val assume : pred -> unit
+diff -ru a/src/plugins/wp/ProofEngine.ml b/src/plugins/wp/ProofEngine.ml
+--- a/src/plugins/wp/ProofEngine.ml
++++ b/src/plugins/wp/ProofEngine.ml
+@@ -509,7 +509,15 @@
+   let create tree ~anchor tactic process =
+     let axioms , sequent = Wpo.compute anchor.goal in
+     let vars = Conditions.vars_seq sequent in
+-    let dseqs = Lang.local ~vars process sequent in
++    (* Report-only check of the process phase: its pool is seeded with
++       [vars], so no fresh variable may equal one of them. *)
++    let dseqs , hits = Lang.drawn_in ~vars (Lang.local ~vars process) sequent in
++    Lang.F.Vars.iter
++      (fun v ->
++         Wp_parameters.warning ~current:false
++           "WP-CAPTURE-ASSERT (process): tactic '%s' goal '%s' variable %a"
++           tactic.ProofScript.header (Wpo.get_gid anchor.goal) Lang.F.pp_var v)
++      hits ;
+     let title = tactic.ProofScript.header in
+     let goals = List.map
+         (fun (part,s) -> part , mk_goal tree ~title ~part ~axioms s) dseqs
+diff -ru a/src/plugins/wp/ProofStrategy.ml b/src/plugins/wp/ProofStrategy.ml
+--- a/src/plugins/wp/ProofStrategy.ml
++++ b/src/plugins/wp/ProofStrategy.ml
+@@ -576,7 +576,10 @@
+             let goal = if t.lookup = [] then Some (snd sequent) else None in
+             let selection = select sigma ?goal t.select in
+             List.iter (configure tactic sigma) t.params ;
+-            match Lang.local ~pool (tactic#select console) selection with
++            let vars = Conditions.vars_seq sequent in
++            let goal = Wpo.get_gid (ProofEngine.goal node) in
++            match Lang.covering ~goal ~tactic:t.tactic.value ~pool ~vars
++                    (tactic#select console) selection with
+             | exception (Not_found | Exit) -> raise Not_found
+             | Not_applicable ->
+               raise Not_found
+diff -ru a/src/plugins/wp/ProverScript.ml b/src/plugins/wp/ProverScript.ml
+--- a/src/plugins/wp/ProverScript.ml
++++ b/src/plugins/wp/ProverScript.ml
+@@ -52,7 +52,10 @@
+   | Some(tactical,selection) ->
+     console#set_title "%s" tactical#title ;
+     let verdict =
+-      try Lang.local ~pool:console#pool (tactical#select console) selection
++      try
++        Lang.covering ~goal:(Wpo.get_gid goal) ~tactic:tactical#id
++          ~pool:console#pool ~vars:(Conditions.vars_seq sequent)
++          (tactical#select console) selection
+       with Not_found | Exit -> Not_applicable
+     in
+     begin
+diff -ru a/src/plugins/wp/ProverSearch.ml b/src/plugins/wp/ProverSearch.ml
+--- a/src/plugins/wp/ProverSearch.ml
++++ b/src/plugins/wp/ProverSearch.ml
+@@ -9,7 +9,7 @@
+ open Tactical
+ open Strategy
+ 
+-let configure (console : #Tactical.feedback) strategy =
++let configure (console : #Tactical.feedback) ~goal ~vars strategy =
+   let { tactical ; selection ; arguments } = strategy in
+   let verdict () =
+     try
+@@ -18,7 +18,11 @@
+       tactical#select console selection
+     with Not_found | Exit -> Not_applicable
+   in
+-  match Lang.local ~pool:console#pool verdict () with
++  match
++    try
++      Lang.covering ~goal ~tactic:tactical#id ~pool:console#pool ~vars verdict ()
++    with Not_found -> Not_applicable
++  with
+   | Applicable process when not console#has_error ->
+     let script = ProofScript.jtactic tactical selection in
+     Some (script , process)
+@@ -30,7 +34,10 @@
+     ~title:strategy.tactical#title in
+   try
+     let context = ProofEngine.node_context anchor in
+-    match WpContext.on_context context (configure console) strategy with
++    let wpo = ProofEngine.goal anchor in
++    let vars = Conditions.vars_seq (snd (Wpo.compute wpo)) in
++    let goal = Wpo.get_gid wpo in
++    match WpContext.on_context context (configure console ~goal ~vars) strategy with
+     | None -> None
+     | Some (script,process) ->
+       Some (ProofEngine.fork tree ~anchor script process)
+diff -ru a/src/plugins/wp/wpTacApi.ml b/src/plugins/wp/wpTacApi.ml
+--- a/src/plugins/wp/wpTacApi.ml
++++ b/src/plugins/wp/wpTacApi.ml
+@@ -373,9 +373,17 @@
+       let tree = ProofEngine.tree node in
+       let pool = ProofEngine.pool tree in
+       let ctxt = ProofEngine.tree_context tree in
+-      Lang.local ~pool
+-        (WpContext.on_context ctxt (self#select node pool))
+-        selection
++      let vars = Conditions.vars_seq (snd (Wpo.compute (ProofEngine.goal node))) in
++      try
++        Lang.covering ~goal:(Wpo.get_gid (ProofEngine.goal node))
++          ~tactic:tactic#id ~pool ~vars
++          (WpContext.on_context ctxt (self#select node pool))
++          selection
++      with Not_found ->
++        status <- Tactical.Not_applicable ;
++        anchor <- None ;
++        target <- Tactical.Empty ;
++        error <- Some "WP-CAPTURE-ASSERT: tactic refused"
+ 
+     method private commit tree node process =
+       try

@@ -3953,6 +3953,9 @@ nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
     ensures place_traced: \result == 1 ==>
         scene_placement{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_shape*)s,
             \at(*out,Post),\at((real)allowance[0],Post),\at((real)allowance[1],Post));
+    ensures place_links_kept: \forall integer k; 0 <= k < 16 &&
+        \separated(allowance+(0..1),&w->links[k]) && \at(\initialized(&w->links[k]),Pre) ==>
+        \initialized(&w->links[k]);
 */
 int nc_place_shape(const nc_model *m, const nc_shape *s, const double q[NC_IK_MAX_DOF],
                    const nc_ik_workspace *w, nc_pose *out, double allowance[2]) {
