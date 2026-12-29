@@ -339,9 +339,11 @@ impl St3215PortMeta {
                         }
                         motor_points.clear();
 
-                        // Cleanup calibration state and stop flag
+                        // Cleanup the stop flag and a failed or stopped run's status. The status
+                        // of a run that is finishing stays: its own freeze lands here, and the
+                        // result with its warnings must stay on the screen afterwards.
                         comm.clear_calibration_stop(&target_serial);
-                        comm.clear_auto_calibration(&target_serial);
+                        comm.clear_auto_calibration_after_freeze(&target_serial);
 
                         continue;
                     }

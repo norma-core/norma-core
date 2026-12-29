@@ -185,6 +185,29 @@ impl ST3215BusCommunicator {
         self.publish_inference_state_now();
     }
 
+    /// After a freeze: drops the status of a failed or stopped auto-calibration, and keeps
+    /// the one of a run that is in progress or done. The auto-calibration ends with a freeze
+    /// of its own, so clearing here would wipe "Calibration Complete" and the warnings (a
+    /// loose joint) a moment after they are set; they stay until the next reset or run.
+    pub fn clear_auto_calibration_after_freeze(&self, bus_serial: &str) {
+        use st3215_proto::auto_calibration_state::Status;
+        let keep = {
+            let state = self.state.read();
+            state
+                .state
+                .buses
+                .iter()
+                .find(|b| b.bus.as_ref().map(|b| b.serial_number.as_str()) == Some(bus_serial))
+                .and_then(|b| b.auto_calibration.as_ref())
+                .is_some_and(|c| {
+                    c.status == Status::InProgress as i32 || c.status == Status::Done as i32
+                })
+        };
+        if !keep {
+            self.clear_auto_calibration(bus_serial);
+        }
+    }
+
     pub fn clear_auto_calibration(&self, bus_serial: &str) {
         // Update InferenceState to set auto_calibration to None
         {
