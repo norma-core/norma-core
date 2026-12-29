@@ -278,6 +278,14 @@ const St3215BusCalibrationPage: React.FC = () => {
                     </span>
                   )}
                 </div>
+                {(calibrationState.warnings ?? []).map((warning) => (
+                  <div
+                    key={warning}
+                    className="mt-2 px-3 py-1 bg-accent-warning/10 border border-accent-warning-deep rounded text-accent-warning"
+                  >
+                    ⚠️ {warning}
+                  </div>
+                ))}
               </div>
             )}
           </div>

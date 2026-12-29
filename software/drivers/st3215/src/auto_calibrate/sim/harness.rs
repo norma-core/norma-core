@@ -93,10 +93,16 @@ pub struct Trial {
     /// This servo (index) gives no torque and draws no current for a duty of this sign
     /// (real leader, 2026-12-25: motor 4 never pushed towards larger positions).
     pub no_drive: Option<(usize, f64)>,
+    /// A loose joint: this motor (index) has this many steps of play between the servo and
+    /// the link (loose screws of the servo or of its horn, see `World::play_half`). The servo
+    /// then turns about that much further than the true range of the link.
+    pub loose: Option<(usize, f64)>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Outcome {
+    /// Warnings the run gave the user (it went on).
+    pub warnings: Vec<String>,
     pub pass: bool,
     pub reasons: Vec<String>,
     /// The run ended with the clean "too weak" error and nothing fell.
@@ -227,6 +233,9 @@ pub fn build_world(trial: &Trial) -> World {
         world.strength[1] = trial.shoulder_strength;
     }
     world.no_drive = trial.no_drive;
+    if let Some((j, steps)) = trial.loose {
+        world.play_half[j] = steps / 2.0 / TICKS_PER_RAD;
+    }
     for f in world.friction.iter_mut() {
         *f *= trial.friction_factor;
     }
@@ -440,6 +449,7 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
             }
         }
         let mut out = Outcome {
+            warnings: bus.warnings.lock().clone(),
             time_s,
             max_table_force: world.metrics.max_table_force,
             max_self_force: world.metrics.max_self_force,
@@ -483,6 +493,9 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
                         let (true_min, true_max) = world.true_arc(id as usize - 1);
                         let err = circular_diff(min as f64, true_min)
                             .max(circular_diff(max as f64, true_max));
+                        // A loose joint: the servo may stop anywhere inside the play.
+                        let play = world.play_half[id as usize - 1] * TICKS_PER_RAD;
+                        let err = (err - play).max(0.0);
                         out.max_error_ticks = out.max_error_ticks.max(err);
                         if std::env::var("SIM_VERBOSE").is_ok() {
                             println!(

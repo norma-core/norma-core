@@ -30,6 +30,12 @@ fn trial(seed: u64, profile: usize, start: Start, algo: Algo) -> Trial {
         real_servos: env_num("SIM_REAL_SERVOS", 0) == 1,
         shoulder_strength: env_num("SIM_SHOULDER_PCT", 100) as f64 / 100.0,
         no_drive: None,
+        loose: env_num("SIM_LOOSE_STEPS", 0).ne(&0).then(|| {
+            (
+                env_num("SIM_LOOSE_MOTOR", 4) as usize - 1,
+                env_num("SIM_LOOSE_STEPS", 0) as f64,
+            )
+        }),
     }
 }
 
@@ -544,7 +550,8 @@ fn elrobot_sim_any_pose_reports_a_stop_past_the_expected_place_as_a_longer_range
     // was raised, the stop gave 8 steps more, and the run ended with "Motor 4 too weak ...
     // it stalls 89 steps before its stop". A stop past the expected place is a longer
     // range, and must be reported as that, without pushing harder.
-    for (motor, steps) in [(3, 120.0), (1, 110.0)] {
+    // (Up to 160 steps past it is taken, with a warning: see the loose joint tests.)
+    for (motor, steps) in [(3, 200.0), (1, 190.0)] {
         let mut t = trial(80_005, FOLLOWER, Start::RandomResting, Algo::AnyPose);
         t.longer_range = Some((motor, steps));
         let o = run_trial(&t);
@@ -848,6 +855,141 @@ fn elrobot_sim_lying_flat_grid() {
                     times[times.len() / 2],
                     reasons
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn elrobot_sim_any_pose_goes_on_with_a_warning_when_a_joint_is_loose() {
+    // Real arms, 2026-12: loose screws of a servo or of its horn. The range of that motor
+    // grew from run to run (leader motor 4: 2318 -> 2362 steps, follower motor 2: 2139 ->
+    // 2182) until a run failed with "range is longer than expected". The play is not a
+    // reason to stop: the run goes on and the user is told which motor to look at.
+    for (motor, play) in [(1, 110.0), (3, 120.0), (0, 140.0), (4, 100.0)] {
+        for profile in [FOLLOWER, LEADER_7V_191] {
+            let mut t = trial(80_005, profile, Start::RandomResting, Algo::AnyPose);
+            t.loose = Some((motor, play));
+            let o = run_trial(&t);
+            assert!(
+                o.pass,
+                "motor {} profile {}: {:?}",
+                motor + 1,
+                profile,
+                o.reasons
+            );
+            let start = format!("Motor {}: range of", motor + 1);
+            assert!(
+                o.warnings.len() == 1 && o.warnings[0].starts_with(&start),
+                "motor {} profile {}: {:?}",
+                motor + 1,
+                profile,
+                o.warnings
+            );
+        }
+    }
+    // A stop that is simply further out than the model says (no play) is told the same way.
+    let mut t = trial(80_005, FOLLOWER, Start::RandomResting, Algo::AnyPose);
+    t.longer_range = Some((3, 120.0));
+    let o = assert_pass(t);
+    assert_eq!(o.warnings.len(), 1, "{:?}", o.warnings);
+}
+
+#[test]
+fn elrobot_sim_any_pose_gives_no_warning_for_a_tight_arm() {
+    // No play, and the play of a healthy arm (the real follower's ranges are up to 50 steps
+    // longer than the model's): nothing to tell the user.
+    let o = assert_pass(trial(80_005, FOLLOWER, Start::RandomResting, Algo::AnyPose));
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+    let mut t = trial(80_005, FOLLOWER, Start::RandomResting, Algo::AnyPose);
+    t.loose = Some((1, 50.0));
+    let o = assert_pass(t);
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+}
+
+#[test]
+fn elrobot_sim_any_pose_stops_when_a_joint_is_far_too_loose() {
+    // More than 160 steps (14 deg) too long is no calibration to save: a clean error that
+    // names the motor, and nothing falls.
+    for motor in [1, 3] {
+        let mut t = trial(80_005, FOLLOWER, Start::RandomResting, Algo::AnyPose);
+        t.loose = Some((motor, 220.0));
+        let o = run_trial(&t);
+        let error = o.error.clone().unwrap_or_default();
+        assert!(!o.pass && !o.fell, "{:?}", o.reasons);
+        assert!(
+            error.starts_with(&format!("Motor {}:", motor + 1)) && error.contains("longer than"),
+            "motor {}: {}",
+            motor + 1,
+            error
+        );
+    }
+}
+
+/// A loose joint (play between the servo and the link) on every motor in turn, for several
+/// amounts of play, both simulator models, follower and leader, random resting start poses:
+/// does the run pass, does the user get the warning, and what goes wrong when it fails?
+/// `cargo test -p st3215 --release elrobot_sim_loose_joint_grid -- --ignored --nocapture`
+/// (`SIM_TRIALS` start poses per row, default 8; `SIM_MODELS=0`, `1` or `0,1`).
+#[test]
+#[ignore]
+fn elrobot_sim_loose_joint_grid() {
+    init_log();
+    let seeds = env_num("SIM_TRIALS", 8);
+    let models = std::env::var("SIM_MODELS").unwrap_or_else(|_| "0,1".to_string());
+    println!("model  profile            motor play | runs pass warned | run s (med) | failures");
+    for model in [SimModel::Simple, SimModel::Check] {
+        if !models.contains(if model == SimModel::Simple { '0' } else { '1' }) {
+            continue;
+        }
+        for profile in [FOLLOWER, LEADER_7V_191] {
+            for motor in 0..7 {
+                for play in [0.0, 30.0, 60.0, 100.0, 140.0, 200.0] {
+                    if play == 0.0 && motor > 0 {
+                        continue;
+                    }
+                    let trials: Vec<Trial> = (0..seeds)
+                        .map(|i| {
+                            let mut t =
+                                trial(81_000 + i, profile, Start::RandomResting, Algo::AnyPose);
+                            t.model = model;
+                            t.loose = (play > 0.0).then_some((motor, play));
+                            t
+                        })
+                        .collect();
+                    let outs = run_trials(&trials);
+                    let mut times: Vec<f64> = outs.iter().map(|o| o.time_s).collect();
+                    times.sort_by(f64::total_cmp);
+                    let mut reasons: Vec<String> =
+                        outs.iter().flat_map(|o| o.reasons.clone()).collect();
+                    reasons.sort();
+                    let mut counted: Vec<(usize, String)> = Vec::new();
+                    for r in reasons {
+                        match counted.last_mut() {
+                            Some((n, last)) if *last == r => *n += 1,
+                            _ => counted.push((1, r)),
+                        }
+                    }
+                    let tag = format!("Motor {}: range", motor + 1);
+                    println!(
+                        "{:<6} {:<18} {:>5} {:>4.0} | {:>4} {:>4} {:>6} | {:>5.0} | {:?}",
+                        if model == SimModel::Simple {
+                            "simple"
+                        } else {
+                            "check"
+                        },
+                        supply_profiles()[profile].name,
+                        motor + 1,
+                        play,
+                        outs.len(),
+                        outs.iter().filter(|o| o.pass).count(),
+                        outs.iter()
+                            .filter(|o| o.warnings.iter().any(|w| w.starts_with(&tag)))
+                            .count(),
+                        times[times.len() / 2],
+                        counted
+                    );
+                }
             }
         }
     }

@@ -208,6 +208,8 @@ impl Check {
             if cfg.backlash {
                 backlash_half[i] = play.to_radians() / 2.0;
             }
+            // A loose joint (`World::play_half`) is play too, whatever the switch says.
+            backlash_half[i] += world.play_half[i];
             link_friction[i] *= spread(0.5, 1.5, 1.0);
         }
         let table_mu = spread(0.25, 0.6, 0.4);

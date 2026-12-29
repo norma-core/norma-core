@@ -25,6 +25,9 @@ pub trait CalibrationBus: Send + Sync {
         error_message: Option<&str>,
     );
 
+    /// Replace the warnings of the running calibration (shown next to its progress).
+    fn set_calibration_warnings(&self, bus_serial: &str, warnings: &[String]);
+
     /// Forget previously stored motor bounds of this bus.
     fn reset_bounds(&self, bus_serial: &str);
 
@@ -57,6 +60,10 @@ impl CalibrationBus for ST3215BusCommunicator {
             status,
             error_message,
         )
+    }
+
+    fn set_calibration_warnings(&self, bus_serial: &str, warnings: &[String]) {
+        ST3215BusCommunicator::set_calibration_warnings(self, bus_serial, warnings)
     }
 
     fn reset_bounds(&self, bus_serial: &str) {

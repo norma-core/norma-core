@@ -49,6 +49,7 @@ pub struct ST3215Calibrator {
     current_step: u32,
     total_steps: u32,
     active_motors: Vec<u8>,
+    warnings: Vec<String>,
 }
 
 impl ST3215Calibrator {
@@ -58,6 +59,8 @@ impl ST3215Calibrator {
         inference_rx: watch::Receiver<InferenceState>,
         stop_requested: Arc<AtomicBool>,
     ) -> Self {
+        // Warnings of an earlier calibration of this bus end here.
+        comm.set_calibration_warnings(&target_bus_serial, &[]);
         Self {
             target_bus_serial,
             comm,
@@ -68,7 +71,17 @@ impl ST3215Calibrator {
             current_step: 0,
             total_steps: 0,
             active_motors: Vec::new(),
+            warnings: Vec::new(),
         }
+    }
+
+    /// Something the user should look at, although the calibration goes on. Shown with the
+    /// calibration state until the next calibration starts.
+    pub fn add_warning(&mut self, warning: String) {
+        log::warn!("Calibration warning: {}", warning);
+        self.warnings.push(warning);
+        self.comm
+            .set_calibration_warnings(&self.target_bus_serial, &self.warnings);
     }
 
     pub fn set_active_motors(&mut self, motor_ids: Vec<u8>) {

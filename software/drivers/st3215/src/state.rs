@@ -10,6 +10,7 @@ use std::{collections::HashMap, sync::Arc};
 
 type MotorBounds = HashMap<String, HashMap<u32, (u32, u32, bool)>>;
 type CalibrationStops = HashMap<String, Arc<AtomicBool>>;
+type CalibrationWarnings = HashMap<String, Vec<String>>;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum CalibrationStatus {
@@ -34,6 +35,7 @@ pub struct ST3215BusCommunicator {
     state: Arc<parking_lot::RwLock<InferenceState>>,
     bounds: Arc<parking_lot::RwLock<MotorBounds>>,
     calibration_stops: Arc<parking_lot::RwLock<CalibrationStops>>,
+    calibration_warnings: Arc<parking_lot::RwLock<CalibrationWarnings>>,
     snapshot_gate: SnapshotGate,
 }
 
@@ -63,6 +65,7 @@ impl ST3215BusCommunicator {
             state: Arc::new(parking_lot::RwLock::new(InferenceState::default())),
             bounds: Arc::new(parking_lot::RwLock::new(HashMap::new())),
             calibration_stops: Arc::new(parking_lot::RwLock::new(HashMap::new())),
+            calibration_warnings: Arc::new(parking_lot::RwLock::new(HashMap::new())),
             snapshot_gate,
         })
     }
@@ -139,6 +142,12 @@ impl ST3215BusCommunicator {
                     total_steps,
                     current_phase: phase.to_string(),
                     error_message: error_message.unwrap_or("").to_string(),
+                    warnings: self
+                        .calibration_warnings
+                        .read()
+                        .get(bus_serial)
+                        .cloned()
+                        .unwrap_or_default(),
                 });
             } else {
                 warn!(
@@ -150,6 +159,29 @@ impl ST3215BusCommunicator {
         }
 
         // Publish updated InferenceState
+        self.publish_inference_state_now();
+    }
+
+    /// Replaces the warnings of the running calibration of this bus (an empty list when a
+    /// calibration starts). They are shown with the calibration state from then on.
+    pub fn set_calibration_warnings(&self, bus_serial: &str, warnings: &[String]) {
+        self.calibration_warnings
+            .write()
+            .insert(bus_serial.to_string(), warnings.to_vec());
+        {
+            let mut state = self.state.write();
+            let shown = state
+                .state
+                .buses
+                .iter_mut()
+                .find(|b| b.bus.as_ref().map(|b| b.serial_number.as_str()) == Some(bus_serial))
+                .and_then(|b| b.auto_calibration.as_mut());
+            match shown {
+                Some(calibration) => calibration.warnings = warnings.to_vec(),
+                None => return,
+            }
+            state.state.last_inference_queue_ptr = self.get_last_inference_id_bytes();
+        }
         self.publish_inference_state_now();
     }
 

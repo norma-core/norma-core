@@ -94,6 +94,9 @@ message AutoCalibrationState {
     uint32 total_steps   = 3;
     string current_phase = 4;
     string error_message = 5;
+    // Things the user should look at although the calibration went on (for example a range
+    // that is longer than expected: loose screws). Kept until the next calibration starts.
+    repeated string warnings = 6;
 }
 
 message InferenceState {

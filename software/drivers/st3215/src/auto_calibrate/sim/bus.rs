@@ -61,6 +61,8 @@ pub struct SimBus {
     stop: AtomicBool,
     /// Last published calibration status and error text.
     pub outcome: Mutex<Option<(CalibrationStatus, String)>>,
+    /// Warnings of the run, as the UI would show them.
+    pub warnings: Mutex<Vec<String>>,
     /// Reads of this motor (id) after its first one time out until this (virtual) time, see
     /// `fail_read`; the count of its reads so far.
     failing: Mutex<Option<(u32, f64, u32)>>,
@@ -112,6 +114,7 @@ impl SimBus {
             start: Instant::now(),
             stop: AtomicBool::new(false),
             outcome: Mutex::new(None),
+            warnings: Mutex::new(Vec::new()),
             failing: Mutex::new(None),
         });
         (bus, rx)
@@ -293,7 +296,15 @@ impl CalibrationBus for SimBus {
             total_steps,
             current_phase: phase.to_string(),
             error_message: error_message.unwrap_or("").to_string(),
+            warnings: self.warnings.lock().clone(),
         });
+    }
+
+    fn set_calibration_warnings(&self, _bus_serial: &str, warnings: &[String]) {
+        *self.warnings.lock() = warnings.to_vec();
+        if let Some(shown) = self.state.lock().buses[0].auto_calibration.as_mut() {
+            shown.warnings = warnings.to_vec();
+        }
     }
 
     fn reset_bounds(&self, _bus_serial: &str) {}

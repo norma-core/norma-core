@@ -23,6 +23,11 @@
 //!   through forward kinematics, gearbox Coulomb friction, rotor inertia;
 //! - the table plane and self collision with capsules (`elrobot_model.rs`);
 //! - supply profiles: follower 12 V 1:345, leader 7 V / 5 V with 1:191 / 1:147.
+//! - on request (`Trial::loose`) one loose joint: play between the servo and the link, as
+//!   loose screws of a servo or of its horn give. Inside the play the servo runs without
+//!   load and the link moves on its own, without gearbox friction; the encoder is on the
+//!   servo side, so the measured range is about the play longer than the true one. (The
+//!   check model adds the same play to its gear backlash.)
 //!
 //! Not modelled: joint coupling (each joint is integrated on its own with a
 //! pose-dependent inertia), gear backlash and elasticity, cables, contact

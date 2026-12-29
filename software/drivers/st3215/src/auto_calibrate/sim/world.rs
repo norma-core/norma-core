@@ -317,6 +317,16 @@ pub struct World {
     /// A servo (index) whose motor gets no drive for a duty of this sign (a dead half of its
     /// bridge): the duty register shows the command, the motor gives no torque and no current.
     pub no_drive: Option<(usize, f64)>,
+    /// A loose joint (screws of the servo or of its horn): half of the play between the servo
+    /// and the link (rad, 0 = tight). The encoder is on the servo side, the stops on the link.
+    /// The check model adds it to its gear backlash. The simple model keeps `play`, the angle
+    /// of the servo ahead of the link, `play_rate`, its rate, and `play_free`: the servo is
+    /// inside the play and its torque does not reach the link. At a stop the servo reads
+    /// `play_half` further than the link.
+    pub play_half: [f64; JOINTS],
+    pub(super) play: [f64; JOINTS],
+    pub(super) play_rate: [f64; JOINTS],
+    pub(super) play_free: [bool; JOINTS],
     /// Largest contact force (N) of the last physics step.
     pub(super) last_contact: f64,
     /// Contact force (N) of the resting arm before the run started.
@@ -354,6 +364,10 @@ impl World {
             full_duty_error: FULL_DUTY_ERROR_AT_P16,
             strength: [1.0; JOINTS],
             no_drive: None,
+            play_half: [0.0; JOINTS],
+            play: [0.0; JOINTS],
+            play_rate: [0.0; JOINTS],
+            play_free: [false; JOINTS],
             last_contact: 0.0,
             rest_contact: 0.0,
             detailed: false,
@@ -373,7 +387,7 @@ impl World {
         let angle = if self.detailed {
             self.theta[i]
         } else {
-            self.q[i]
+            self.q[i] + self.play[i]
         };
         (self.servos[i].horn + jd.enc_dir * (angle - jd.lower) * TICKS_PER_RAD)
             .rem_euclid(TICKS_PER_REV)
@@ -571,9 +585,10 @@ impl World {
         // Servos.
         for i in 0..JOINTS {
             let displayed = self.displayed(i);
-            let enc_speed = self.model.joints[i].enc_dir * self.qd[i]; // rad/s in encoder direction
+            // rad/s in encoder direction
+            let enc_speed = self.model.joints[i].enc_dir * (self.qd[i] + self.play_rate[i]);
             let (stall, no_load) = (self.profile.stall_torque, self.profile.no_load_speed);
-            tau[i] += self.servo_step(
+            let motor = self.servo_step(
                 i,
                 displayed,
                 enc_speed,
@@ -582,13 +597,37 @@ impl World {
                 no_load,
                 0.0,
             );
+            // A loose joint. Inside the play the servo runs without load (speed = duty times
+            // no-load speed, standing still with its torque off) and the link moves on its
+            // own, without the friction of the gearbox. On a flank they move together.
+            let half = self.play_half[i];
+            self.play_free[i] = false;
+            if half > 0.0 {
+                let free_speed = self.model.joints[i].enc_dir * self.servos[i].duty * no_load;
+                let closing = free_speed - self.qd[i];
+                let play = (self.play[i] + closing * dt).clamp(-half, half);
+                self.play_rate[i] = (play - self.play[i]) / dt;
+                self.play[i] = play;
+                let on_flank =
+                    (play >= half && closing >= 0.0) || (play <= -half && closing <= 0.0);
+                if !on_flank {
+                    self.play_free[i] = true;
+                    continue;
+                }
+            }
+            tau[i] += motor;
         }
 
         // Integrate with Coulomb friction (never reverses the motion within a step).
         for i in 0..JOINTS {
             let v_free = self.qd[i] + dt * tau[i] / inertia[i];
             let needed = -v_free * inertia[i] / dt;
-            let fr = needed.clamp(-self.friction[i], self.friction[i]);
+            let friction = if self.play_free[i] {
+                0.0
+            } else {
+                self.friction[i]
+            };
+            let fr = needed.clamp(-friction, friction);
             self.qd[i] = v_free + dt * fr / inertia[i];
             self.q[i] += dt * self.qd[i];
         }
@@ -718,7 +757,7 @@ impl World {
         let rate = if self.detailed {
             self.thetad[i]
         } else {
-            self.qd[i]
+            self.qd[i] + self.play_rate[i]
         };
         let enc_speed = self.model.joints[i].enc_dir * rate * TICKS_PER_RAD;
         let pos_noise = self.rng.range(-0.7, 0.7);

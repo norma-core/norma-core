@@ -2268,6 +2268,9 @@ export namespace st3215 {
 
         /** AutoCalibrationState errorMessage */
         errorMessage?: (string|null);
+
+        /** AutoCalibrationState warnings */
+        warnings?: (string[]|null);
     }
 
     /** Represents an AutoCalibrationState. */
@@ -2293,6 +2296,9 @@ export namespace st3215 {
 
         /** AutoCalibrationState errorMessage. */
         public errorMessage: string;
+
+        /** AutoCalibrationState warnings. */
+        public warnings: string[];
 
         /**
          * Creates a new AutoCalibrationState instance using the specified properties.
