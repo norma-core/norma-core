@@ -775,6 +775,7 @@ class AutoCalibrationState:
     total_steps: int = 0
     current_phase: typing.Optional[bytes] = None
     error_message: typing.Optional[bytes] = None
+    warnings: typing.Optional[list[typing.Optional[bytes]]] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -792,6 +793,13 @@ class AutoCalibrationState:
             bytes_len = len(self.error_message)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
             res += 1 + bytes_len_size + bytes_len
+        if self.warnings:
+            for v in self.warnings:
+                res += 1
+                if v is not None:
+                    res += (((len(v) | 1).bit_length() + 6) // 7) + len(v)
+                else:
+                    res += 1
         return res
 
     def encode(self) -> bytes:
@@ -814,6 +822,12 @@ class AutoCalibrationState:
             target.append_bytes(b'"', self.current_phase.encode('utf-8'))
         if self.error_message is not None and len(self.error_message) > 0:
             target.append_bytes(b'*', self.error_message.encode('utf-8'))
+        if self.warnings:
+            for v in self.warnings:
+                if v is not None:
+                    target.append_bytes(b'2', v.encode('utf-8'))
+                else:
+                    target.append_bytes_size_with_tag(b'2', 0)
 
 
 class AutoCalibrationStateReader:
@@ -823,6 +837,7 @@ class AutoCalibrationStateReader:
         self._total_steps: int = 0
         self._current_phase: typing.Optional[str] = None
         self._error_message: typing.Optional[str] = None
+        self._warnings: typing.Optional[list[str]] = None
 
         if not src:
             return
@@ -852,6 +867,12 @@ class AutoCalibrationStateReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._error_message = result.value.tobytes().decode('utf-8')
+                case 6:
+                    result =  self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    if self._warnings is None:
+                        self._warnings = []
+                    self._warnings.append(result.value.tobytes().decode('utf-8'))
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -869,6 +890,9 @@ class AutoCalibrationStateReader:
 
     def get_error_message(self) -> str:
         return self._error_message if self._error_message is not None else ''
+
+    def get_warnings(self) -> list[str]:
+        return self._warnings if self._warnings is not None else []
 
 
 @dataclasses.dataclass
