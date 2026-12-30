@@ -245,16 +245,6 @@ const SETTLED_MOVES: u32 = 1;
 /// this many steps or more per round, the stand-up goes on, up to this many rounds.
 const SHOULDER_CREEP: i64 = 60;
 const STAND_UP_ROUNDS_MAX: usize = 14;
-/// In a later `raise` of the same stand-up (follower), the first step goes as far as the sine
-/// of the joint's last fit puts the balance point (at least 5 deg), not the full 20 deg.
-///
-/// A reading just above the threshold made the joint take its full first step (233 steps),
-/// which overshot and unbalanced the other two joints: in later rounds on the real follower
-/// (23 runs, 2026-12-09) many moves were 230-255 steps. In the simulator (1000 runs) this
-/// took the follower's stand-up from a median of 69 s to 57 s (rest pose: 55 to 42 s) with
-/// no other change in the results. Turning motor 3/4 back with each shoulder step, so the
-/// part above keeps its direction, did not help there (median 68-72 s).
-const SIZED_FIRST_STEP: bool = true;
 /// Planned poses must keep this distance (m) from the table and from the arm itself.
 const PLAN_CLEARANCE: f64 = 0.012;
 /// Plumb line of the forearm (see `plumb_fit`): a sample counts while motor 4 moves at this
@@ -337,10 +327,6 @@ const LEADER_OUTWARD: f64 = 75.0;
 /// the play and the give of the neighbours), and further than it can press into the table
 /// with its probe torque limit.
 const LIFT_OFF: f64 = 25.0;
-
-/// A joint that cannot get back from a free lift-off with its probe torque is taken back to
-/// where it stood with its holding torque (see `raise`).
-const TAKE_BACK_LIFT_OFF: bool = true;
 
 /// The RegWrite packet that sets motor `id`'s EEPROM Offset to `offset`.
 fn offset_packet(id: u8, offset: i64) -> ST3215Request {
@@ -824,7 +810,7 @@ struct AnyPose<'a> {
     /// Moves the last `raise` made besides its wiggles (see `SETTLED_MOVES`).
     raise_moves: u32,
     /// Gravity amplitude (load units) of the part above each joint, from the last sine fit of
-    /// this stand-up: sizes the first step of the next `raise` (see `SIZED_FIRST_STEP`).
+    /// this stand-up: sizes the first step of the next `raise`.
     known_amplitude: [f64; JOINTS],
 }
 
@@ -2459,7 +2445,7 @@ impl AnyPose<'_> {
                 } else {
                     (m.minus_ok, m.plus_ok)
                 };
-                if TAKE_BACK_LIFT_OFF && !self.leader && onward_ok && !back_ok {
+                if !self.leader && onward_ok && !back_ok {
                     info!(
                         "Motor {}: cannot go back from the lift-off {:+} with its probe torque; back to {} with the holding torque",
                         j + 1, side, from
@@ -2689,13 +2675,17 @@ impl AnyPose<'_> {
             }
             // Sine fit: g(u) = A * sin((u_top - u) / TICKS_PER_RAD).
             let mut step = first_step;
-            if SIZED_FIRST_STEP
-                && !self.leader
-                && prev.is_none()
-                && self.known_amplitude[j] > g.abs()
-            {
-                // A reading just above the threshold means the balance point is close: go as
-                // far as the sine of the last fit puts it, not a full first step.
+            if !self.leader && prev.is_none() && self.known_amplitude[j] > g.abs() {
+                // A later `raise` of the same stand-up (follower). A reading just above the
+                // threshold means the balance point is close: go as far as the sine of the
+                // joint's last fit puts it (at least 5 deg), not the full 20 deg.
+                // The full first step (233 steps) overshot and unbalanced the other two
+                // joints: in later rounds on the real follower (23 runs, 2026-12-09) many
+                // moves were 230-255 steps. In the simulator (1000 runs) the sized step took
+                // the follower's stand-up from a median of 69 s to 57 s (rest pose: 55 to
+                // 42 s) with no other change in the results. Turning motor 3/4 back with each
+                // shoulder step, so the part above keeps its direction, did not help there
+                // (median 68-72 s).
                 step = (g.abs() / self.known_amplitude[j]).asin();
             }
             if let Some((u0, g0)) = prev {
