@@ -70,12 +70,13 @@
 //! with the "too weak" error.
 //!
 //! Every measured range is compared with the span expected from the URDF
-//! limits. A short range is never accepted: the torque limit is raised once,
-//! and if the joint still cannot finish, the run ends with an error. The same
-//! goes for a motor that gives way during a measurement and an arm that cannot
-//! be balanced. A range that is a little too long (up to `LOOSE_SPAN_TOLERANCE`
-//! steps over the span) is saved, and the user gets a warning that the joint
-//! may be loose; longer than that ends the run with an error.
+//! limits. For a short range the torque limit is raised once first. A range
+//! that is then still a little too short, or one that is a little too long
+//! (up to `LOOSE_SPAN_TOLERANCE` steps off the span), is saved, and the user
+//! gets a warning: something may stop the joint before its end, or the joint
+//! may be loose. Further off than that ends the run with an error. So does a
+//! motor that gives way during a measurement and an arm that cannot be
+//! balanced.
 //!
 //! The EEPROM Offset is written only when a position would come too close to
 //! the edge of the 0..4095 window of the servo (typically 5-8 writes per run
@@ -145,6 +146,11 @@ const GRIPPER_SPAN_TOLERANCE: f64 = 200.0;
 /// arms, 2026-12: a leader's motor 4 crept 2318 -> 2362 steps over 30 runs, a follower's motor
 /// 2 2139 -> 2182 (its URDF span is 2100). Longer than this is still an
 /// error: a wrong joint or a broken stop must not be saved as a calibration.
+///
+/// The same margin goes for a range that is shorter than the span, after the torque limit was
+/// raised for it: up to this many steps short is calibrated with a warning (something stops
+/// the joint a little before its end), shorter is an error (a real leader, 2026-12-31: the
+/// base turned 1656 steps of 2022 with something in its way).
 const LOOSE_SPAN_TOLERANCE: f64 = 160.0;
 /// The wrist pitch stops are looked at a second time (see `recheck_wrist_pitch`) only when
 /// the first range came out more than this many steps (2.6 deg) short of the model's.
@@ -467,8 +473,8 @@ fn span_tolerance(j: usize) -> f64 {
     }
 }
 
-/// How much longer than its URDF span a measured range of joint `j` may be and still be
-/// calibrated (steps). Between `span_tolerance` and this the user gets a warning.
+/// How much longer or shorter than its URDF span a measured range of joint `j` may be and
+/// still be calibrated (steps). Between `span_tolerance` and this the user gets a warning.
 fn long_span_tolerance(j: usize) -> f64 {
     span_tolerance(j).max(LOOSE_SPAN_TOLERANCE)
 }
@@ -477,7 +483,8 @@ fn long_span_tolerance(j: usize) -> f64 {
 /// (follower or leader; steps): `Ok(true)` = fits, `Ok(false)` = too short, `Err` = too long.
 /// The span of the other arm does not count: a follower gripper that stops 180 steps short
 /// has the range of a leader trigger, and is blocked all the same. A range that is longer
-/// than the tolerance but within `long_span_tolerance` fits too (see `long_range_warning`).
+/// than the tolerance but within `long_span_tolerance` fits too (see `range_warning`).
+/// "Too short" is not the end either: see `short_span_passes`.
 fn span_fits(j: usize, span: i64, expected: f64) -> CalResult<bool> {
     let excess = span as f64 - expected;
     if excess > long_span_tolerance(j) {
@@ -494,20 +501,52 @@ fn span_fits(j: usize, span: i64, expected: f64) -> CalResult<bool> {
     Ok(excess >= -span_tolerance(j))
 }
 
-/// The warning for a range of joint `j` that is accepted although it is longer than the
-/// tolerance, `None` for a range inside the tolerance.
-fn long_range_warning(j: usize, span: i64, expected: f64) -> Option<String> {
+/// True for a range of joint `j` that is shorter than the tolerance allows but may be saved
+/// all the same, with a warning, once more torque did not make it longer.
+fn short_span_passes(j: usize, span: i64, expected: f64) -> bool {
+    expected - span as f64 <= long_span_tolerance(j)
+}
+
+/// The error for a range of joint `j` that is too short to be saved.
+fn short_range_error(j: usize, span: i64, expected: f64) -> String {
+    format!(
+        "Motor {}: range of {} steps is {:.0} shorter than expected ({:.0}, at most {:.0} less), even with \
+         more torque. Something stops this joint before its end: check for a cable or an object in its \
+         way and that the joint turns freely by hand over its whole range, then calibrate again",
+        j + 1,
+        span,
+        expected - span as f64,
+        expected,
+        long_span_tolerance(j)
+    )
+}
+
+/// The warning for a range of joint `j` that is accepted although it is longer or shorter
+/// than the tolerance, `None` for a range inside the tolerance.
+fn range_warning(j: usize, span: i64, expected: f64) -> Option<String> {
     let excess = span as f64 - expected;
-    (excess > span_tolerance(j)).then(|| {
-        format!(
+    if excess > span_tolerance(j) {
+        Some(format!(
             "Motor {}: range of {} steps is {:.0} longer than expected ({:.0}). The calibration goes on, but \
              this joint may be loose: check the screws of the servo and of its horn, then calibrate again",
             j + 1,
             span,
             excess,
             expected
-        )
-    })
+        ))
+    } else if excess < -span_tolerance(j) {
+        Some(format!(
+            "Motor {}: range of {} steps is {:.0} shorter than expected ({:.0}). The calibration goes on, but \
+             something may stop this joint before its end: check for a cable or an object in its way and \
+             that the joint turns freely by hand over its whole range, then calibrate again",
+            j + 1,
+            span,
+            -excess,
+            expected
+        ))
+    } else {
+        None
+    }
 }
 
 /// Judges one window of `(time, position, load in sweep direction)` samples. `limit` is the
@@ -762,8 +801,8 @@ struct AnyPose<'a> {
     hold: [f64; JOINTS],
     limit_cap: f64,
     offset_writes: u32,
-    /// Joints whose long range the user has been warned about (see `long_range_warning`).
-    long_range: [bool; JOINTS],
+    /// Joints whose long or short range the user has been warned about (see `range_warning`).
+    range_warned: [bool; JOINTS],
     /// Supply voltage (V) and the estimated stall torque of a leader motor (N*m).
     supply: f64,
     stall_estimate: Option<f64>,
@@ -896,7 +935,7 @@ pub(super) async fn run_any_pose_calibration(
         hold: FOLLOWER_HOLD_LIMITS,
         limit_cap: FOLLOWER_LIMIT_CAP,
         offset_writes: 0,
-        long_range: [false; JOINTS],
+        range_warned: [false; JOINTS],
         supply: 0.0,
         stall_estimate: None,
         leader: false,
@@ -939,7 +978,11 @@ pub(super) async fn run_any_pose_calibration(
         } else if !stopped && run.j.iter().any(|m| m.torque_on) {
             // The user must know that the arm is not at rest: it stands and its motors are on.
             if let Err(e) = result {
-                result = Err(format!("{}. The motors still hold the arm (torque is on)", e).into());
+                let e = e.to_string();
+                let stop = if e.ends_with('?') { "" } else { "." };
+                result = Err(
+                    format!("{}{} The motors still hold the arm (torque is on)", e, stop).into(),
+                );
             }
         }
     }
@@ -1159,10 +1202,10 @@ impl AnyPose<'_> {
             u.rem_euclid(4096)
         );
         if let (Some(min), Some(max), false) =
-            (self.j[j].u_min, self.j[j].u_max, self.long_range[j])
+            (self.j[j].u_min, self.j[j].u_max, self.range_warned[j])
         {
-            if let Some(warning) = long_range_warning(j, max - min, self.model.span_ticks(j)) {
-                self.long_range[j] = true;
+            if let Some(warning) = range_warning(j, max - min, self.model.span_ticks(j)) {
+                self.range_warned[j] = true;
                 self.cal.add_warning(warning);
             }
         }
@@ -2787,6 +2830,8 @@ impl AnyPose<'_> {
     /// Full sweep to both stops for a joint that is free where the arm is now.
     async fn calibrate_free(&mut self, j: usize) -> CalResult<()> {
         let cap = self.model.span_ticks(j) as i64 + 300;
+        let expected = self.model.span_ticks(j);
+        let mut last = (0, 0);
         for attempt in 0..2 {
             let (hit_a, a) = self.sweep(j, -1, cap, Coupling::None).await?;
             let (hit_b, b) = self.sweep(j, 1, cap, Coupling::None).await?;
@@ -2804,15 +2849,20 @@ impl AnyPose<'_> {
                 b - a,
                 attempt + 1
             );
+            last = (a, b);
             if !self.raise_limit(j) {
                 break;
             }
         }
-        Err(format!(
-            "Motor {}: range is shorter than expected even with more torque; something blocks the joint",
-            j + 1
-        )
-        .into())
+        // Still short with more torque. A little short is saved, with a warning for the user
+        // (`set_stop` adds it); more than that is an error.
+        let (a, b) = last;
+        if short_span_passes(j, b - a, expected) {
+            self.set_stop(j, -1, a);
+            self.set_stop(j, 1, b);
+            return Ok(());
+        }
+        Err(short_range_error(j, b - a, expected).into())
     }
 
     /// Goes for a stop whose position is already predicted (other stop + expected span).
@@ -2834,6 +2884,8 @@ impl AnyPose<'_> {
         let tolerance = span_tolerance(j) as i64;
         // A stop this far past the predicted place is still taken (with a warning).
         let long = long_span_tolerance(j) as i64;
+        // A stop found short of the predicted place: (position, steps short).
+        let mut short_stop = None;
         for _ in 0..2 {
             let travel = ((expected - self.j[j].u) * dir).max(0) + long + 60;
             self.slow_at = Some(expected);
@@ -2879,8 +2931,17 @@ impl AnyPose<'_> {
                 j + 1,
                 -past
             );
+            short_stop = hit.then_some((u, -past));
             if self.overloaded.is_some() || !self.raise_limit(j) {
                 break;
+            }
+        }
+        // Still short with more torque, and every holder is fine. A little short is saved,
+        // with a warning for the user (`set_stop` adds it); more than that is an error.
+        if let (Some((u, short)), None) = (short_stop, self.overloaded) {
+            if short <= long {
+                self.set_stop(j, dir, u);
+                return Ok(());
             }
         }
         let u = self.j[j].u;
@@ -3096,13 +3157,9 @@ impl AnyPose<'_> {
             let (Some(min), Some(max)) = (self.j[j].u_min, self.j[j].u_max) else {
                 return Err(format!("Motor {}: range not complete", j + 1).into());
             };
-            if !self.check_span(j, max - min)? {
-                return Err(format!(
-                    "Motor {}: range {} is shorter than expected",
-                    j + 1,
-                    max - min
-                )
-                .into());
+            let expected = self.model.span_ticks(j);
+            if !self.check_span(j, max - min)? && !short_span_passes(j, max - min, expected) {
+                return Err(short_range_error(j, max - min, expected).into());
             }
             arcs.push((
                 j as u8 + 1,
@@ -4314,7 +4371,7 @@ mod tests {
         assert!(!span_fits(J8, 1436 - 201, gripper).unwrap());
         let shoulder = follower.span_ticks(J1);
         assert!(span_fits(J1, shoulder.round() as i64 + 80, shoulder).unwrap());
-        assert!(long_range_warning(J1, shoulder.round() as i64 + 80, shoulder).is_none());
+        assert!(range_warning(J1, shoulder.round() as i64 + 80, shoulder).is_none());
     }
 
     /// A range 80 to 160 steps longer than the model's is what a loose joint gives (real
@@ -4327,7 +4384,7 @@ mod tests {
         let span = shoulder.round() as i64;
         for longer in [82, 120, 159] {
             assert!(span_fits(J2, span + longer, shoulder).unwrap());
-            let warning = long_range_warning(J2, span + longer, shoulder).unwrap();
+            let warning = range_warning(J2, span + longer, shoulder).unwrap();
             assert!(
                 warning.starts_with("Motor 2: range of") && warning.contains("screws"),
                 "{}",
@@ -4335,12 +4392,46 @@ mod tests {
             );
         }
         assert!(span_fits(J2, span + 162, shoulder).is_err());
-        // Too short is not a loose joint.
-        assert!(!span_fits(J2, span - 82, shoulder).unwrap());
-        assert!(long_range_warning(J2, span - 82, shoulder).is_none());
         let gripper = follower.span_ticks(J8);
-        assert!(long_range_warning(J8, 1568, gripper).is_none());
+        assert!(range_warning(J8, 1568, gripper).is_none());
         assert!(span_fits(J8, 1436 + 201, gripper).is_err());
+    }
+
+    /// The same margins on the short side: up to 80 steps short fits, 80 to 160 steps short
+    /// is saved with a warning that says what to check, shorter is an error with the numbers
+    /// (a real leader, 2026-12-31: the base turned 1656 steps of 2022).
+    #[test]
+    fn a_range_a_little_too_short_passes_with_a_warning() {
+        let follower = ArmModel::new(ArmVariant::Follower);
+        let shoulder = follower.span_ticks(J2);
+        let span = shoulder.round() as i64;
+        assert!(span_fits(J2, span - 79, shoulder).unwrap());
+        assert!(range_warning(J2, span - 79, shoulder).is_none());
+        for shorter in [82, 120, 159] {
+            // "Too short" for the sweeps, so the torque limit is raised first.
+            assert!(!span_fits(J2, span - shorter, shoulder).unwrap());
+            assert!(short_span_passes(J2, span - shorter, shoulder));
+            let warning = range_warning(J2, span - shorter, shoulder).unwrap();
+            assert!(
+                warning.contains(&format!("is {} shorter than expected", shorter))
+                    && warning.contains("cable")
+                    && !warning.contains("screws"),
+                "{}",
+                warning
+            );
+        }
+        assert!(!short_span_passes(J2, span - 162, shoulder));
+        let base = ArmModel::new(ArmVariant::Leader).span_ticks(J1);
+        let error = short_range_error(J1, 1656, base);
+        assert!(
+            error.starts_with("Motor 1: range of 1656 steps is") && error.contains("cable"),
+            "{}",
+            error
+        );
+        // The gripper keeps its own limit: no warning zone on either side.
+        let gripper = follower.span_ticks(J8);
+        assert!(range_warning(J8, 1436 - 199, gripper).is_none());
+        assert!(!short_span_passes(J8, 1436 - 201, gripper));
     }
 
     /// A range is judged against the span of the arm that is being calibrated only. Motor 8

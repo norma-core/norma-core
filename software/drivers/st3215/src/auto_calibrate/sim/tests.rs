@@ -788,6 +788,58 @@ fn elrobot_sim_any_pose_goes_on_with_a_warning_when_a_joint_is_loose() {
 }
 
 #[test]
+fn elrobot_sim_any_pose_goes_on_with_a_warning_when_a_range_is_a_little_short() {
+    // Something stops a joint a little before its end (80 to 160 steps of range missing):
+    // more torque does not help, the run goes on and the user is told which motor to look at.
+    for motor in [0, 1, 3, 4] {
+        for profile in [FOLLOWER, LEADER_7V_191] {
+            let mut t = trial(80_005, profile, Start::RandomResting);
+            t.longer_range = Some((motor, -120.0));
+            let o = run_trial(&t);
+            assert!(
+                o.pass,
+                "motor {} profile {}: {:?}",
+                motor + 1,
+                profile,
+                o.reasons
+            );
+            let start = format!("Motor {}: range of", motor + 1);
+            assert!(
+                o.warnings.len() == 1
+                    && o.warnings[0].starts_with(&start)
+                    && o.warnings[0].contains("shorter than expected"),
+                "motor {} profile {}: {:?}",
+                motor + 1,
+                profile,
+                o.warnings
+            );
+        }
+    }
+}
+
+#[test]
+fn elrobot_sim_any_pose_stops_when_a_range_is_far_too_short() {
+    // More than 160 steps short is no calibration to save (a real leader, 2026-12-31: the
+    // base turned 1656 steps of 2022): a clean error that names the motor and says what to
+    // check, and nothing falls.
+    for (motor, profile) in [(0, LEADER_7V_191), (0, FOLLOWER), (4, FOLLOWER)] {
+        let mut t = trial(80_005, profile, Start::RandomResting);
+        t.longer_range = Some((motor, -360.0));
+        let o = run_trial(&t);
+        let error = o.error.clone().unwrap_or_default();
+        assert!(!o.pass && !o.fell, "{:?}", o.reasons);
+        assert!(
+            error.starts_with(&format!("Motor {}: range of", motor + 1))
+                && error.contains("shorter than expected")
+                && error.contains("cable"),
+            "motor {}: {}",
+            motor + 1,
+            error
+        );
+    }
+}
+
+#[test]
 fn elrobot_sim_any_pose_gives_no_warning_for_a_tight_arm() {
     // No play, and the play of a healthy arm (the real follower's ranges are up to 50 steps
     // longer than the model's): nothing to tell the user.
