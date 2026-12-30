@@ -48,6 +48,7 @@ impl Rng {
 pub struct SupplyProfile {
     pub name: &'static str,
     pub variant: ArmVariant,
+    /// Supply voltage as the motors report it (V).
     pub voltage: f64,
     /// Stall torque at the output shaft with 100 % duty (N*m).
     pub stall_torque: f64,
@@ -64,10 +65,11 @@ pub struct SupplyProfile {
 /// rough estimates (torque scales with gear ratio and voltage); friction and rotor inertia are
 /// scaled with the gear ratio (friction ~ ratio, inertia ~ ratio^2).
 pub fn supply_profiles() -> Vec<SupplyProfile> {
-    let leader = |name, voltage: f64, ratio: f64, stall_torque| SupplyProfile {
+    // `voltage` is what the motor numbers are scaled with, `reads` what the motors report.
+    let leader = |name, voltage: f64, reads: f64, ratio: f64, stall_torque| SupplyProfile {
         name,
         variant: ArmVariant::Leader,
-        voltage,
+        voltage: reads,
         stall_torque,
         no_load_speed: 4.71 * (345.0 / ratio) * (voltage / 7.4),
         friction: 0.12 * ratio / 345.0,
@@ -85,10 +87,13 @@ pub fn supply_profiles() -> Vec<SupplyProfile> {
             rotor_inertia: 0.02,
             stall_current: 2.7,
         },
-        leader("leader 7V 1:191", 7.0, 191.0, 1.0),
-        leader("leader 7V 1:147", 7.0, 147.0, 0.8),
-        leader("leader 5V 1:191", 5.0, 191.0, 0.7),
-        leader("leader 5V 1:147", 5.0, 147.0, 0.55),
+        // (The 7 V leaders report 7.1 V: the read noise is 0.1 V, and a motor that reads 6.9 V
+        // is below the 7.0 V minimum of the calibration. A real 7 V supply has to be set a
+        // little above 7.0 for the same reason. The motor numbers stay those of 7.0 V.)
+        leader("leader 7V 1:191", 7.0, 7.1, 191.0, 1.0),
+        leader("leader 7V 1:147", 7.0, 7.1, 147.0, 0.8),
+        leader("leader 5V 1:191", 5.0, 5.0, 191.0, 0.7),
+        leader("leader 5V 1:147", 5.0, 5.0, 147.0, 0.55),
     ]
 }
 

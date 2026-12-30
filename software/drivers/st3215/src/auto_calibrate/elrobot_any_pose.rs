@@ -122,9 +122,11 @@ const STALL_TORQUE_FACTOR: f64 = 0.1634;
 
 /// Supply voltage below this means a leader arm (5-7.4 V), above a follower (12 V).
 const LEADER_MAX_VOLTAGE: f64 = 9.5;
-/// A leader below this supply is not calibrated at all (clean stop before any motion). In the
-/// simulator 5 V leaders either stop early (1:147) or sometimes fall (1:191); at 7 V they pass.
-const MIN_LEADER_VOLTAGE: f64 = 6.0;
+/// A leader with a motor that reads less than this is not calibrated at all (clean stop before
+/// any motion). The same number and the same rule (the lowest motor reading) as the calibration
+/// page of the viewer, which disables Auto Calibrate below 7.0 V. In the simulator 5 V leaders
+/// either stop early (1:147) or sometimes fall (1:191); at 7 V they pass.
+const MIN_LEADER_VOLTAGE: f64 = 7.0;
 /// After a failed run, a motor with torque on and a load above this (0.1 % units, so 18 %)
 /// counts as holding the arm and keeps its raised overload setting (see `restore_eeprom`).
 const RESTORE_HOLD_LOAD: i64 = 180;
@@ -2869,7 +2871,7 @@ impl AnyPose<'_> {
     /// Error text for a motor that does not have the torque for its job. The stop positions do
     /// not depend on the supply voltage, so a leader can be calibrated at 7 V and used at 5 V.
     fn too_weak(&self, j: usize, what: &str) -> Box<dyn std::error::Error + Send + Sync> {
-        let advice = if self.leader && self.supply < 6.5 {
+        let advice = if self.leader && self.supply < MIN_LEADER_VOLTAGE {
             "; calibrate at 7 V (the result is also valid at 5 V)"
         } else {
             "; check the supply, the gear ratio and that nothing blocks the arm"
@@ -3098,10 +3100,15 @@ impl AnyPose<'_> {
             if leader { "leader" } else { "follower" }
         );
         self.leader = leader;
-        // A leader below about 6 V cannot be trusted to lift its own arm, and the strength
+        // A leader below 7 V cannot be trusted to lift its own arm, and the strength
         // test (after the stand-up) rests on an estimated torque formula. Stop before anything is written
         // or moved: the stop positions do not depend on the supply, so calibrate at 7 V.
-        if leader && voltage < MIN_LEADER_VOLTAGE {
+        let lowest = self
+            .j
+            .iter()
+            .map(|j| j.voltage)
+            .fold(f64::INFINITY, f64::min);
+        if leader && lowest < MIN_LEADER_VOLTAGE {
             return Err(self.too_weak(
                 J2,
                 &format!(
