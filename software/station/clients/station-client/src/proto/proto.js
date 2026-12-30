@@ -8157,6 +8157,7 @@ export const st3215 = $root.st3215 = (() => {
                 case 2:
                 case 3:
                 case 4:
+                case 5:
                     break;
                 }
             if (message.currentStep != null && Object.hasOwnProperty.call(message, "currentStep"))
@@ -8225,6 +8226,10 @@ export const st3215 = $root.st3215 = (() => {
             case "STOPPED":
             case 4:
                 message.status = 4;
+                break;
+            case "PAUSED":
+            case 5:
+                message.status = 5;
                 break;
             }
             if (object.currentStep != null)
@@ -8324,6 +8329,7 @@ export const st3215 = $root.st3215 = (() => {
          * @property {number} DONE=2 DONE value
          * @property {number} FAILED=3 FAILED value
          * @property {number} STOPPED=4 STOPPED value
+         * @property {number} PAUSED=5 PAUSED value
          */
         AutoCalibrationState.Status = (function() {
             const valuesById = {}, values = Object.create(valuesById);
@@ -8332,6 +8338,7 @@ export const st3215 = $root.st3215 = (() => {
             values[valuesById[2] = "DONE"] = 2;
             values[valuesById[3] = "FAILED"] = 3;
             values[valuesById[4] = "STOPPED"] = 4;
+            values[valuesById[5] = "PAUSED"] = 5;
             return values;
         })();
 
@@ -10964,6 +10971,7 @@ export const st3215 = $root.st3215 = (() => {
          * @memberof st3215
          * @interface IAutoCalibrateCommand
          * @property {boolean|null} [calibrate] AutoCalibrateCommand calibrate
+         * @property {boolean|null} [resume] AutoCalibrateCommand resume
          */
 
         /**
@@ -10988,6 +10996,14 @@ export const st3215 = $root.st3215 = (() => {
          * @instance
          */
         AutoCalibrateCommand.prototype.calibrate = false;
+
+        /**
+         * AutoCalibrateCommand resume.
+         * @member {boolean} resume
+         * @memberof st3215.AutoCalibrateCommand
+         * @instance
+         */
+        AutoCalibrateCommand.prototype.resume = false;
 
         /**
          * Creates a new AutoCalibrateCommand instance using the specified properties.
@@ -11019,6 +11035,8 @@ export const st3215 = $root.st3215 = (() => {
                 throw Error("max depth exceeded");
             if (message.calibrate != null && Object.hasOwnProperty.call(message, "calibrate"))
                 writer.uint32(/* id 1, wireType 0 =*/8).bool(message.calibrate);
+            if (message.resume != null && Object.hasOwnProperty.call(message, "resume"))
+                writer.uint32(/* id 2, wireType 0 =*/16).bool(message.resume);
             return writer;
         };
 
@@ -11073,6 +11091,10 @@ export const st3215 = $root.st3215 = (() => {
                         message.calibrate = reader.bool();
                         break;
                     }
+                case 2: {
+                        message.resume = reader.bool();
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -11120,6 +11142,9 @@ export const st3215 = $root.st3215 = (() => {
             if (message.calibrate != null && Object.hasOwnProperty.call(message, "calibrate"))
                 if (typeof message.calibrate !== "boolean")
                     return "calibrate: boolean expected";
+            if (message.resume != null && Object.hasOwnProperty.call(message, "resume"))
+                if (typeof message.resume !== "boolean")
+                    return "resume: boolean expected";
             return null;
         };
 
@@ -11143,6 +11168,8 @@ export const st3215 = $root.st3215 = (() => {
             let message = new $root.st3215.AutoCalibrateCommand();
             if (object.calibrate != null)
                 message.calibrate = Boolean(object.calibrate);
+            if (object.resume != null)
+                message.resume = Boolean(object.resume);
             return message;
         };
 
@@ -11163,10 +11190,14 @@ export const st3215 = $root.st3215 = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             let object = {};
-            if (options.defaults)
+            if (options.defaults) {
                 object.calibrate = false;
+                object.resume = false;
+            }
             if (message.calibrate != null && Object.hasOwnProperty.call(message, "calibrate"))
                 object.calibrate = message.calibrate;
+            if (message.resume != null && Object.hasOwnProperty.call(message, "resume"))
+                object.resume = message.resume;
             return object;
         };
 

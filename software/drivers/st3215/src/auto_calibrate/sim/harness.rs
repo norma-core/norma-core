@@ -93,12 +93,27 @@ pub struct Trial {
     /// the link (loose screws of the servo or of its horn, see `World::play_half`). The servo
     /// then turns about that much further than the true range of the link.
     pub loose: Option<(usize, f64)>,
+    /// The run can pause: a step that fails waits for a resume (as on the real driver).
+    /// False = the first failure ends the run.
+    pub pausable: bool,
+    /// The user presses Resume this many seconds after every pause. `None` = never.
+    pub resume_after_s: Option<f64>,
+    /// This step (1..=14) fails once, this many seconds after it started (see
+    /// `test_probe::FAIL_STEP`): a failure at a moment the run did not choose.
+    pub fail_step: Option<(u32, f64)>,
+    /// Something in the way of this motor (index): it stops this many steps before its upper
+    /// stop, until the first resume (the user took it away).
+    pub blocked: Option<(usize, f64)>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Outcome {
     /// Warnings the run gave the user (it went on).
     pub warnings: Vec<String>,
+    /// How many times the run paused.
+    pub pauses: u32,
+    /// The error each pause showed.
+    pub pause_errors: Vec<String>,
     pub pass: bool,
     pub reasons: Vec<String>,
     /// The run ended with the clean "too weak" error and nothing fell.
@@ -299,6 +314,7 @@ pub fn run_trial(trial: &Trial) -> Outcome {
     // (The run and this function share one thread, see `rt` below.)
     elrobot_any_pose::test_probe::BIAS.set(trial.estimate_bias_deg.to_radians());
     elrobot_any_pose::test_probe::ESTIMATE.set(None);
+    elrobot_any_pose::test_probe::FAIL_STEP.set(trial.fail_step);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
@@ -328,9 +344,41 @@ pub fn run_trial(trial: &Trial) -> Outcome {
                 stop.store(true, Ordering::Relaxed);
             });
         }
+        let resume = trial.pausable.then(|| Arc::new(AtomicBool::new(false)));
+        if let Some(d) = trial.blocked.map(|(j, steps)| (j, steps / TICKS_PER_RAD)) {
+            bus.world.lock().model.joints[d.0].upper -= d.1;
+        }
+        // The user: sees the pause, takes the thing out of the way, presses Resume.
+        if let (Some(resume), Some(after)) = (resume.clone(), trial.resume_after_s) {
+            let bus = bus.clone();
+            let blocked = trial.blocked;
+            tokio::spawn(async move {
+                let mut seen = 0;
+                let mut blocked = blocked;
+                loop {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    let pauses = *bus.pauses.lock();
+                    if pauses == seen {
+                        continue;
+                    }
+                    seen = pauses;
+                    tokio::time::sleep(Duration::from_secs_f64(after)).await;
+                    if let Some((j, steps)) = blocked.take() {
+                        bus.world.lock().model.joints[j].upper += steps / TICKS_PER_RAD;
+                    }
+                    resume.store(true, Ordering::Relaxed);
+                }
+            });
+        }
         let run = async {
-            elrobot_any_pose::run_any_pose_calibration(SIM_SERIAL.to_string(), dyn_bus, rx, stop)
-                .await
+            elrobot_any_pose::run_any_pose_calibration(
+                SIM_SERIAL.to_string(),
+                dyn_bus,
+                rx,
+                stop,
+                resume,
+            )
+            .await
         };
         let result = tokio::time::timeout(Duration::from_secs(RUN_TIMEOUT_S), run).await;
         let time_s = bus.world.lock().t;
@@ -407,6 +455,8 @@ pub fn run_trial(trial: &Trial) -> Outcome {
         }
         let mut out = Outcome {
             warnings: bus.warnings.lock().clone(),
+            pauses: *bus.pauses.lock(),
+            pause_errors: bus.pause_errors.lock().clone(),
             time_s,
             max_table_force: world.metrics.max_table_force,
             max_self_force: world.metrics.max_self_force,

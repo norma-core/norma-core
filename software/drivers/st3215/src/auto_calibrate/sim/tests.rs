@@ -36,6 +36,10 @@ fn trial(seed: u64, profile: usize, start: Start) -> Trial {
         real_servos: env_num("SIM_REAL_SERVOS", 0) == 1,
         shoulder_strength: env_num("SIM_SHOULDER_PCT", 100) as f64 / 100.0,
         no_drive: None,
+        pausable: false,
+        resume_after_s: None,
+        fail_step: None,
+        blocked: None,
         loose: env_num("SIM_LOOSE_STEPS", 0).ne(&0).then(|| {
             (
                 env_num("SIM_LOOSE_MOTOR", 4) as usize - 1,
@@ -837,6 +841,193 @@ fn elrobot_sim_any_pose_stops_when_a_range_is_far_too_short() {
             error
         );
     }
+}
+
+// ───────────── pause and resume ─────────────
+
+#[test]
+fn elrobot_sim_any_pose_does_any_step_again_after_a_resume() {
+    // Every step fails once at a moment the run did not choose (in the middle of a move). The
+    // run pauses with the arm standing; after the resume the step is done again (steps 7 and
+    // 8 both, from a new stand-up) and the run ends with the right ranges.
+    // (step, seconds into it, the step surely lasts that long)
+    let moments = [
+        (1, 0.5, true),
+        (2, 2.0, true),
+        (2, 20.0, false),
+        (3, 2.0, true),
+        (4, 2.0, true),
+        (4, 6.0, false),
+        (5, 2.0, true),
+        (5, 6.0, false),
+        (6, 2.0, true),
+        (7, 2.0, true),
+        (7, 6.0, false),
+        (8, 2.0, true),
+        (8, 10.0, false),
+        (9, 2.0, true),
+        (10, 2.0, true),
+        (10, 6.0, false),
+        (11, 2.0, true),
+        (11, 8.0, false),
+        (12, 2.0, true),
+        (12, 12.0, false),
+        (13, 2.0, true),
+    ];
+    let mut trials = Vec::new();
+    let mut sure = Vec::new();
+    for profile in [FOLLOWER, LEADER_7V_191] {
+        for (step, after, lasts) in moments {
+            let mut t = trial(80_005, profile, Start::RandomResting);
+            t.pausable = true;
+            t.resume_after_s = Some(5.0);
+            t.fail_step = Some((step, after));
+            trials.push(t);
+            sure.push(lasts);
+        }
+    }
+    let outcomes = run_trials(&trials);
+    for ((t, o), sure) in trials.iter().zip(outcomes).zip(sure) {
+        assert!(
+            o.pass
+                && o.pauses <= 1
+                && (o.pauses == 1 || !sure)
+                && o.max_error_ticks <= ARC_TOLERANCE_TICKS,
+            "profile {} step {:?}: pauses {}, {:?} {:?}",
+            t.profile,
+            t.fail_step,
+            o.pauses,
+            o.reasons,
+            o.error
+        );
+        assert!(o.warnings.is_empty(), "{:?}: {:?}", t.fail_step, o.warnings);
+    }
+}
+
+/// A failure in every step at several moments, for several starts: runs that pass without the
+/// failure must pass with a pause and a resume too.
+/// `cargo test -p st3215 --release elrobot_sim_resume_grid -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn elrobot_sim_resume_grid() {
+    let mut bad = 0;
+    let mut all = 0;
+    for profile in [FOLLOWER, LEADER_7V_191] {
+        let seeds: Vec<u64> = (80_001..80_013).collect();
+        let plain: Vec<Trial> = seeds
+            .iter()
+            .map(|&seed| trial(seed, profile, Start::RandomResting))
+            .collect();
+        let good: Vec<u64> = plain
+            .iter()
+            .zip(run_trials(&plain))
+            .filter(|(_, o)| o.pass)
+            .map(|(t, _)| t.seed)
+            .collect();
+        let mut trials = Vec::new();
+        for &seed in &good {
+            for step in 1..=13 {
+                for after in [1.0, 4.0, 9.0, 16.0] {
+                    let mut t = trial(seed, profile, Start::RandomResting);
+                    t.pausable = true;
+                    t.resume_after_s = Some(5.0);
+                    t.fail_step = Some((step, after));
+                    trials.push(t);
+                }
+            }
+        }
+        for (t, o) in trials.iter().zip(run_trials(&trials)) {
+            all += 1;
+            if !o.pass || o.pauses > 1 {
+                bad += 1;
+                println!(
+                    "profile {} seed {} step {:?}: pauses {} fell {} {:?} {:?} {:?}",
+                    t.profile,
+                    t.seed,
+                    t.fail_step,
+                    o.pauses,
+                    o.fell,
+                    o.reasons,
+                    o.error,
+                    &o.pause_errors[..o.pause_errors.len().min(3)]
+                );
+            }
+        }
+    }
+    println!("{} of {} runs with a pause did not pass", bad, all);
+    assert_eq!(bad, 0);
+}
+
+#[test]
+fn elrobot_sim_any_pose_goes_on_when_the_thing_in_the_way_is_taken_out() {
+    // A real leader, 2026-12-31: something stopped the base 366 steps before its end, and
+    // the run ended at step 12 of 14. Now it pauses there; the user takes the thing away and
+    // presses Resume, and only that step is done again. The same for the second stop of the
+    // shoulder and of motor 3, which end as "too weak ... stalls before its stop".
+    for (motor, profile) in [
+        (0, LEADER_7V_191),
+        (0, FOLLOWER),
+        (1, FOLLOWER),
+        (2, FOLLOWER),
+    ] {
+        let mut t = trial(80_005, profile, Start::RandomResting);
+        t.pausable = true;
+        t.resume_after_s = Some(20.0);
+        t.blocked = Some((motor, 360.0));
+        let o = run_trial(&t);
+        assert!(
+            o.pass && o.pauses == 1 && o.max_error_ticks <= ARC_TOLERANCE_TICKS,
+            "motor {} profile {}: pauses {}, {:?} {:?}",
+            motor + 1,
+            profile,
+            o.pauses,
+            o.reasons,
+            o.error
+        );
+        // The warning of the failed try is gone with it.
+        assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+    }
+}
+
+#[test]
+fn elrobot_sim_any_pose_ends_a_pause_after_ten_minutes() {
+    // Nobody presses Resume: the run ends with the error of the step, the arm keeps standing
+    // with its motors on, as after a failure without the pause.
+    let mut t = trial(80_005, LEADER_7V_191, Start::RandomResting);
+    t.pausable = true;
+    t.blocked = Some((0, 360.0));
+    let o = run_trial(&t);
+    let error = o.error.clone().unwrap_or_default();
+    assert!(!o.pass && !o.fell && o.pauses == 1, "{:?}", o.reasons);
+    assert!(
+        error.starts_with("Motor 1: range of")
+            && error.contains("Not resumed within 10 minutes")
+            && error.contains("still hold the arm"),
+        "{}",
+        error
+    );
+    assert!(o.time_s > 600.0, "{}", o.time_s);
+    assert!(
+        o.torque_off_after_fail.is_empty(),
+        "torque off on motors {:?}",
+        o.torque_off_after_fail
+    );
+}
+
+#[test]
+fn elrobot_sim_any_pose_can_be_stopped_in_a_pause() {
+    let mut t = trial(80_005, FOLLOWER, Start::RandomResting);
+    t.pausable = true;
+    t.fail_step = Some((4, 6.0));
+    t.stop_after_s = Some(200);
+    let o = run_trial(&t);
+    assert!(!o.pass && o.pauses == 1, "{:?}", o.reasons);
+    assert!(o.time_s < 215.0, "{}", o.time_s);
+    assert!(
+        o.error.as_deref().is_some_and(|e| e.contains("stopped")),
+        "{:?}",
+        o.error
+    );
 }
 
 #[test]

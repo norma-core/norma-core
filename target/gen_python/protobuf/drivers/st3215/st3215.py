@@ -41,6 +41,7 @@ class AutoCalibrationState_Status(enum.IntEnum):
     DONE = 2
     FAILED = 3
     STOPPED = 4
+    PAUSED = 5
 
 class ST3215PortStuck_Operation(enum.IntEnum):
     PSO_UNKNOWN = 0
@@ -1780,10 +1781,13 @@ class FreezeMotorArcReader:
 class AutoCalibrateCommand:
     # fields
     calibrate: bool = False
+    resume: bool = False
 
     def calc_protobuf_size(self) -> int:
         res = 0
         if self.calibrate:
+            res += 2
+        if self.resume:
             res += 2
         return res
 
@@ -1799,11 +1803,14 @@ class AutoCalibrateCommand:
     def encode_to(self, target: typing.Union[gremlin.Writer, gremlin.StreamingWriter]):
         if self.calibrate:
             target.append_bool(b'\x08', self.calibrate)
+        if self.resume:
+            target.append_bool(b'\x10', self.resume)
 
 
 class AutoCalibrateCommandReader:
     def __init__(self, src: memoryview):
         self._calibrate: bool = False
+        self._resume: bool = False
 
         if not src:
             return
@@ -1817,11 +1824,18 @@ class AutoCalibrateCommandReader:
                     result = self._buf.read_bool(offset)
                     offset += result.size
                     self._calibrate = result.value
+                case 2:
+                    result = self._buf.read_bool(offset)
+                    offset += result.size
+                    self._resume = result.value
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
     def get_calibrate(self) -> bool:
         return self._calibrate
+
+    def get_resume(self) -> bool:
+        return self._resume
 
 
 @dataclasses.dataclass

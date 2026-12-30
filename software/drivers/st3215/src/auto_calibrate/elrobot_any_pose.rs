@@ -92,6 +92,14 @@
 //! writes the standard values back at the end. A failed or stopped run writes the
 //! old values back too, except on a motor that still holds the arm (the normal
 //! 25 % would let it sink); the error message names those motors.
+//!
+//! A step that fails does not end the run at once. The motors stop pushing and
+//! keep holding the arm, the state shows `Paused` with the error, and the run
+//! waits up to 10 minutes (`RESUME_WAIT`) for a resume: the user takes away
+//! what was in the way and presses Resume. Then the motors are held as at the
+//! start, the run forgets what the failed try found out, and the step is done
+//! again (`step_to_redo`). Without a resume the run ends with the error, as
+//! described above; a stop ends the pause like the run.
 
 use super::bus::CalibrationBus;
 use super::calibrator::ST3215Calibrator;
@@ -852,6 +860,32 @@ struct AnyPose<'a> {
     /// Gravity amplitude (load units) of the part above each joint, from the last sine fit of
     /// this stand-up: sizes the first step of the next `raise`.
     known_amplitude: [f64; JOINTS],
+    /// The running step (1..=`TOTAL_STEPS`) and when it started (this try).
+    step: u32,
+    step_since: Instant,
+}
+
+/// Both stops of a joint and its anchor, as in `Joint`.
+type KnownStops = (Option<i64>, Option<i64>, Option<(i64, f64)>);
+
+/// What the run knows at the start of a step: put back when the step is done again after a
+/// pause. Positions are continuous encoder steps (`Joint::u`), which no Offset write changes.
+#[derive(Clone)]
+struct Knowledge {
+    stops: [KnownStops; JOINTS],
+    limit: [f64; JOINTS],
+    hold: [f64; JOINTS],
+    range_warned: [bool; JOINTS],
+    warnings: usize,
+    stall_estimate: Option<f64>,
+    shoulder_free: bool,
+    shoulder_uphill: i64,
+    plumb: Vec<PlumbSample>,
+    plumb_on: bool,
+    last_wiggle: [Option<(i64, Gravity)>; JOINTS],
+    outward_is_friction: [bool; JOINTS],
+    raise_moves: u32,
+    known_amplitude: [f64; JOINTS],
 }
 
 /// Starts the calibration in the background (same contract as `so101::auto_calibrate`).
@@ -867,6 +901,9 @@ pub async fn auto_calibrate(
     let (inference_tx, inference_rx) = watch::channel(InferenceState::default());
     let inference_queue_id = comm.normfs.resolve("st3215/inference");
     let stop_requested = Arc::new(AtomicBool::new(false));
+    // The switch that ends a pause after a failed step (see `RESUME_WAIT`).
+    let resume_requested = Arc::new(AtomicBool::new(false));
+    comm.set_calibration_resume(&target_bus_serial, resume_requested.clone());
 
     let normfs = comm.normfs.clone();
     tokio::spawn(async move {
@@ -891,21 +928,28 @@ pub async fn auto_calibrate(
     let stop_flag = stop_requested.clone();
     let comm_cleanup = comm.clone();
     tokio::spawn(async move {
-        match run_any_pose_calibration(target_serial.clone(), comm, inference_rx, stop_flag).await {
+        let resume = Some(resume_requested.clone());
+        let run =
+            run_any_pose_calibration(target_serial.clone(), comm, inference_rx, stop_flag, resume);
+        match run.await {
             Ok(_) => log::info!("ElRobot any-pose calibration completed successfully"),
             Err(e) => log::error!("ElRobot any-pose calibration failed: {}", e),
         }
         comm_cleanup.clear_calibration_stop(&target_serial);
+        comm_cleanup.clear_calibration_resume(&target_serial, &resume_requested);
     });
 
     Ok(stop_requested)
 }
 
+/// With `resume_requested` a step that fails pauses the run (see `RESUME_WAIT`); without it
+/// the first failure ends the run.
 pub(super) async fn run_any_pose_calibration(
     target_bus_serial: String,
     comm: Arc<dyn CalibrationBus>,
     inference_rx: watch::Receiver<InferenceState>,
     stop_requested: Arc<AtomicBool>,
+    resume_requested: Option<Arc<AtomicBool>>,
 ) -> CalResult<()> {
     info!("Resetting calibration bounds for bus {}", target_bus_serial);
     comm.reset_bounds(&target_bus_serial);
@@ -918,6 +962,9 @@ pub(super) async fn run_any_pose_calibration(
     );
     calibrator.set_active_motors(vec![1, 2, 3, 4, 5, 6, 7, 8]);
     calibrator.set_total_steps(TOTAL_STEPS);
+    if let Some(flag) = resume_requested {
+        calibrator.set_resume_flag(flag);
+    }
     comm.update_calibration_progress(
         &target_bus_serial,
         0,
@@ -958,6 +1005,8 @@ pub(super) async fn run_any_pose_calibration(
         outward_is_friction: [false; JOINTS],
         raise_moves: 0,
         known_amplitude: [0.0; JOINTS],
+        step: 0,
+        step_since: Instant::now(),
     };
     let mut result = run.sequence().await;
     let offset_writes = run.offset_writes;
@@ -1009,6 +1058,43 @@ pub(super) async fn run_any_pose_calibration(
 }
 
 const TOTAL_STEPS: u32 = 14;
+/// A step that fails does not end the run at once: the arm stays standing with its motors on,
+/// the state shows `Paused` with the error, and the run waits this long for a resume (the
+/// user takes the cable out of the way and presses Resume). Then the step is done again. With
+/// no resume in this time the run ends with the error, as it did before.
+const RESUME_WAIT: Duration = Duration::from_secs(600);
+
+/// The step to go back to when step `failed` is done again. The first stop of motor 3 (step
+/// 8) starts from the pose the first stop of motor 4 (step 7) leaves, and the pitch angles
+/// are not known yet: both are done again, after a new stand-up. Every other step starts
+/// from any pose the arm stands in (from step 9 on the pitch angles are known and the moves
+/// are planned from where the arm is).
+fn step_to_redo(failed: u32) -> u32 {
+    if failed == 8 {
+        7
+    } else {
+        failed
+    }
+}
+
+fn step_name(step: u32) -> &'static str {
+    match step {
+        1 => "Holding all motors",
+        2 => "Standing up",
+        3 => "Motor 8: finding both ends (gripper)",
+        4 => "Motor 7: finding both ends (wrist roll)",
+        5 => "Motor 5: finding both ends (forearm roll)",
+        6 => "Motor 6: finding both ends (wrist pitch)",
+        7 => "Motor 4: finding the first end",
+        8 => "Motor 3: finding the first end",
+        9 => "Motor 4: finding the second end",
+        10 => "Motor 3: finding the second end",
+        11 => "Motor 2: finding both ends",
+        12 => "Motor 1: finding both ends",
+        13 => "Moving to the rest pose",
+        _ => "Finalizing all motors",
+    }
+}
 
 impl AnyPose<'_> {
     // ───────────────────────── state ─────────────────────────
@@ -1016,6 +1102,10 @@ impl AnyPose<'_> {
     /// Takes the next state update and brings the unwrapped positions up to date.
     async fn refresh(&mut self) -> CalResult<()> {
         self.cal.check_stop().await?;
+        #[cfg(test)]
+        if test_probe::step_fails(self.step, self.step_since.elapsed().as_secs_f64()) {
+            return Err(format!("Step {} failed (test)", self.step).into());
+        }
         let motors = self.cal.next_motors().await?;
         let mut new_sample_of_4 = false;
         for m in motors {
@@ -3081,93 +3171,256 @@ impl AnyPose<'_> {
     // ───────────────────────── sequence ─────────────────────────
 
     async fn sequence(&mut self) -> CalResult<Vec<(u8, u16, u16)>> {
-        self.cal.next_step("Holding all motors").await?;
-        self.prepare().await?;
-
-        self.cal.next_step("Standing up").await?;
-        self.stand_up().await?;
-
-        // The gripper is free in any pose; it is measured once the arm stands, off the table.
-        // On a leader it also serves as the strength test.
-        self.cal
-            .next_step("Motor 8: finding both ends (gripper)")
-            .await?;
-        self.calibrate_free(J8).await?;
-        self.check_strength().await?;
-        self.centre_free(J8).await?;
-
-        // Wrist: free while the forearm points up.
-        for (j, name) in [
-            (J7, "wrist roll"),
-            (J5, "forearm roll"),
-            (J6, "wrist pitch"),
-        ] {
-            self.cal
-                .next_step(&format!("Motor {}: finding both ends ({})", j + 1, name))
-                .await?;
-            self.calibrate_free(j).await?;
-            self.centre_free(j).await?;
-        }
-
-        self.cal.next_step("Motor 4: finding the first end").await?;
-        // From here to the estimate of the shoulder angle the wrist is straight and the arm
-        // is off the table: every move of motor 4 tells where "up" is (see `plumb_fit`).
-        self.plumb.clear();
-        self.plumb_on = true;
-        // (No second stand-up here: `forearm_up` puts the forearm up again, and the shoulder
-        // is re-balanced by the moves that need it. The wrist sweeps do not move the column.)
-        self.forearm_up().await?;
-        self.first_stop_of_forearm().await?;
-        self.plumb_swing().await?;
-
-        self.cal.next_step("Motor 3: finding the first end").await?;
-        self.first_stop_of_motor3().await?;
-
-        self.cal
-            .next_step("Motor 4: finding the second end")
-            .await?;
-        if self.j[J4].u_max.is_none() {
-            self.planned_stop(J4, 1).await?;
-        } else if self.j[J4].u_min.is_none() {
-            self.planned_stop(J4, -1).await?;
-        }
-
-        self.cal
-            .next_step("Motor 3: finding the second end")
-            .await?;
-        if self.j[J3].u_max.is_none() {
-            self.planned_stop(J3, 1).await?;
-        }
-
-        self.cal.next_step("Motor 2: finding both ends").await?;
-        self.stops_of_motor2().await?;
-
-        self.cal.next_step("Motor 1: finding both ends").await?;
-        self.goto_pitch(HUB_POSE).await?;
-        self.calibrate_free(J1).await?;
-        self.centre_free(J1).await?;
-        self.recheck_wrist_pitch().await?;
-
-        self.cal.next_step("Moving to the rest pose").await?;
-        self.rest_pose().await?;
-
-        self.cal.next_step("Finalizing all motors").await?;
-        let mut arcs = Vec::new();
-        for j in 0..JOINTS {
-            let (Some(min), Some(max)) = (self.j[j].u_min, self.j[j].u_max) else {
-                return Err(format!("Motor {}: range not complete", j + 1).into());
+        let mut starts: Vec<Option<Knowledge>> = vec![None; TOTAL_STEPS as usize + 1];
+        let mut step = 1;
+        // True for a step that is done again after a pause.
+        let mut again = false;
+        loop {
+            self.cal.begin_step(step, step_name(step)).await?;
+            self.step = step;
+            self.step_since = Instant::now();
+            let start = match (again, starts[step as usize].take()) {
+                (true, Some(start)) => start,
+                _ => self.knowledge(),
             };
-            let expected = self.model.span_ticks(j);
-            if !self.check_span(j, max - min)? && !short_span_passes(j, max - min, expected) {
-                return Err(short_range_error(j, max - min, expected).into());
+            starts[step as usize] = Some(start.clone());
+            let done = if again {
+                match self.make_ready_again(step, &start).await {
+                    Ok(()) => self.do_step(step).await,
+                    Err(e) => Err(e),
+                }
+            } else {
+                self.do_step(step).await
+            };
+            let error = match done {
+                Ok(Some(arcs)) => return Ok(arcs),
+                Ok(None) => {
+                    step += 1;
+                    again = false;
+                    continue;
+                }
+                Err(e) => e,
+            };
+            if self.cal.is_stopped() || !self.cal.can_pause() {
+                return Err(error);
             }
-            arcs.push((
-                j as u8 + 1,
-                min.rem_euclid(4096) as u16,
-                max.rem_euclid(4096) as u16,
-            ));
+            let text = error.to_string();
+            if !self.wait_for_resume(step, &text).await? {
+                return Err(format!(
+                    "{}{} Not resumed within {} minutes",
+                    text,
+                    if text.ends_with('?') { "" } else { "." },
+                    RESUME_WAIT.as_secs() / 60
+                )
+                .into());
+            }
+            step = step_to_redo(step);
+            again = true;
+            info!("Resumed: step {} is done again", step);
         }
-        Ok(arcs)
+    }
+
+    /// One step of the run. The last one gives the arcs to save.
+    async fn do_step(&mut self, step: u32) -> CalResult<Option<Vec<(u8, u16, u16)>>> {
+        match step {
+            1 => self.prepare().await?,
+            2 => self.stand_up().await?,
+            3 => {
+                // The gripper is free in any pose; it is measured once the arm stands, off
+                // the table. On a leader it also serves as the strength test.
+                self.calibrate_free(J8).await?;
+                self.check_strength().await?;
+                self.centre_free(J8).await?;
+            }
+            // Wrist: free while the forearm points up.
+            4..=6 => {
+                let j = [J7, J5, J6][step as usize - 4];
+                self.calibrate_free(j).await?;
+                self.centre_free(j).await?;
+            }
+            7 => {
+                // From here to the estimate of the shoulder angle the wrist is straight and
+                // the arm is off the table: every move of motor 4 tells where "up" is (see
+                // `plumb_fit`).
+                self.plumb.clear();
+                self.plumb_on = true;
+                // (No second stand-up here: `forearm_up` puts the forearm up again, and the
+                // shoulder is re-balanced by the moves that need it. The wrist sweeps do not
+                // move the column.)
+                self.forearm_up().await?;
+                self.first_stop_of_forearm().await?;
+                self.plumb_swing().await?;
+            }
+            8 => self.first_stop_of_motor3().await?,
+            9 => {
+                if self.j[J4].u_max.is_none() {
+                    self.planned_stop(J4, 1).await?;
+                } else if self.j[J4].u_min.is_none() {
+                    self.planned_stop(J4, -1).await?;
+                }
+            }
+            10 => {
+                if self.j[J3].u_max.is_none() {
+                    self.planned_stop(J3, 1).await?;
+                }
+            }
+            11 => self.stops_of_motor2().await?,
+            12 => {
+                self.goto_pitch(HUB_POSE).await?;
+                self.calibrate_free(J1).await?;
+                self.centre_free(J1).await?;
+                self.recheck_wrist_pitch().await?;
+            }
+            13 => self.rest_pose().await?,
+            _ => {
+                let mut arcs = Vec::new();
+                for j in 0..JOINTS {
+                    let (Some(min), Some(max)) = (self.j[j].u_min, self.j[j].u_max) else {
+                        return Err(format!("Motor {}: range not complete", j + 1).into());
+                    };
+                    let expected = self.model.span_ticks(j);
+                    if !self.check_span(j, max - min)? && !short_span_passes(j, max - min, expected)
+                    {
+                        return Err(short_range_error(j, max - min, expected).into());
+                    }
+                    arcs.push((
+                        j as u8 + 1,
+                        min.rem_euclid(4096) as u16,
+                        max.rem_euclid(4096) as u16,
+                    ));
+                }
+                return Ok(Some(arcs));
+            }
+        }
+        Ok(None)
+    }
+
+    fn knowledge(&self) -> Knowledge {
+        Knowledge {
+            stops: self.j.map(|m| (m.u_min, m.u_max, m.anchor)),
+            limit: self.limit,
+            hold: self.hold,
+            range_warned: self.range_warned,
+            warnings: self.cal.warnings_count(),
+            stall_estimate: self.stall_estimate,
+            shoulder_free: self.shoulder_free,
+            shoulder_uphill: self.shoulder_uphill,
+            plumb: self.plumb.clone(),
+            plumb_on: self.plumb_on,
+            last_wiggle: self.last_wiggle,
+            outward_is_friction: self.outward_is_friction,
+            raise_moves: self.raise_moves,
+            known_amplitude: self.known_amplitude,
+        }
+    }
+
+    /// Forgets what the failed try of a step found out, and what was left half done.
+    fn back_to(&mut self, start: &Knowledge) {
+        for (m, &(u_min, u_max, anchor)) in self.j.iter_mut().zip(&start.stops) {
+            m.u_min = u_min;
+            m.u_max = u_max;
+            m.anchor = anchor;
+            m.no_drive = None;
+            m.no_drive_since = None;
+        }
+        self.limit = start.limit;
+        self.hold = start.hold;
+        self.range_warned = start.range_warned;
+        self.cal.keep_warnings(start.warnings);
+        self.stall_estimate = start.stall_estimate;
+        self.shoulder_free = start.shoulder_free;
+        self.shoulder_uphill = start.shoulder_uphill;
+        self.plumb = start.plumb.clone();
+        self.plumb_on = start.plumb_on;
+        self.last_wiggle = start.last_wiggle;
+        self.outward_is_friction = start.outward_is_friction;
+        self.raise_moves = start.raise_moves;
+        self.known_amplitude = start.known_amplitude;
+        self.overloaded = None;
+        self.overload_count = 0;
+        self.yields = 0;
+        self.shoulder_count = 0;
+        self.slow_at = None;
+        self.trace.clear();
+        self.trace_on = false;
+    }
+
+    /// The step failed with `error`: ends every push, shows the pause and waits for a resume.
+    /// The arm keeps standing with its motors on. True = resumed, false = `RESUME_WAIT` is
+    /// over. A stop ends the wait as it ends the run (error).
+    async fn wait_for_resume(&mut self, step: u32, error: &str) -> CalResult<bool> {
+        // Goal = where each motor is: a motor that pressed on a stop or on the thing in its
+        // way lets go, the ones that carry the arm go on carrying it. Only motors that have
+        // torque on: a goal write would switch a free motor on.
+        let on: Vec<usize> = (0..JOINTS).filter(|&j| self.j[j].torque_on).collect();
+        // (A servo error of the failed try, an overload trip, must not keep the others
+        // pushing; it is cleared when the motors are held again after the resume.)
+        self.ignore_errors = true;
+        for m in self.j.iter_mut() {
+            m.no_drive = None;
+            m.no_drive_since = None;
+        }
+        if !on.is_empty() {
+            if let Err(e) = self.stop_here(&on).await {
+                self.cal.check_stop().await?;
+                log::warn!("Pause: could not end the push of the motors: {}", e);
+            }
+        }
+        self.cal.mark_paused(step_name(step), error);
+        let end = Instant::now() + RESUME_WAIT;
+        loop {
+            if self.cal.take_resume() {
+                return Ok(true);
+            }
+            if Instant::now() >= end {
+                info!("Pause: no resume within {} s", RESUME_WAIT.as_secs());
+                return Ok(false);
+            }
+            // The positions are followed all the time (the user may move a joint by hand). A
+            // bus that is silent for a while is not the end of the pause.
+            let wait = (end - Instant::now()).min(Duration::from_millis(500));
+            match tokio::time::timeout(wait, self.refresh()).await {
+                Ok(Ok(())) | Err(_) => {}
+                Ok(Err(e)) => {
+                    if self.cal.is_stopped() {
+                        return Err(e);
+                    }
+                    tokio::time::sleep(wait).await;
+                }
+            }
+        }
+    }
+
+    /// After a resume: the motors hold again (a protection trip of the failed try is cleared,
+    /// the settings are checked as at the start), the run knows what it knew when the step
+    /// started, and the arm is where the step can start from.
+    async fn make_ready_again(&mut self, step: u32, start: &Knowledge) -> CalResult<()> {
+        self.back_to(start);
+        if step == 1 {
+            // The step itself is the hold.
+            self.ignore_errors = true;
+            return Ok(());
+        }
+        self.ignore_errors = true;
+        self.prepare().await?;
+        // (`prepare` starts from the torque table of the arm.)
+        self.back_to(start);
+        for j in 0..JOINTS {
+            self.set_limit(j, self.hold[j]).await?;
+        }
+        // Every step finds the wrist, the gripper and the base straight, as the steps before
+        // it left them; the failed try may have left one turned (a sweep that broke off, the
+        // gripper lowered for the rest pose, which is in the way of every planned move).
+        for j in [J6, J5, J7, J8, J1] {
+            if self.j[j].u_min.is_some() && self.j[j].u_max.is_some() {
+                self.centre_free(j).await?;
+            }
+        }
+        if step == 7 {
+            // The first stops of motors 4 and 3 start from the balanced arm.
+            self.stand_up().await?;
+        }
+        Ok(())
     }
 
     /// Reads the supply, fixes protection settings that would stop the run, then holds.
@@ -3872,14 +4125,27 @@ impl AnyPose<'_> {
     async fn rest_pose(&mut self) -> CalResult<()> {
         let at = |m: &ArmModel, j: usize, f: f64| m.joints[j].lower + f * m.joints[j].span();
         let q2 = at(&self.model, J2, 0.01);
-        self.goto_pitch(HUB_POSE).await?;
-        // Lay the column back along the balance table, then fold the forearm over it.
-        for k in 1..=4 {
-            let pose = self.tables[J2 - 1].pose(q2 * k as f64 / 4.0);
-            self.goto_pitch(pose).await?;
+        let folded = [q2, at(&self.model, J3, 0.5), at(&self.model, J4, 0.95)];
+        // (A step that is done again after a pause may find the arm folded already, or on its
+        // last leg down: there is no planned way back up from there, and none is needed.)
+        let q = self.q_all();
+        let now = [q[J2], q[J3], q[J4]];
+        let is_folded = now.iter().zip(folded).all(|(a, b)| (a - b).abs() < deg(4.0))
+            // The shoulder is down and the arm lies on the table or on itself: nothing can
+            // drop from here either.
+            || ((now[0] - folded[0]).abs() < deg(4.0) && self.model.clearance(&q) < 0.002);
+        let last_leg = !self.path_is_clear(now, HUB_POSE) && self.path_is_clear(now, folded);
+        if !is_folded && !last_leg {
+            self.goto_pitch(HUB_POSE).await?;
+            // Lay the column back along the balance table, then fold the forearm over it.
+            for k in 1..=4 {
+                let pose = self.tables[J2 - 1].pose(q2 * k as f64 / 4.0);
+                self.goto_pitch(pose).await?;
+            }
         }
-        self.goto_pitch([q2, at(&self.model, J3, 0.5), at(&self.model, J4, 0.95)])
-            .await?;
+        if !is_folded {
+            self.goto_pitch(folded).await?;
+        }
         // Lower the gripper until it is just above the table / base, so it has nowhere to
         // drop to when the torque goes off.
         let mut q = self.q_all();
@@ -3927,6 +4193,18 @@ pub(super) mod test_probe {
         /// Added to the estimate (rad).
         pub static BIAS: Cell<f64> = const { Cell::new(0.0) };
         pub static ESTIMATE: Cell<Option<Estimate>> = const { Cell::new(None) };
+        /// This step fails once, this many seconds after it started.
+        pub static FAIL_STEP: Cell<Option<(u32, f64)>> = const { Cell::new(None) };
+    }
+
+    pub fn step_fails(step: u32, running_s: f64) -> bool {
+        let fails = FAIL_STEP
+            .get()
+            .is_some_and(|(s, after)| s == step && running_s >= after);
+        if fails {
+            FAIL_STEP.set(None);
+        }
+        fails
     }
 
     pub fn break_offset_write(joint: usize) -> bool {

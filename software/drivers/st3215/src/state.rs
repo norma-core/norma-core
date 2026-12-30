@@ -18,6 +18,8 @@ pub enum CalibrationStatus {
     Done,
     Failed,
     Stopped,
+    /// A step failed and the run waits for a resume (see `AutoCalibrationState.Status`).
+    Paused,
 }
 
 #[derive(Default)]
@@ -35,6 +37,8 @@ pub struct ST3215BusCommunicator {
     state: Arc<parking_lot::RwLock<InferenceState>>,
     bounds: Arc<parking_lot::RwLock<MotorBounds>>,
     calibration_stops: Arc<parking_lot::RwLock<CalibrationStops>>,
+    /// The "resume" switch of the running calibration of each bus (see `PAUSED`).
+    calibration_resumes: Arc<parking_lot::RwLock<CalibrationStops>>,
     calibration_warnings: Arc<parking_lot::RwLock<CalibrationWarnings>>,
     snapshot_gate: SnapshotGate,
 }
@@ -65,6 +69,7 @@ impl ST3215BusCommunicator {
             state: Arc::new(parking_lot::RwLock::new(InferenceState::default())),
             bounds: Arc::new(parking_lot::RwLock::new(HashMap::new())),
             calibration_stops: Arc::new(parking_lot::RwLock::new(HashMap::new())),
+            calibration_resumes: Arc::new(parking_lot::RwLock::new(HashMap::new())),
             calibration_warnings: Arc::new(parking_lot::RwLock::new(HashMap::new())),
             snapshot_gate,
         })
@@ -82,6 +87,28 @@ impl ST3215BusCommunicator {
 
     pub fn clear_calibration_stop(&self, bus_serial: &str) {
         self.calibration_stops.write().remove(bus_serial);
+    }
+
+    /// The switch a paused calibration of this bus waits for.
+    pub fn set_calibration_resume(&self, bus_serial: &str, resume_flag: Arc<AtomicBool>) {
+        self.calibration_resumes
+            .write()
+            .insert(bus_serial.to_string(), resume_flag);
+    }
+
+    pub fn get_calibration_resume(&self, bus_serial: &str) -> Option<Arc<AtomicBool>> {
+        self.calibration_resumes.read().get(bus_serial).cloned()
+    }
+
+    /// Forgets the switch, if it still is this one (a newer run may have set its own).
+    pub fn clear_calibration_resume(&self, bus_serial: &str, resume_flag: &Arc<AtomicBool>) {
+        let mut resumes = self.calibration_resumes.write();
+        if resumes
+            .get(bus_serial)
+            .is_some_and(|f| Arc::ptr_eq(f, resume_flag))
+        {
+            resumes.remove(bus_serial);
+        }
     }
 
     pub fn update_calibration_progress(
@@ -137,6 +164,9 @@ impl ST3215BusCommunicator {
                         CalibrationStatus::Stopped => {
                             st3215_proto::auto_calibration_state::Status::Stopped as i32
                         }
+                        CalibrationStatus::Paused => {
+                            st3215_proto::auto_calibration_state::Status::Paused as i32
+                        }
                     },
                     current_step,
                     total_steps,
@@ -186,7 +216,7 @@ impl ST3215BusCommunicator {
     }
 
     /// After a freeze: drops the status of a failed or stopped auto-calibration, and keeps
-    /// the one of a run that is in progress or done. The auto-calibration ends with a freeze
+    /// the one of a run that is in progress, paused or done. The auto-calibration ends with a freeze
     /// of its own, so clearing here would wipe "Calibration Complete" and the warnings (a
     /// loose joint) a moment after they are set; they stay until the next reset or run.
     pub fn clear_auto_calibration_after_freeze(&self, bus_serial: &str) {
@@ -200,7 +230,9 @@ impl ST3215BusCommunicator {
                 .find(|b| b.bus.as_ref().map(|b| b.serial_number.as_str()) == Some(bus_serial))
                 .and_then(|b| b.auto_calibration.as_ref())
                 .is_some_and(|c| {
-                    c.status == Status::InProgress as i32 || c.status == Status::Done as i32
+                    c.status == Status::InProgress as i32
+                        || c.status == Status::Paused as i32
+                        || c.status == Status::Done as i32
                 })
         };
         if !keep {

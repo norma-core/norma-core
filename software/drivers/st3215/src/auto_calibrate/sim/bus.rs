@@ -36,6 +36,10 @@ pub struct SimBus {
     pub outcome: Mutex<Option<(CalibrationStatus, String)>>,
     /// Warnings of the run, as the UI would show them.
     pub warnings: Mutex<Vec<String>>,
+    /// How many times the run has paused.
+    pub pauses: Mutex<u32>,
+    /// The error of every pause.
+    pub pause_errors: Mutex<Vec<String>>,
     /// Reads of this motor (id) after its first one time out until this (virtual) time, see
     /// `fail_read`; the count of its reads so far.
     failing: Mutex<Option<(u32, f64, u32)>>,
@@ -80,6 +84,8 @@ impl SimBus {
             stop: AtomicBool::new(false),
             outcome: Mutex::new(None),
             warnings: Mutex::new(Vec::new()),
+            pauses: Mutex::new(0),
+            pause_errors: Mutex::new(Vec::new()),
             failing: Mutex::new(None),
             lost_offset_writes: Mutex::new(0),
         });
@@ -264,6 +270,12 @@ impl CalibrationBus for SimBus {
         error_message: Option<&str>,
     ) {
         self.world.lock().set_phase(phase);
+        if status == CalibrationStatus::Paused {
+            *self.pauses.lock() += 1;
+            self.pause_errors
+                .lock()
+                .push(error_message.unwrap_or("").to_string());
+        }
         *self.outcome.lock() = Some((status, error_message.unwrap_or("").to_string()));
         let mut state = self.state.lock();
         state.buses[0].auto_calibration = Some(AutoCalibrationState {
@@ -272,6 +284,7 @@ impl CalibrationBus for SimBus {
                 CalibrationStatus::Done => auto_calibration_state::Status::Done as i32,
                 CalibrationStatus::Failed => auto_calibration_state::Status::Failed as i32,
                 CalibrationStatus::Stopped => auto_calibration_state::Status::Stopped as i32,
+                CalibrationStatus::Paused => auto_calibration_state::Status::Paused as i32,
             },
             current_step,
             total_steps,

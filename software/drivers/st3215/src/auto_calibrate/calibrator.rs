@@ -46,6 +46,8 @@ pub struct ST3215Calibrator {
     command_counter: u64,
     motor_positions: HashMap<u8, BTreeSet<u16>>,
     stop_requested: Arc<AtomicBool>,
+    /// Set from outside to go on after `mark_paused`; `None` for a run that cannot pause.
+    resume_requested: Option<Arc<AtomicBool>>,
     current_step: u32,
     total_steps: u32,
     active_motors: Vec<u8>,
@@ -68,6 +70,7 @@ impl ST3215Calibrator {
             command_counter: 0,
             motor_positions: HashMap::new(),
             stop_requested,
+            resume_requested: None,
             current_step: 0,
             total_steps: 0,
             active_motors: Vec::new(),
@@ -82,6 +85,65 @@ impl ST3215Calibrator {
         self.warnings.push(warning);
         self.comm
             .set_calibration_warnings(&self.target_bus_serial, &self.warnings);
+    }
+
+    /// Makes the run able to pause: `flag` is the switch that ends a pause.
+    pub fn set_resume_flag(&mut self, flag: Arc<AtomicBool>) {
+        self.resume_requested = Some(flag);
+    }
+
+    pub fn can_pause(&self) -> bool {
+        self.resume_requested.is_some()
+    }
+
+    /// Forgets the warnings after the first `count` (a step that is done again gives its
+    /// own).
+    pub fn keep_warnings(&mut self, count: usize) {
+        if self.warnings.len() > count {
+            self.warnings.truncate(count);
+            self.comm
+                .set_calibration_warnings(&self.target_bus_serial, &self.warnings);
+        }
+    }
+
+    pub fn warnings_count(&self) -> usize {
+        self.warnings.len()
+    }
+
+    /// Starts step `step` (1..=total), also a second time.
+    pub async fn begin_step(
+        &mut self,
+        step: u32,
+        phase: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.check_stop().await?;
+        self.current_step = step;
+        info!(
+            "Calibration step {}/{}: {}",
+            self.current_step, self.total_steps, phase
+        );
+        self.update_calibration_state(phase, crate::state::CalibrationStatus::InProgress, None);
+        Ok(())
+    }
+
+    /// The step failed with `error` and the run waits for a resume. A resume asked for
+    /// earlier does not count.
+    pub fn mark_paused(&mut self, phase: &str, error: &str) {
+        info!(
+            "Calibration paused at step {}/{} ({}): {}",
+            self.current_step, self.total_steps, phase, error
+        );
+        if let Some(flag) = &self.resume_requested {
+            flag.store(false, Ordering::Relaxed);
+        }
+        self.update_calibration_state(phase, crate::state::CalibrationStatus::Paused, Some(error));
+    }
+
+    /// True once after a resume was asked for.
+    pub fn take_resume(&self) -> bool {
+        self.resume_requested
+            .as_ref()
+            .is_some_and(|flag| flag.swap(false, Ordering::Relaxed))
     }
 
     pub fn set_active_motors(&mut self, motor_ids: Vec<u8>) {

@@ -347,6 +347,22 @@ impl St3215PortMeta {
 
                         continue;
                     }
+                    if signal_is_cmd && command.auto_calibrate.as_ref().is_some_and(|c| c.resume) {
+                        match comm.get_calibration_resume(&target_serial) {
+                            Some(resume_flag) => {
+                                resume_flag.store(true, Ordering::Relaxed);
+                                log::info!(
+                                    "Resume of the auto-calibration asked for bus '{}'",
+                                    target_serial
+                                );
+                            }
+                            None => log::warn!(
+                                "Resume: no auto-calibration is running on bus '{}'",
+                                target_serial
+                            ),
+                        }
+                        continue;
+                    }
                     if signal_is_cmd && command.stop_auto_calibrate.is_some() {
                         log::info!(
                             "Stop auto-calibration command received for bus '{}'",
