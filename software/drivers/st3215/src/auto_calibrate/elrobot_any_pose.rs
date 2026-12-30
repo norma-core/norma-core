@@ -3279,11 +3279,6 @@ impl AnyPose<'_> {
     }
 
     async fn stand_up_rounds(&mut self) -> CalResult<()> {
-        // The arm settles after the hold, before the first wiggle measures gravity.
-        self.pause(700).await?;
-        for _ in 0..3 {
-            self.wait_fresh(&[J2]).await?;
-        }
         let mut last = [Raise::Balanced; JOINTS];
         for round in 0..STAND_UP_ROUNDS_MAX {
             let mut settled = true;
