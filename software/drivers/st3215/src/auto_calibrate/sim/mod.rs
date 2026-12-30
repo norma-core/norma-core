@@ -32,7 +32,8 @@
 //! Not modelled: joint coupling (each joint is integrated on its own with a
 //! pose-dependent inertia), gear backlash and elasticity, cables, contact
 //! friction on the table, the real shape of the parts (capsules only), servo
-//! temperature, bus errors and timeouts, the I and D terms of the servo PID.
+//! temperature, random bus errors and timeouts (a test can ask for single ones:
+//! `Trial::failed_read`, a lost Offset write), the I and D terms of the servo PID.
 //!
 //! # Two stages
 //!

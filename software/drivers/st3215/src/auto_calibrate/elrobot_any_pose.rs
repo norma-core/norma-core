@@ -1,9 +1,9 @@
 //! ElRobot auto-calibration that can start from any pose.
 //!
-//! The old script (`elrobot.rs`) replays fixed moves and only works from one
-//! folded start pose. This one finds out where the arm is and never assumes a
-//! start pose. Nobody has to touch the arm: every stop is found by the motors,
-//! or the run ends with a clear error.
+//! It finds out where the arm is and never assumes a start pose (the fixed
+//! script it replaced only worked from one folded pose). Nobody has to touch
+//! the arm: every stop is found by the motors, or the run ends with a clear
+//! error.
 //!
 //! 1. Hold: motors without torque (or straining, or tripped) are restarted at
 //!    their present position, motors that hold comfortably keep their goal.
@@ -41,9 +41,13 @@
 //!    are reached with the arm folded as far as it goes, and the way back up
 //!    needs the least torque. Planned moves between poses are checked with
 //!    forward kinematics before they are made.
-//! 6. Motor 1, a second look at the wrist pitch stops in the known-clear
-//!    upright pose, then the same folded rest pose the old script ends in,
-//!    then the usual FreezeCalibration command (same format as before).
+//! 6. Motor 1, then a second look at the wrist pitch stops in the known-clear
+//!    upright pose (only when their first range came out short, see
+//!    `RECHECK_SHORT`), then the folded rest pose, then the usual
+//!    FreezeCalibration command (same format as before).
+//!
+//! (The progress the user sees has 14 steps, `TOTAL_STEPS`: the six parts above
+//! are cut finer there. "Step 7" in a comment below means progress step 7.)
 //!
 //! How a stop is found: the goal of the sweeping motor runs ahead of it at the sweep speed
 //! (never more than 100 steps ahead). The stop counts when the position has stayed within
@@ -66,8 +70,10 @@
 //! Every measured range is compared with the span expected from the URDF
 //! limits. A short range is never accepted: the torque limit is raised once,
 //! and if the joint still cannot finish, the run ends with an error. The same
-//! goes for a range that is too long, a motor that gives way during a
-//! measurement and an arm that cannot be balanced.
+//! goes for a motor that gives way during a measurement and an arm that cannot
+//! be balanced. A range that is a little too long (up to `LOOSE_SPAN_TOLERANCE`
+//! steps over the span) is saved, and the user gets a warning that the joint
+//! may be loose; longer than that ends the run with an error.
 //!
 //! The EEPROM Offset is written only when a position would come too close to
 //! the edge of the 0..4095 window of the servo (typically 5-8 writes per run
@@ -83,8 +89,6 @@
 //! writes the standard values back at the end. A failed or stopped run writes the
 //! old values back too, except on a motor that still holds the arm (the normal
 //! 25 % would let it sink); the error message names those motors.
-//!
-//! The algorithm is picked with `ST3215_ELROBOT_CALIBRATION=any-pose` (see `mod.rs`).
 
 use super::bus::CalibrationBus;
 use super::calibrator::ST3215Calibrator;
@@ -822,7 +826,7 @@ struct AnyPose<'a> {
     known_amplitude: [f64; JOINTS],
 }
 
-/// Starts the calibration in the background (same contract as `elrobot::auto_calibrate`).
+/// Starts the calibration in the background (same contract as `so101::auto_calibrate`).
 pub async fn auto_calibrate(
     target_bus_serial: String,
     comm: Arc<ST3215BusCommunicator>,
@@ -2788,7 +2792,9 @@ impl AnyPose<'_> {
     ///
     /// A stop short of the predicted place may be a stall: the torque limit is raised once.
     /// A stop PAST the predicted place is no stall, and more torque only presses the stop
-    /// further in: the run ends with the "range is longer" error. (A real follower, motor 4,
+    /// further in: up to `long_span_tolerance` past it the stop is taken (the user gets the
+    /// "may be loose" warning), further than that the run ends with the "range is longer"
+    /// error. (A real follower, motor 4,
     /// 2026-12-07: stops 81 and then, with more torque, 89 steps past the prediction were
     /// taken for "stopped short" and reported as "too weak ... stalls 89 steps before its
     /// stop".)
@@ -3612,7 +3618,8 @@ impl AnyPose<'_> {
 
     /// Motor 3 backwards to its stop while motor 4 turns the other way (forearm stays up).
     /// With the plumb line of the forearm this also gives the angle of motor 2. The plumb line
-    /// comes from the load of motor 4 during all its moves since step 7 began (`plumb_fit`);
+    /// comes from the load of motor 4 during all its moves since progress step 7 ("Motor 4:
+    /// finding the first end") began (`plumb_fit`);
     /// "the forearm stands upright after `forearm_up`" is only the fallback.
     async fn first_stop_of_motor3(&mut self) -> CalResult<()> {
         self.forearm_up().await?;
@@ -3768,7 +3775,7 @@ impl AnyPose<'_> {
         self.find_predicted_stop(J2, 1, Coupling::Balanced).await
     }
 
-    /// The pose the old script ends in: motor 2 at 1 %, motor 3 at 50 %, motor 4 at 95 % of
+    /// The folded rest pose: motor 2 at 1 %, motor 3 at 50 %, motor 4 at 95 % of
     /// their ranges. The arm lies folded on its own stops, so it stays put when the freeze
     /// command resets the motors (torque off).
     async fn rest_pose(&mut self) -> CalResult<()> {

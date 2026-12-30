@@ -241,7 +241,7 @@ impl Servo {
         let te = RamRegister::TorqueEnable.address() as usize;
         let goal = RamRegister::GoalPosition.address() as usize;
         if addr <= goal + 1 && addr + data.len() > goal && !self.torque_on() {
-            // Writing a goal position switches the torque on (the old script relies on it).
+            // Writing a goal position switches the torque on (as the real servo does).
             self.reg[te] = 1;
         }
         if (addr <= te && addr + data.len() > te) || (!was_on && self.torque_on()) {

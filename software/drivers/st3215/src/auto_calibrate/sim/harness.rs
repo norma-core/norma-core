@@ -5,8 +5,8 @@ use super::bus::{Recording, SimBus, SIM_SERIAL};
 use super::check::CheckConfig;
 use super::world::{supply_profiles, Rng, World};
 use crate::auto_calibrate::bus::CalibrationBus;
+use crate::auto_calibrate::elrobot_any_pose;
 use crate::auto_calibrate::elrobot_model::*;
-use crate::auto_calibrate::{elrobot, elrobot_any_pose};
 use crate::protocol::{EepromRegister, RamRegister};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -22,7 +22,7 @@ const RUN_TIMEOUT_S: u64 = 1200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Start {
-    /// The folded pose the old script ends in (and is meant to start from), torque off.
+    /// The folded rest pose a calibration ends in, torque off.
     RestPose,
     /// Random valid pose, then torque off: the arm falls and comes to rest on the table and
     /// its own stops. Nothing else supports it. (Every start is torque off: a run never
@@ -36,12 +36,6 @@ pub enum Start {
     /// the arm falls from there as the real one does (test sets A, B, C; see
     /// `elrobot_sim_abc_sets`). Values outside a joint's range are kept just inside it.
     Positions([u16; JOINTS]),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Algo {
-    Old,
-    AnyPose,
 }
 
 /// Which physics model a trial runs on.
@@ -60,7 +54,6 @@ pub struct Trial {
     pub seed: u64,
     pub profile: usize,
     pub start: Start,
-    pub algo: Algo,
     pub model: SimModel,
     /// Use the pessimistic firmware model for Offset writes (see `World`).
     pub pessimistic_offset: bool,
@@ -154,9 +147,8 @@ fn circular_diff(a: f64, b: f64) -> f64 {
     d.min(TICKS_PER_REV - d)
 }
 
-/// The pose the old script leaves the arm in: motor 2 at 1 %, motor 3 at 50 %, motor 4 at 95 %
-/// of their ranges, gripper half open, the rest centred. It is used as the old script's
-/// "intended" start pose: its fixed shifts only make sense from there.
+/// The folded rest pose a calibration leaves the arm in: motor 2 at 1 %, motor 3 at 50 %,
+/// motor 4 at 95 % of their ranges, gripper half open, the rest centred.
 pub fn rest_pose(model: &ArmModel) -> [f64; JOINTS] {
     let at = |j: usize, f: f64| model.joints[j].lower + f * model.joints[j].span();
     [
@@ -345,21 +337,8 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
             });
         }
         let run = async {
-            match trial.algo {
-                Algo::Old => {
-                    elrobot::run_elrobot_calibration(SIM_SERIAL.to_string(), dyn_bus, rx, stop)
-                        .await
-                }
-                Algo::AnyPose => {
-                    elrobot_any_pose::run_any_pose_calibration(
-                        SIM_SERIAL.to_string(),
-                        dyn_bus,
-                        rx,
-                        stop,
-                    )
-                    .await
-                }
-            }
+            elrobot_any_pose::run_any_pose_calibration(SIM_SERIAL.to_string(), dyn_bus, rx, stop)
+                .await
         };
         let result = tokio::time::timeout(Duration::from_secs(RUN_TIMEOUT_S), run).await;
         let time_s = bus.world.lock().t;
@@ -611,24 +590,21 @@ fn median(values: &mut [f64]) -> f64 {
     values[values.len() / 2]
 }
 
-/// One line per (algorithm, supply profile, start kind), then the failure reasons.
+/// One line per (supply profile, start kind), then the failure reasons.
 pub fn report(title: &str, trials: &[Trial], outcomes: &[Outcome]) -> String {
     let profiles = supply_profiles();
     // (Stage 1 and stage 2 are never mixed in one table, so the model is not part of the key.)
-    let mut groups: BTreeMap<(Algo, usize, Start), Vec<&Outcome>> = BTreeMap::new();
+    let mut groups: BTreeMap<(usize, Start), Vec<&Outcome>> = BTreeMap::new();
     for (t, o) in trials.iter().zip(outcomes) {
-        groups
-            .entry((t.algo, t.profile, t.start))
-            .or_default()
-            .push(o);
+        groups.entry((t.profile, t.start)).or_default().push(o);
     }
     let mut s = format!("\n=== {} ===\n", title);
     s.push_str(&format!(
-        "{:<8} {:<19} {:<13} {:>6} {:>6} {:>5} {:>5} {:>7} {:>7} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6} {:>5}\n",
-        "algo", "supply", "start", "trials", "pass%", "early", "falls", "t_med", "t_max", "err_max", "F_max", "stopNm", "ofs_wr",
+        "{:<19} {:<13} {:>6} {:>6} {:>5} {:>5} {:>7} {:>7} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6} {:>5}\n",
+        "supply", "start", "trials", "pass%", "early", "falls", "t_med", "t_max", "err_max", "F_max", "stopNm", "ofs_wr",
         "su_med", "su_max", "down"
     ));
-    for ((algo, profile, start), outs) in &groups {
+    for ((profile, start), outs) in &groups {
         let n = outs.len();
         let passed = outs.iter().filter(|o| o.pass).count();
         let early = outs.iter().filter(|o| o.early_stop).count();
@@ -649,8 +625,7 @@ pub fn report(title: &str, trials: &[Trial], outcomes: &[Outcome]) -> String {
         let stand_up_max = stand_ups.iter().cloned().fold(0.0, f64::max);
         let down = outs.iter().filter(|o| o.stayed_down()).count();
         s.push_str(&format!(
-            "{:<8} {:<19} {:<13} {:>6} {:>6.1} {:>5} {:>5} {:>7.0} {:>7.0} {:>7.1} {:>7.1} {:>6.2} {:>6.0} {:>6.0} {:>6.0} {:>5}\n",
-            format!("{:?}", algo),
+            "{:<19} {:<13} {:>6} {:>6.1} {:>5} {:>5} {:>7.0} {:>7.0} {:>7.1} {:>7.1} {:>6.2} {:>6.0} {:>6.0} {:>6.0} {:>5}\n",
             profiles[*profile].name,
             format!("{:?}", start),
             n,

@@ -9,59 +9,11 @@ use std::sync::atomic::Ordering;
 
 pub mod bus;
 pub mod calibrator;
-mod elrobot;
 mod elrobot_any_pose;
 pub mod elrobot_model;
 #[cfg(test)]
 mod sim;
 mod so101;
-
-/// Which ElRobot (8 motor) calibration runs.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ElrobotAlgorithm {
-    /// Works from any start pose (`elrobot_any_pose.rs`).
-    AnyPose,
-    /// The old fixed 33-step script; needs the folded start pose (`elrobot.rs`).
-    FixedScript,
-}
-
-/// Environment variable that picks the ElRobot calibration: `any-pose` or `fixed`.
-/// It is read each time a calibration starts.
-pub const ELROBOT_ALGORITHM_ENV: &str = "ST3215_ELROBOT_CALIBRATION";
-
-/// The default. It stays on the old script while the any-pose calibration is still being
-/// tested: it has run on a real follower and a real leader (see the comments in
-/// `elrobot_any_pose.rs`), and in the simulator it passes on the 12 V follower and most 7 V
-/// leader starts, but a 1:147 leader can still fall while it stands up (`sim/tests.rs`).
-/// Leaders below 6 V stop before moving.
-pub const ELROBOT_ALGORITHM_DEFAULT: ElrobotAlgorithm = ElrobotAlgorithm::FixedScript;
-
-impl ElrobotAlgorithm {
-    /// Parses the value of `ELROBOT_ALGORITHM_ENV`. Unknown values give `None`.
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
-            "any-pose" | "anypose" | "any" | "new" => Some(Self::AnyPose),
-            "fixed" | "fixed-script" | "old" => Some(Self::FixedScript),
-            _ => None,
-        }
-    }
-
-    /// The algorithm for this calibration: the environment variable, else the default.
-    pub fn from_env() -> Self {
-        match std::env::var(ELROBOT_ALGORITHM_ENV) {
-            Ok(v) if !v.trim().is_empty() => Self::parse(&v).unwrap_or_else(|| {
-                log::warn!(
-                    "{}={:?} is not known (use any-pose or fixed); using {:?}",
-                    ELROBOT_ALGORITHM_ENV,
-                    v,
-                    ELROBOT_ALGORITHM_DEFAULT
-                );
-                ELROBOT_ALGORITHM_DEFAULT
-            }),
-            _ => ELROBOT_ALGORITHM_DEFAULT,
-        }
-    }
-}
 
 /// Main auto-calibration entry point
 ///
@@ -138,21 +90,8 @@ pub async fn calibrate(
             existing_stop_flag.store(true, Ordering::Relaxed);
         }
 
-        let algorithm = ElrobotAlgorithm::from_env();
-        log::info!(
-            "ElRobot calibration: {:?} (set {} to change)",
-            algorithm,
-            ELROBOT_ALGORITHM_ENV
-        );
-        let started = match algorithm {
-            ElrobotAlgorithm::AnyPose => {
-                elrobot_any_pose::auto_calibrate(bus_info.serial_number.clone(), comm.clone()).await
-            }
-            ElrobotAlgorithm::FixedScript => {
-                elrobot::auto_calibrate(bus_info.serial_number.clone(), found_motors, comm.clone())
-                    .await
-            }
-        };
+        let started =
+            elrobot_any_pose::auto_calibrate(bus_info.serial_number.clone(), comm.clone()).await;
         let stop_flag = started.map_err(|e| protocol::Error::InvalidData {
             msg: format!("Auto-calibration failed: {}", e),
             source_packet: Bytes::new(),
@@ -163,30 +102,5 @@ pub async fn calibrate(
         Ok(Some(stop_flag))
     } else {
         Ok(None)
-    }
-}
-#[cfg(test)]
-mod algorithm_tests {
-    use super::ElrobotAlgorithm;
-
-    #[test]
-    fn parses_the_algorithm_names() {
-        assert_eq!(
-            ElrobotAlgorithm::parse("any-pose"),
-            Some(ElrobotAlgorithm::AnyPose)
-        );
-        assert_eq!(
-            ElrobotAlgorithm::parse(" ANY_POSE "),
-            Some(ElrobotAlgorithm::AnyPose)
-        );
-        assert_eq!(
-            ElrobotAlgorithm::parse("fixed"),
-            Some(ElrobotAlgorithm::FixedScript)
-        );
-        assert_eq!(
-            ElrobotAlgorithm::parse("old"),
-            Some(ElrobotAlgorithm::FixedScript)
-        );
-        assert_eq!(ElrobotAlgorithm::parse("fast"), None);
     }
 }
