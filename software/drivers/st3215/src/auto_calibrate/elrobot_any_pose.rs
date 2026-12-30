@@ -949,6 +949,11 @@ pub(super) async fn run_any_pose_calibration(
                 )
                 .into());
             }
+        } else if !stopped && run.j.iter().any(|m| m.torque_on) {
+            // The user must know that the arm is not at rest: it stands and its motors are on.
+            if let Err(e) = result {
+                result = Err(format!("{}. The motors still hold the arm (torque is on)", e).into());
+            }
         }
     }
 
@@ -2049,6 +2054,36 @@ impl AnyPose<'_> {
         }
     }
 
+    /// One line for the log about a move that failed: per motor start, target, goal, position,
+    /// load, current, voltage and torque limit.
+    fn move_report(
+        &self,
+        joints: &[usize],
+        goal: &dyn Fn(usize) -> i64,
+        starts: &[i64],
+        targets: &[(usize, i64)],
+    ) -> String {
+        joints
+            .iter()
+            .enumerate()
+            .map(|(k, &j)| {
+                format!(
+                    "motor {}: {} -> {}, goal {}, at {}, load {}, current {}, {:.1} V, limit {:?}",
+                    j + 1,
+                    starts[k],
+                    targets[k].1,
+                    goal(k),
+                    self.j[j].u,
+                    self.j[j].load,
+                    self.j[j].current,
+                    self.j[j].voltage,
+                    self.j[j].limit_written
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     /// Moves several motors to absolute positions together (same duration for all).
     /// Returns false when a motor could not follow (blocked or too weak).
     async fn move_joints(&mut self, targets: &[(usize, i64)], speed: f64) -> CalResult<bool> {
@@ -2104,6 +2139,12 @@ impl AnyPose<'_> {
                 stalled = Duration::ZERO;
             }
             if stalled > Duration::from_millis(1200) {
+                info!(
+                    "Move stopped: lag {} steps for 1.2 s at {:.0} % of the way; {}",
+                    lag,
+                    s * 100.0,
+                    self.move_report(&joints, &|k| goal(k), &starts, targets)
+                );
                 self.stop_here(&joints).await?;
                 self.pause(200).await?;
                 return Ok(false);
@@ -2122,6 +2163,13 @@ impl AnyPose<'_> {
                         .map(|&(j, t)| (t - self.j[j].u).abs())
                         .max()
                         .unwrap();
+                    if worst > 110 {
+                        info!(
+                            "Move ended {} steps short; {}",
+                            worst,
+                            self.move_report(&joints, &|k| goal(k), &starts, targets)
+                        );
+                    }
                     return Ok(worst <= 110);
                 }
             }
@@ -2837,9 +2885,17 @@ impl AnyPose<'_> {
                 .into());
             }
             if !hit && self.overloaded.is_none() {
+                // The search ended without a stop: the joint went all the way it was given.
+                let longest = self.model.span_ticks(j);
                 return Err(format!(
-                    "Motor {}: no stop where expected; the range is longer than the model says",
-                    j + 1
+                    "Motor {}: no stop found up to {} steps past the expected place: range of more than {} \
+                     steps is longer than expected ({:.0}, at most {} more); wrong joint, broken stop, or a \
+                     stop that gives way under the push?",
+                    j + 1,
+                    past,
+                    (u - if dir < 0 { hi } else { lo }).abs(),
+                    longest,
+                    long
                 )
                 .into());
             }
@@ -2963,6 +3019,13 @@ impl AnyPose<'_> {
             );
             return Err("No clear path for the planned pose (table or arm in the way)".into());
         };
+        info!(
+            "Planned pose {:?} deg from {:?} deg: route of {} leg(s), model load {:.2} N*m",
+            target.map(|v| v.to_degrees().round()),
+            now.map(|v| v.to_degrees().round()),
+            route.len(),
+            best.as_ref().map(|b| b.0).unwrap_or(0.0)
+        );
         for leg in route.clone() {
             let targets = [
                 (J2, self.u_for(J2, leg[0])),
