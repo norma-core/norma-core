@@ -214,8 +214,8 @@ impl Servo {
         self.torque_on() && self.duty.abs() >= self.torque_limit() - 1e-9
     }
 
-    /// Applies a register write. `displayed` is the present position in the frame *after* the
-    /// write (the caller recomputes it when the offset changes).
+    /// Applies a register write. `displayed_before` is the present position in the frame
+    /// *before* the write.
     fn write(
         &mut self,
         addr: usize,
@@ -442,50 +442,6 @@ impl World {
             });
         }
         self.phase = phase.to_string();
-    }
-
-    /// The present true state, for a recording (`phases` collects the phase names).
-    pub fn record_frame(&self, phases: &mut Vec<String>) -> super::bus::Frame {
-        let frames = self.model.fk(&self.q);
-        let mm = |p: [f64; 3]| p.map(|v| (v * 1000.0 * 10.0).round() / 10.0);
-        let ends = self
-            .model
-            .capsules
-            .iter()
-            .map(|c| {
-                let a = mm(self.model.point(&frames, c.body, c.a));
-                let b = mm(self.model.point(&frames, c.body, c.b));
-                [a[0], a[1], a[2], b[0], b[1], b[2]]
-            })
-            .collect();
-        let phase = match phases.iter().position(|p| *p == self.phase) {
-            Some(i) => i,
-            None => {
-                phases.push(self.phase.clone());
-                phases.len() - 1
-            }
-        };
-        let mut duty = [0; JOINTS];
-        let mut on = 0u8;
-        for (i, s) in self.servos.iter().enumerate() {
-            duty[i] = (s.duty * 100.0).round() as i32;
-            if s.torque_on() {
-                on |= 1 << i;
-            }
-        }
-        let mut joints = [[0.0; 3]; JOINTS];
-        for (i, p) in joints.iter_mut().enumerate() {
-            *p = mm(frames.origin[i + 1]);
-        }
-        super::bus::Frame {
-            t: self.t,
-            ends,
-            joints,
-            duty,
-            on,
-            phase,
-            contact: (self.last_contact * 10.0).round() / 10.0,
-        }
     }
 
     pub fn advance(&mut self, duration: f64) {
@@ -812,6 +768,16 @@ impl World {
         let displayed = self.displayed(i);
         let restart = self.offset_write_restarts_profile;
         self.servos[i].write(addr as usize, data, displayed, restart);
+    }
+
+    /// True when this motor holds a buffered write of its Offset register (it waits for the
+    /// Action command).
+    pub fn offset_write_is_buffered(&self, motor_id: u32) -> bool {
+        (1..=JOINTS as u32).contains(&motor_id)
+            && self.servos[motor_id as usize - 1]
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.0 == EepromRegister::Offset.address() as usize)
     }
 
     /// Executes one bus command. Returns the motor ids whose `last_command` must be updated.

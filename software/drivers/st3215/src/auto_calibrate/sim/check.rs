@@ -42,9 +42,9 @@ const SETTLE_FORCE: f64 = 8.0;
 pub struct CheckConfig {
     pub backlash: bool,
     pub elasticity: bool,
-    /// Joint Coulomb friction, table friction and the small viscous terms.
     /// Off-diagonal terms of the mass matrix and the Coriolis / centrifugal torques.
     pub coupling: bool,
+    /// Joint Coulomb friction, table friction and the small viscous terms.
     pub friction: bool,
     /// Friction between the arm and the table (needs `friction`).
     pub table_friction: bool,
@@ -215,13 +215,11 @@ impl Check {
         let table_mu = spread(0.25, 0.6, 0.4);
         // Parts two joints apart are built to pass each other closely (and partly overlap
         // in the CAD at the joint limits): like the simple model, only parts at least two
-        // joints apart are checked, and of those the ones listed in `SELF_SKIP` are left out.
+        // joints apart are checked.
         let mut self_pairs = Vec::new();
         for a in 2..BODIES {
             for b in 0..=a - 2 {
-                if !self_skip(world.model.variant, a, b) {
-                    self_pairs.push((a, b));
-                }
+                self_pairs.push((a, b));
             }
         }
         Self {
@@ -468,13 +466,7 @@ impl Check {
     }
 }
 
-/// Body pairs (a > b) left out of the self-collision check: the mesh spheres of these
-/// neighbours-of-neighbours overlap inside the normal joint range (see `check_tests`).
-fn self_skip(_variant: ArmVariant, _a: usize, _b: usize) -> bool {
-    false
-}
-
-/// Solves `a x = b` for a symmetric positive definite matrix given as its Cholesky factor.
+/// Replaces a symmetric positive definite matrix by its Cholesky factor (lower triangle).
 // (Index loops: the plain form of the matrix algorithm.)
 #[allow(clippy::needless_range_loop)]
 fn cholesky(a: &mut [[f64; N]; N]) {

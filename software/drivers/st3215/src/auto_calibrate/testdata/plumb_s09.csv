@@ -1,5 +1,5 @@
 # Motor 4 of a real ElRobot follower during steps 7 and 8 of the any-pose calibration run S09
-# (2026-12-07, failed with "Motor 2: no stop found where the plumb line says it should be").
+# (2026-12-07, the back stop of motor 2 was not found where the estimate put it).
 # Replayed from the station's st3215/inference queue. Format: see `recorded_run` in elrobot_any_pose.rs.
 S09,4051,4275
 0.013,4249,3676,-44,1

@@ -100,7 +100,5 @@ pub mod geometry;
 pub mod harness;
 pub mod world;
 
-#[cfg(test)]
 mod check_tests;
-#[cfg(test)]
 mod tests;

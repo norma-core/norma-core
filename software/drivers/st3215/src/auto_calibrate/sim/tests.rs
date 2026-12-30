@@ -1,4 +1,4 @@
-//! Tests that run the ElRobot calibrations in the simulator.
+//! Tests that run the ElRobot calibration in the simulator.
 //!
 //! Normal `cargo test` runs a few fixed trials (seconds). The Monte-Carlo run is ignored by
 //! default; start it with
@@ -14,6 +14,12 @@ const LEADER_7V_147: usize = 2;
 const LEADER_5V_191: usize = 3;
 const LEADER_5V_147: usize = 4;
 
+/// A trial with the normal settings. Five environment variables change them for every test
+/// that is run, to try a whole test (or the Monte-Carlo run) on a different arm:
+/// `SIM_FRICTION_PCT` (gearbox friction, % of the model's), `SIM_REAL_SERVOS=1` (servos as
+/// soft as the real ones), `SIM_SHOULDER_PCT` (stall torque of motor 2, %),
+/// `SIM_LOOSE_STEPS` with `SIM_LOOSE_MOTOR` (play of one joint; motor 1..8, default 4).
+/// None of them is set in a normal test run.
 fn trial(seed: u64, profile: usize, start: Start) -> Trial {
     Trial {
         seed,
@@ -23,6 +29,7 @@ fn trial(seed: u64, profile: usize, start: Start) -> Trial {
         pessimistic_offset: false,
         stop_after_s: None,
         failed_read: None,
+        lost_offset_writes: 0,
         estimate_bias_deg: 0.0,
         longer_range: None,
         friction_factor: env_num("SIM_FRICTION_PCT", 100) as f64 / 100.0,
@@ -272,7 +279,7 @@ fn elrobot_sim_check_model_is_deterministic() {
 #[test]
 fn elrobot_sim_any_pose_5v_leaders_stop_before_moving() {
     // Leaders are calibrated at 7 V. At 5 V (either gear) the run must end at once, before
-    // anything moves, with the clear "calibrate at 7 V" message, and nothing may fall.
+    // anything moves, with the message that names the 7.0 V limit, and nothing may fall.
     for profile in [LEADER_5V_191, LEADER_5V_147] {
         for (seed, start) in [
             (80_004, Start::RandomResting),
@@ -282,6 +289,15 @@ fn elrobot_sim_any_pose_5v_leaders_stop_before_moving() {
             let o = run_trial(&trial(seed, profile, start));
             assert!(o.early_stop, "profile {}: {:?}", profile, o.reasons);
             assert!(!o.fell);
+            assert!(
+                o.error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("calibrated at 7.0 V or more")),
+                "profile {}: {:?}",
+                profile,
+                o.error
+            );
+            assert_eq!(o.offset_writes, 0, "profile {}", profile);
             assert!(
                 o.time_s < 10.0,
                 "profile {}: stopped after {} s",
@@ -346,7 +362,9 @@ fn elrobot_sim_any_pose_stop_restores_protection_settings() {
     let seed = (80_100..80_200)
         .find(|&s| {
             let w = build_world(&trial(s, LEADER_7V_191, Start::RandomResting));
-            w.servos.iter().all(|s| s.reg[overload] < 100)
+            w.servos
+                .iter()
+                .all(|s| s.reg[overload] == crate::presets::DEFAULT_OVERLOAD_TORQUE)
         })
         .expect("a start with frozen servos");
     let mut t = trial(seed, LEADER_7V_191, Start::RandomResting);
@@ -408,7 +426,7 @@ fn elrobot_sim_any_pose_finds_the_back_stop_with_a_wrong_shoulder_estimate() {
     // Real follower, 2026-12-07 (runs T02 and S09): the estimate of the shoulder angle was
     // 21 and 23 deg too low and the back stop is 2.2 deg behind the URDF limit (range 2152
     // steps, model 2102), so no stop was found within 25 deg of the expected place and the
-    // run failed with "no stop found where the plumb line says it should be". The search
+    // run failed with "Motor 2: no stop found". The search
     // must go on and find it. An estimate that is too high puts the stop well before the
     // expected place; that must not end as "too weak" either.
     for bias in [-24.0, -40.0, 24.0, 40.0] {
@@ -443,21 +461,21 @@ fn elrobot_sim_any_pose_gives_up_when_the_back_stop_is_nowhere_near() {
 
 #[test]
 fn elrobot_sim_any_pose_sends_a_lost_offset_write_again() {
-    // Real follower, 2026-12-08 (run U-P14): the servo did not answer one Offset write. The
-    // goal had been re-labelled for the new Offset all the same, motor 5 ran 1000 steps the
-    // wrong way into its stop, and the run ended with "offset write was not accepted".
-    use crate::auto_calibrate::elrobot_any_pose::test_probe::LOSE_OFFSET_WRITES;
+    // Real follower, 2026-12-08: the servo did not answer one Offset write. The goal had
+    // been re-labelled for the new Offset all the same, and motor 5 ran 1000 steps the wrong
+    // way into its stop.
     for lost in [1, 2] {
-        LOSE_OFFSET_WRITES.set(lost);
-        let o = run_trial(&trial(80_005, FOLLOWER, Start::RandomResting));
-        assert_eq!(LOSE_OFFSET_WRITES.get(), 0, "the run made no offset write");
+        let mut t = trial(80_005, FOLLOWER, Start::RandomResting);
+        t.lost_offset_writes = lost;
+        let o = run_trial(&t);
+        assert_eq!(o.offset_writes_not_lost, 0, "the run made no offset write");
         assert!(o.pass, "{} lost: {:?} {:?}", lost, o.reasons, o.error);
     }
     // Lost every time: a clean error, nothing falls, no motor is left running to a goal in
     // the wrong frame.
-    LOSE_OFFSET_WRITES.set(3);
-    let o = run_trial(&trial(80_005, FOLLOWER, Start::RandomResting));
-    LOSE_OFFSET_WRITES.set(0);
+    let mut t = trial(80_005, FOLLOWER, Start::RandomResting);
+    t.lost_offset_writes = 3;
+    let o = run_trial(&t);
     assert!(!o.pass && !o.fell, "{:?}", o.reasons);
     assert!(
         o.error
@@ -614,7 +632,7 @@ fn elrobot_sim_any_pose_stand_up_is_never_called_done_lying_down() {
 // ───────────── debugging and Monte Carlo ─────────────
 
 /// One trial chosen by environment variables, for debugging:
-/// `SIM_SEED`, `SIM_PROFILE` (0..4), `SIM_START` (0 folded rest pose, 1 random resting), `SIM_PESSIMISTIC=1`, `SIM_STOP=<seconds>` (press Stop then), `SIM_MODEL=1` (check model), plus `SIM_LOG`,
+/// `SIM_SEED`, `SIM_PROFILE` (0..4), `SIM_START` (0 folded rest pose, 1 random resting, 2 lying flat), `SIM_PESSIMISTIC=1`, `SIM_STOP=<seconds>` (press Stop then), `SIM_MODEL=1` (check model), plus `SIM_LOG`,
 /// `SIM_VERBOSE`, `SIM_TRACE=<seconds>`.
 #[test]
 #[ignore]
@@ -655,98 +673,6 @@ fn elrobot_sim_single() {
     let o = run_trial(&t);
     println!("{:#?}", o);
     println!("wall time {:.1} s", started.elapsed().as_secs_f64());
-}
-
-/// Records follower runs for the animation page, one JSON file per run:
-/// `SIM_RECORD_DIR=<dir> cargo test -p st3215 --release elrobot_sim_record -- --ignored --nocapture`
-/// `SIM_RECORD_RUNS=seed:start,...` (start 0 folded rest pose, 1 random resting) picks other runs.
-#[test]
-#[ignore]
-fn elrobot_sim_record() {
-    let dir = std::env::var("SIM_RECORD_DIR").unwrap_or_else(|_| "/tmp/elrobot-anim".to_string());
-    std::fs::create_dir_all(&dir).unwrap();
-    let starts = [Start::RestPose, Start::RandomResting];
-    let runs: Vec<(u64, Start)> = match std::env::var("SIM_RECORD_RUNS") {
-        Ok(v) => v
-            .split(',')
-            .filter_map(|p| {
-                let (s, k) = p.split_once(':')?;
-                Some((
-                    s.trim().parse().ok()?,
-                    starts[k.trim().parse::<usize>().ok()?.min(1)],
-                ))
-            })
-            .collect(),
-        Err(_) => vec![
-            (70_000, Start::RestPose),
-            (80_000, Start::RandomResting),
-            (80_005, Start::RandomResting),
-            (80_010, Start::RandomResting),
-        ],
-    };
-    let model = crate::auto_calibrate::elrobot_model::ArmModel::new(
-        crate::auto_calibrate::elrobot_model::ArmVariant::Follower,
-    );
-    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
-    let list = |v: &[String]| format!("[{}]", v.join(","));
-    for (seed, start) in runs {
-        let t = trial(seed, FOLLOWER, start);
-        let (o, rec, arcs) = record_trial(&t, 0.1);
-        let fr = &rec.frames;
-        let num = |x: f64| {
-            let s = format!("{:.1}", x);
-            s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
-        };
-        let json = format!(
-            "{{\"seed\":{},\"start\":{},\"supply\":\"follower 12V 1:345\",\"pass\":{},\"reasons\":{},\
-             \"time_s\":{},\"max_error_steps\":{},\"offset_writes\":{},\"period\":{},\
-             \"radii\":{},\"bodies\":{},\"phases\":{},\"arcs\":{},\
-             \"t\":{},\"ends\":{},\"joints\":{},\"duty\":{},\"on\":{},\"phase\":{},\"contact\":{}}}",
-            seed,
-            quote(&format!("{:?}", start)),
-            o.pass,
-            list(&o.reasons.iter().map(|r| quote(r)).collect::<Vec<_>>()),
-            num(o.time_s),
-            num(o.max_error_ticks),
-            o.offset_writes,
-            rec.period,
-            list(&model.capsules.iter().map(|c| num(c.r * 1000.0)).collect::<Vec<_>>()),
-            list(&model.capsules.iter().map(|c| c.body.to_string()).collect::<Vec<_>>()),
-            list(&rec.phases.iter().map(|p| quote(p)).collect::<Vec<_>>()),
-            list(
-                &arcs
-                    .iter()
-                    .map(|a| format!("[{},{},{},{}]", a.0, a.1, num(a.2), num(a.3)))
-                    .collect::<Vec<_>>()
-            ),
-            list(&fr.iter().map(|f| num(f.t)).collect::<Vec<_>>()),
-            list(
-                &fr.iter()
-                    .map(|f| list(&f.ends.iter().flatten().map(|&v| num(v)).collect::<Vec<_>>()))
-                    .collect::<Vec<_>>()
-            ),
-            list(
-                &fr.iter()
-                    .map(|f| list(&f.joints.iter().flatten().map(|&v| num(v)).collect::<Vec<_>>()))
-                    .collect::<Vec<_>>()
-            ),
-            list(&fr.iter().map(|f| format!("{:?}", f.duty).replace(' ', "")).collect::<Vec<_>>()),
-            list(&fr.iter().map(|f| f.on.to_string()).collect::<Vec<_>>()),
-            list(&fr.iter().map(|f| f.phase.to_string()).collect::<Vec<_>>()),
-            list(&fr.iter().map(|f| num(f.contact)).collect::<Vec<_>>()),
-        );
-        let path = format!("{}/run-{}-{:?}.json", dir, seed, start);
-        std::fs::write(&path, json).unwrap();
-        println!(
-            "{}: pass={} {:.0} s, {} frames, worst error {:.1} steps, {:?}",
-            path,
-            o.pass,
-            o.time_s,
-            fr.len(),
-            o.max_error_ticks,
-            o.reasons
-        );
-    }
 }
 
 /// The arm stretched out flat on the table (`Start::LyingFlat`) over servo stiffness, gearbox
@@ -873,7 +799,7 @@ fn elrobot_sim_any_pose_stops_when_a_joint_is_far_too_loose() {
     }
 }
 
-/// A loose joint (play between the servo and the link) on every motor in turn, for several
+/// A loose joint (play between the servo and the link) on motors 1-7 in turn, for several
 /// amounts of play, both simulator models, follower and leader, random resting start poses:
 /// does the run pass, does the user get the warning, and what goes wrong when it fails?
 /// `cargo test -p st3215 --release elrobot_sim_loose_joint_grid -- --ignored --nocapture`
@@ -968,17 +894,17 @@ fn any_pose_trials(count: usize) -> Vec<Trial> {
 #[ignore]
 fn elrobot_sim_monte_carlo() {
     init_log();
-    let n_new = env_num("SIM_TRIALS", 1000) as usize;
+    let n = env_num("SIM_TRIALS", 1000) as usize;
 
-    let new = any_pose_trials(n_new);
-    let new_out = run_trials(&new);
+    let trials = any_pose_trials(n);
+    let outs = run_trials(&trials);
     println!(
         "{}",
-        report("any-pose algorithm (elrobot_any_pose.rs)", &new, &new_out)
+        report("any-pose algorithm (elrobot_any_pose.rs)", &trials, &outs)
     );
 
     // Same algorithm against the pessimistic servo model for Offset writes.
-    let mut hard = random_trials(n_new / 10, 90_000);
+    let mut hard = random_trials(n / 10, 90_000);
     for t in &mut hard {
         t.pessimistic_offset = true;
     }
@@ -986,22 +912,20 @@ fn elrobot_sim_monte_carlo() {
     println!(
         "{}",
         report(
-            "NEW, servo model that keeps its set-point number across an Offset write",
+            "Servo model that keeps its set-point number across an Offset write",
             &hard,
             &hard_out
         )
     );
 
     if std::env::var("SIM_LIST_FAILS").is_ok() {
-        for (t, o) in new.iter().zip(&new_out).filter(|(_, o)| !o.pass) {
+        for (t, o) in trials.iter().zip(&outs).filter(|(_, o)| !o.pass) {
             println!(
                 "FAIL seed={} profile={} start={:?}: {:?}",
                 t.seed, t.profile, t.start, o.reasons
             );
         }
-    }
-    if std::env::var("SIM_LIST_FAILS").is_ok() {
-        for (t, o) in new.iter().zip(&new_out) {
+        for (t, o) in trials.iter().zip(&outs) {
             if o.max_stop_torque > 6.0 || o.max_table_force.max(o.max_self_force) > 22.0 {
                 println!(
                     "HARD seed={} profile={} start={:?}: stop {:.1} N*m, contact {:.1} N",
@@ -1014,24 +938,25 @@ fn elrobot_sim_monte_carlo() {
             }
         }
     }
-    let passed = new_out.iter().filter(|o| o.pass).count();
-    let wrong = new_out
+    let passed = outs.iter().filter(|o| o.pass).count();
+    let wrong = outs
         .iter()
         .filter(|o| o.reasons.iter().any(|r| r.starts_with("wrong arc")))
         .count();
     println!(
-        "NEW total: {}/{} passed, {} clean early stops, {} runs with a fall, {} runs that sent a wrong arc",
+        "Total: {}/{} passed, {} clean early stops, {} runs with a fall, {} runs that sent a wrong arc",
         passed,
-        new.len(),
-        new_out.iter().filter(|o| o.early_stop).count(),
-        new_out.iter().filter(|o| o.fell).count(),
+        trials.len(),
+        outs.iter().filter(|o| o.early_stop).count(),
+        outs.iter().filter(|o| o.fell).count(),
         wrong
     );
     // Shoulder angle estimate (end of step 8) against the true angle, per supply.
     for (profile, p) in supply_profiles().iter().enumerate() {
         let of = |pick: fn(&Outcome) -> Option<f64>| -> Vec<f64> {
-            new.iter()
-                .zip(&new_out)
+            trials
+                .iter()
+                .zip(&outs)
                 .filter(|(t, _)| t.profile == profile)
                 .filter_map(|(_, o)| pick(o))
                 .collect()
@@ -1044,14 +969,14 @@ fn elrobot_sim_monte_carlo() {
             format!("mean {:+.1} sd {:.1} worst {:.1}", mean, sd, worst)
         };
         let (fit, upright) = (of(|o| o.estimate_error_deg), of(|o| o.upright_error_deg));
-        let fitted = new
+        let fitted = trials
             .iter()
-            .zip(&new_out)
+            .zip(&outs)
             .filter(|(t, o)| t.profile == profile && o.estimate_fitted)
             .count();
         if !fit.is_empty() {
             println!(
-                "NEW shoulder estimate error, {} ({} runs, {} with a plumb-line fit), deg: {}; with the forearm \
+                "Shoulder estimate error, {} ({} runs, {} with a plumb-line fit), deg: {}; with the forearm \
                  taken as upright: {}",
                 p.name,
                 fit.len(),
@@ -1062,20 +987,18 @@ fn elrobot_sim_monte_carlo() {
         }
     }
     println!(
-        "NEW failed runs: {} left protection raised on a holding motor, {} on a motor without load",
-        new_out
-            .iter()
+        "Failed runs: {} left protection raised on a holding motor, {} on a motor without load",
+        outs.iter()
             .filter(|o| o.raised_after_fail.len() > o.raised_without_load.len())
             .count(),
-        new_out
-            .iter()
+        outs.iter()
             .filter(|o| !o.raised_without_load.is_empty())
             .count(),
     );
     if std::env::var("SIM_LIST_FAILS").is_ok() {
-        for (t, o) in new
+        for (t, o) in trials
             .iter()
-            .zip(&new_out)
+            .zip(&outs)
             .filter(|(_, o)| !o.raised_without_load.is_empty())
         {
             println!(

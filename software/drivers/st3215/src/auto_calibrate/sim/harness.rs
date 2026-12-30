@@ -1,7 +1,7 @@
 //! Runs one simulated calibration ("trial") and checks the result against the
 //! simulator's ground truth; plus the Monte-Carlo runner and its report table.
 
-use super::bus::{Recording, SimBus, SIM_SERIAL};
+use super::bus::{SimBus, SIM_SERIAL};
 use super::check::CheckConfig;
 use super::world::{supply_profiles, Rng, World};
 use crate::auto_calibrate::bus::CalibrationBus;
@@ -62,6 +62,9 @@ pub struct Trial {
     /// Reads of this motor (id) after its first one time out for the first 3 s of the run and
     /// are published with an empty state, as the real driver does (see `SimBus::fail_read`).
     pub failed_read: Option<u32>,
+    /// The first so many Offset writes of the run are lost on the bus (see
+    /// `SimBus::lose_offset_writes`).
+    pub lost_offset_writes: u32,
     /// Added to the run's estimate of the shoulder angle (deg), see `test_probe::BIAS`. On a
     /// real follower the estimate was off by up to 23 deg (2026-12-07); the simulator's own
     /// estimate is never that wrong.
@@ -108,6 +111,8 @@ pub struct Outcome {
     pub rest_contact_force: f64,
     pub max_stop_torque: f64,
     pub offset_writes: u32,
+    /// Of `Trial::lost_offset_writes`, how many the run never got to.
+    pub offset_writes_not_lost: u32,
     pub fell: bool,
     /// After a failed or stopped run: motors whose Overload Torque differs from the start.
     pub raised_after_fail: Vec<u8>,
@@ -290,20 +295,6 @@ pub fn build_world(trial: &Trial) -> World {
 }
 
 pub fn run_trial(trial: &Trial) -> Outcome {
-    run_trial_inner(trial, None).0
-}
-
-/// The found and the true arc of every motor (raw steps): found min, found max, true min, true max.
-pub type Arcs = Vec<(u32, u32, f64, f64)>;
-
-/// Runs a trial and records the true arm pose every `period` seconds (for the animations).
-/// Also returns the found and the true arc of every motor (raw steps), when there is a result.
-pub fn record_trial(trial: &Trial, period: f64) -> (Outcome, Recording, Arcs) {
-    let (out, rec, arcs) = run_trial_inner(trial, Some(period));
-    (out, rec.unwrap_or_default(), arcs)
-}
-
-fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recording>, Arcs) {
     let world = build_world(trial);
     // (The run and this function share one thread, see `rt` below.)
     elrobot_any_pose::test_probe::BIAS.set(trial.estimate_bias_deg.to_radians());
@@ -314,7 +305,8 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         .build()
         .unwrap();
     rt.block_on(async {
-        let (bus, rx) = SimBus::with_recording(world, record);
+        let (bus, rx) = SimBus::new(world);
+        bus.lose_offset_writes(trial.lost_offset_writes);
         if let Some(id) = trial.failed_read {
             bus.fail_read(id, 3.0);
         }
@@ -385,21 +377,7 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         bus.shutdown();
         let _ = driver.await;
 
-        let recording = bus
-            .recording
-            .as_ref()
-            .map(|r| std::mem::take(&mut *r.lock()));
         let world = bus.world.lock();
-        let arcs: Arcs = match &world.frozen_arcs {
-            Some(found) => found
-                .iter()
-                .map(|&(id, min, max)| {
-                    let (tmin, tmax) = world.true_arc(id as usize - 1);
-                    (min, max, tmin, tmax)
-                })
-                .collect(),
-            None => Vec::new(),
-        };
         if verbose {
             println!(
                 "  largest stop torque {:.1} N*m on motor {} at t={:.1}s",
@@ -435,6 +413,7 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
             rest_contact_force: world.rest_contact,
             max_stop_torque: world.metrics.max_stop_torque,
             offset_writes: world.servos.iter().map(|s| s.offset_writes).sum(),
+            offset_writes_not_lost: bus.offset_writes_to_lose(),
             max_p_with_torque: world.metrics.max_p_with_torque,
             stood: world.metrics.stood,
             raised_after_fail,
@@ -508,7 +487,7 @@ fn run_trial_inner(trial: &Trial, record: Option<f64>) -> (Outcome, Option<Recor
         }
         out.early_stop = !out.fell && out.reasons.iter().any(|r| r.contains("too weak"));
         out.pass = out.reasons.is_empty();
-        (out, recording, arcs)
+        out
     })
 }
 

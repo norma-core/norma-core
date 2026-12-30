@@ -7,8 +7,9 @@
 //!
 //! 1. Hold: motors without torque (or straining, or tripped) are restarted at
 //!    their present position, motors that hold comfortably keep their goal.
-//!    Nothing drops. The supply voltage picks the torque table (12 V follower
-//!    or 5-7 V leader).
+//!    Nothing drops. The supply voltage picks the torque table (12 V follower,
+//!    or leader below 9.5 V). A leader with a motor that reads less than 7.0 V
+//!    is not calibrated: the run ends here, before anything moves.
 //! 2. Stand up: motors 4, 3, 2 are moved "uphill" (against gravity) until the
 //!    holding load is about zero. Gravity is measured with a small wiggle so
 //!    gearbox friction cancels. The light end goes first, so the shoulder
@@ -29,11 +30,12 @@
 //!    speed, and with the supply voltage the gear ratio and stall torque of
 //!    this motor type. If the shoulder (motor 2) would be too weak, the run
 //!    stops here, with the arm held upright, with a message like
-//!    "Motor 2 too weak at this supply (5.0 V) ...; calibrate at 7 V". The stop
-//!    positions do not depend on the voltage, so that result is valid at 5 V.
+//!    "Motor 2 too weak at this supply (7.2 V) ...". (The stop positions do not
+//!    depend on the voltage: a leader calibrated at 7 V can be used at 5 V.)
 //! 4. Wrist (7, 5, 6): full sweeps to both stops; they are free up there.
 //! 5. Motor 4: nearest stop from "forearm up". Motor 3: back stop while motor
-//!    4 keeps the forearm up. From then on all pitch angles are known. The
+//!    4 keeps the forearm up. From then on all pitch angles are known (the
+//!    shoulder angle from the plumb line of the forearm, see `plumb_fit`). The
 //!    remaining stops (4, 3, 2) are approached along "balance tables"
 //!    (`elrobot_model.rs`): for every angle of the moving motor the other two
 //!    pitch motors take the pose with the smallest gravity load that is clear
@@ -141,7 +143,7 @@ const GRIPPER_SPAN_TOLERANCE: f64 = 200.0;
 /// a warning for the user: this is what loose screws of a servo or of its horn look like (the
 /// joint has play, and the servo turns on while the link already stands on its stop). Real
 /// arms, 2026-12: a leader's motor 4 crept 2318 -> 2362 steps over 30 runs, a follower's motor
-/// 2 2139 -> 2182, and that run failed on the old limit of 80. Longer than this is still an
+/// 2 2139 -> 2182 (its URDF span is 2100). Longer than this is still an
 /// error: a wrong joint or a broken stop must not be saved as a calibration.
 const LOOSE_SPAN_TOLERANCE: f64 = 160.0;
 /// The wrist pitch stops are looked at a second time (see `recheck_wrist_pitch`) only when
@@ -164,8 +166,8 @@ const LOOKAHEAD: i64 = 100;
 const SWEEP_SPEED: u16 = 500;
 /// Load (0.1 % of duty) a real ST3215 gives per step of position error with P 16: 0.44 % on
 /// a follower (2026-12-08). With the goal `LOOKAHEAD` ahead, a blocked motor therefore pushes
-/// with about 40 %, whatever its torque limit: every motor of the leader 5AAF262215 stopped
-/// at 396 in run W05 (2026-12-25). A stop is judged against this push when the torque limit
+/// with about 40 %, whatever its torque limit: every motor of a real leader stopped
+/// at 396 (2026-12-25). A stop is judged against this push when the torque limit
 /// is higher and the motor stood still the whole `IDLE_TIMEOUT` (motor 4 with 980 was taken
 /// for "not pushing" at a real stop).
 const LOAD_PER_STEP_P16: f64 = 4.0;
@@ -211,7 +213,7 @@ const LOAD_SMOOTHING: f64 = 0.15;
 /// against anything real (a stop, the table, the weight of the arm) draws current in
 /// proportion to its duty: the leader's motor 4 pressed into its stop at 98 % duty drew
 /// 400-460 units at 6.6 V, and 33-40 units with no drive at all. Seen on a real leader
-/// (2026-12-25, bus 5AAF262215): motor 4 never pushed towards larger positions; the run took
+/// (2026-12-25): motor 4 never pushed towards larger positions; the run took
 /// that for a blocked joint ("cannot lift the arm off its support") after three minutes of
 /// pressing the other way, which heated the servo to 72 C.
 /// Duty (0.1 %) from which the test applies. Above every follower torque limit, so a
@@ -252,7 +254,8 @@ const PLAN_CLEARANCE: f64 = 0.012;
 /// in each direction, over this range of forearm directions (rad), when gravity shows this
 /// many times above the scatter of the samples, and when the fit puts its own error below
 /// `PLUMB_MAX_ERROR` (rad). A fit that leans more than `PLUMB_MAX_LEAN` (rad) away from where
-/// the forearm was balanced before is used all the same, with a warning in the log.
+/// the forearm was balanced before is not used either. Without a fit the forearm is taken as
+/// upright after `forearm_up` (see `first_stop_of_motor3`).
 ///
 /// The numbers come from 20 recorded runs of a real follower (2026-12-07). With all samples
 /// of a run (155-1024, at least 44 each way, over 43-178 deg) gravity was 2.5-8.9 times the
@@ -422,12 +425,10 @@ enum Coupling {
     None,
     /// The slave turns the opposite way by the same amount: everything after it keeps its
     /// direction in space.
-    /// If the slave cannot follow (it reached its own stop), `spill` takes over the rest.
     Counter {
         slave: usize,
         master0: i64,
         slave0: i64,
-        spill: Option<(usize, i64)>,
     },
     /// The master is motor 2, 3 or 4; the other two follow the balance table of the master,
     /// which keeps the weight over the joints (small load) and the arm clear of the table.
@@ -1408,19 +1409,17 @@ impl AnyPose<'_> {
         let was_on = self.j[j].torque_on;
         // The goal in encoder steps: the same in every frame.
         let goal_raw = self.j[j].goal + self.j[j].offset;
-        // One lost packet must not end the run, and must not send the motor off. On a real
-        // follower (2026-12-08) the servo did not answer this write once, after 173 s of a
-        // run. The goal had been re-labelled for the new Offset all the same: motor 5 ran
-        // 1000 steps the wrong way into its stop and pushed there with its torque limit until
-        // the run gave up 3 s later. So the Offset is read back right after the write; when
-        // it is not there, the goal is put back for the frame the servo is really in, and
-        // the write (the same every time) is sent again.
+        // One lost packet must not end the run, and must not send the motor off: a servo that
+        // did not take the new Offset but got the goal re-labelled for it runs to a wrong
+        // place (a real follower, 2026-12-08: motor 5 ran 1000 steps into its stop). So the
+        // Offset is read back right after the write; when it is not there, the goal is put
+        // back for the frame the servo is really in, and the write (the same every time) is
+        // sent again.
         //
         // The write switches the torque off for a moment (`send_offset`). No way out of this
-        // function may leave it off on a motor that was holding: a failed read after a failed
-        // write used to return at once, and a pitch motor would have dropped the arm. So the
-        // torque is put back first and the error is returned after that. `holding` is true
-        // while the motor is known to be back as it was (or never held).
+        // function may leave it off on a motor that was holding (a pitch motor would drop the
+        // arm): the torque is put back first and the error is returned after that. `holding`
+        // is true while the motor is known to be back as it was (or never held).
         let mut holding = true;
         for attempt in 1..=OFFSET_WRITE_TRIES {
             let stamp = self.j[j].stamp;
@@ -1539,13 +1538,7 @@ impl AnyPose<'_> {
                 return Err("Command timeout (test)".into());
             }
         }
-        #[cfg(test)]
-        let lost = test_probe::lose_offset_write();
-        #[cfg(not(test))]
-        let lost = false;
-        if !lost {
-            self.cal.send_action(id).await?;
-        }
+        self.cal.send_action(id).await?;
         if was_on {
             // Same goal as before, re-labelled for the new offset: a motor that holds a load
             // keeps its position error and does not sag.
@@ -1576,7 +1569,6 @@ impl AnyPose<'_> {
                 slave,
                 master0,
                 slave0,
-                spill,
             } => {
                 let wanted = slave0 - (master_u - master0);
                 let mut target = wanted;
@@ -1585,13 +1577,7 @@ impl AnyPose<'_> {
                         target = target.clamp(lo + 35, hi - 35);
                     }
                 }
-                let mut goals = vec![(slave, target)];
-                if let Some((second, second0)) = spill {
-                    let missing = wanted - self.j[slave].u;
-                    let rest = missing - missing.clamp(-60, 60);
-                    goals.push((second, second0 + rest));
-                }
-                goals
+                vec![(slave, target)]
             }
             Coupling::Balanced => {
                 let table = &self.tables[master - 1];
@@ -1833,11 +1819,11 @@ impl AnyPose<'_> {
         // The goal of the sweeping motor is a reference that moves on with time at the sweep
         // speed. It never gets more than `LOOKAHEAD` ahead of the motor, so a blocked motor
         // pushes with its torque limit only. The followers are planned for the reference too
-        // (kept within `SLAVE_LEAD` of the measured position). Earlier every goal was computed
-        // from the measured position of the master. That closes a loop through the bus: when
-        // the master swings, the followers swing with it and push the master further. A light
-        // leader arm built up a swing of 20 deg at 2 Hz that way. Goals that depend on time
-        // only cannot feed a swing.
+        // (kept within `SLAVE_LEAD` of the measured position). Goals computed from the measured
+        // position of the master would close a loop through the bus: when the master swings,
+        // the followers swing with it and push the master further (a light leader arm built
+        // up a swing of 20 deg at 2 Hz that way). Goals that depend on time only cannot feed
+        // a swing.
         const SLAVE_LEAD: i64 = 60;
         let p0 = self.j[j].u;
         // Start from the present goal: the holding torque stays as it is.
@@ -1921,7 +1907,7 @@ impl AnyPose<'_> {
             // blocked, a stop (see `LOAD_PER_STEP_P16`). Not a droop: that rests a few steps short.
             // (Near the end of the travel the goal is less than `LOOKAHEAD` ahead, and so is all
             // the servo can push: a stop 50 steps before the end got 196 of the 200 a full
-            // lookahead asks for and was taken as "arrived" (S04 on the leader, 2026-12-26).)
+            // lookahead asks for and must not be taken as "arrived" (a real leader, 2026-12-26).)
             // (Not under half a lookahead: a droop a few steps short of the end is no stop.)
             let lead_room = ((end - p) * dir).clamp(LOOKAHEAD / 2, LOOKAHEAD);
             let reach = LOAD_PER_STEP_P16 * ELROBOT_PID.p as f64 / 16.0 * lead_room as f64;
@@ -2028,7 +2014,7 @@ impl AnyPose<'_> {
                 }
             } else if (end - u) * dir <= 6 || (u - before).abs() < 30 {
                 // At the end, or `sweep` judged "arrived" short of it (rests there without a
-                // stop): another piece would only end there again (it looped for 10 min).
+                // stop): another piece would only end there again.
                 return Ok((false, u));
             }
             let balance = self.raise(J2).await?;
@@ -2374,12 +2360,12 @@ impl AnyPose<'_> {
         let mut contact_tries = 0;
         let mut stepped_back = false;
         let mut uphill: i64 = 1;
-        // The side the joint was last lifted off a support to, and the direction of a climb
-        // that stalled at the torque limit.
+        // The side the joint was last lifted off a support to.
         let mut lifted: Option<i64> = None;
         // Set by a free lift-off, for the wiggle right after it: the side it went to and the
         // position it started from.
         let mut just_lifted: Option<(i64, i64)> = None;
+        // The direction of a climb that stalled at the torque limit.
         let mut stalled: Option<i64> = None;
         let mut both_free = false;
         // A weak arm must creep: a big step of the column past its balance point cannot be
@@ -2781,10 +2767,11 @@ impl AnyPose<'_> {
         span_fits(j, span, self.model.span_ticks(j))
     }
 
-    async fn raise_limit(&mut self, j: usize) -> CalResult<bool> {
+    /// More torque for the sweeps of this joint, up to the cap. False when it is at the cap.
+    fn raise_limit(&mut self, j: usize) -> bool {
         let new = (self.limit[j] * 1.6).min(self.limit_cap);
         if new <= self.limit[j] + 1e-6 {
-            return Ok(false);
+            return false;
         }
         info!(
             "Motor {}: torque limit {:.2} -> {:.2}",
@@ -2794,7 +2781,7 @@ impl AnyPose<'_> {
         );
         self.limit[j] = new;
         self.hold[j] = self.hold[j].max(new);
-        Ok(true)
+        true
     }
 
     /// Full sweep to both stops for a joint that is free where the arm is now.
@@ -2817,7 +2804,7 @@ impl AnyPose<'_> {
                 b - a,
                 attempt + 1
             );
-            if !self.raise_limit(j).await? {
+            if !self.raise_limit(j) {
                 break;
             }
         }
@@ -2834,10 +2821,8 @@ impl AnyPose<'_> {
     /// A stop PAST the predicted place is no stall, and more torque only presses the stop
     /// further in: up to `long_span_tolerance` past it the stop is taken (the user gets the
     /// "may be loose" warning), further than that the run ends with the "range is longer"
-    /// error. (A real follower, motor 4,
-    /// 2026-12-07: stops 81 and then, with more torque, 89 steps past the prediction were
-    /// taken for "stopped short" and reported as "too weak ... stalls 89 steps before its
-    /// stop".)
+    /// error. (A real follower, 2026-12-07: a stop of motor 4 81 steps past the prediction
+    /// gave only 8 steps more with more torque.)
     async fn find_predicted_stop(
         &mut self,
         j: usize,
@@ -2894,7 +2879,7 @@ impl AnyPose<'_> {
                 j + 1,
                 -past
             );
-            if self.overloaded.is_some() || !self.raise_limit(j).await? {
+            if self.overloaded.is_some() || !self.raise_limit(j) {
                 break;
             }
         }
@@ -2914,20 +2899,14 @@ impl AnyPose<'_> {
         })
     }
 
-    /// Error text for a motor that does not have the torque for its job. The stop positions do
-    /// not depend on the supply voltage, so a leader can be calibrated at 7 V and used at 5 V.
+    /// Error text for a motor that does not have the torque for its job.
     fn too_weak(&self, j: usize, what: &str) -> Box<dyn std::error::Error + Send + Sync> {
-        let advice = if self.leader && self.supply < MIN_LEADER_VOLTAGE {
-            "; calibrate at 7 V (the result is also valid at 5 V)"
-        } else {
-            "; check the supply, the gear ratio and that nothing blocks the arm"
-        };
         format!(
-            "Motor {} too weak at this supply ({:.1} V): {}{}",
+            "Motor {} too weak at this supply ({:.1} V): {}; check the supply, the gear ratio and \
+             that nothing blocks the arm",
             j + 1,
             self.supply,
-            what,
-            advice
+            what
         )
         .into()
     }
@@ -3153,22 +3132,22 @@ impl AnyPose<'_> {
             if leader { "leader" } else { "follower" }
         );
         self.leader = leader;
-        // A leader below 7 V cannot be trusted to lift its own arm, and the strength
-        // test (after the stand-up) rests on an estimated torque formula. Stop before anything is written
-        // or moved: the stop positions do not depend on the supply, so calibrate at 7 V.
-        let lowest = self
-            .j
-            .iter()
-            .map(|j| j.voltage)
-            .fold(f64::INFINITY, f64::min);
+        // A leader below 7 V cannot be trusted to lift its own arm, and the strength test
+        // (after the stand-up) rests on an estimated torque formula. Stop before anything is
+        // written or moved. The stop positions do not depend on the supply: a leader
+        // calibrated at 7 V can be used at 5 V.
+        let (weakest, lowest) = (0..JOINTS)
+            .map(|i| (i, self.j[i].voltage))
+            .fold((0, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
         if leader && lowest < MIN_LEADER_VOLTAGE {
-            return Err(self.too_weak(
-                J2,
-                &format!(
-                    "leader arms are calibrated at {:.0} V or more",
-                    MIN_LEADER_VOLTAGE
-                ),
-            ));
+            return Err(format!(
+                "Supply too weak for a leader arm: motor {} reads {:.1} V; leader arms are calibrated \
+                 at {:.1} V or more (the result is also valid at 5 V)",
+                weakest + 1,
+                lowest,
+                MIN_LEADER_VOLTAGE
+            )
+            .into());
         }
         if leader {
             self.model = ArmModel::new(ArmVariant::Leader);
@@ -3300,8 +3279,10 @@ impl AnyPose<'_> {
     }
 
     async fn stand_up_rounds(&mut self) -> CalResult<()> {
-        if self.column_is_weak().await? {
-            info!("Motor 2 is at its torque limit just holding the arm; folding the arm first");
+        // The arm settles after the hold, before the first wiggle measures gravity.
+        self.pause(700).await?;
+        for _ in 0..3 {
+            self.wait_fresh(&[J2]).await?;
         }
         let mut last = [Raise::Balanced; JOINTS];
         for round in 0..STAND_UP_ROUNDS_MAX {
@@ -3494,17 +3475,6 @@ impl AnyPose<'_> {
         Ok(())
     }
 
-    /// True when motor 2 needs (almost) its whole torque limit just to hold the arm at rest.
-    async fn column_is_weak(&mut self) -> CalResult<bool> {
-        self.pause(700).await?;
-        let mut sum = 0.0;
-        for _ in 0..3 {
-            self.wait_fresh(&[J2]).await?;
-            sum += self.j[J2].load.abs() as f64 / 3.0;
-        }
-        Ok(sum >= 850.0 * self.hold[J2])
-    }
-
     /// Second look at the wrist pitch stops (motor 6), now in the upright hub pose where the
     /// model says the gripper is clear of everything. The first measurement was taken before
     /// the arm pose was known; if the gripper touched something close to a stop then, the
@@ -3694,7 +3664,6 @@ impl AnyPose<'_> {
                 slave: J4,
                 master0: u3_0,
                 slave0: u4_0,
-                spill: None,
             };
             let (hit, u) = self.sweep_balanced(J3, -1, cap, coupling).await?;
             if !hit {
@@ -3707,8 +3676,8 @@ impl AnyPose<'_> {
         if self.j[J2].anchor.is_none() {
             let q3 = self.q(J3).ok_or("motor 3 angle not known")?;
             let q4 = self.q(J4).ok_or("motor 4 angle not known")?;
-            // Forearm direction, the old way: taken as vertical after `forearm_up`, then
-            // turned by motors 2, 3 and 4. Kept as the fallback and for the log.
+            // Forearm direction without the plumb line: taken as vertical after `forearm_up`,
+            // then turned by motors 2, 3 and 4. The fallback, and in the log for comparison.
             let turned = self.forearm_turn() - turn_0;
             let upright = -FRAC_PI_2 + turned - q4 - q3;
             // (Every value the estimate is made of, so a wrong one shows its source.)
@@ -3803,13 +3772,23 @@ impl AnyPose<'_> {
             (hit, u) = self.sweep(J2, -1, far - near, Coupling::Balanced).await?;
         }
         if !hit {
-            return Err("Motor 2: no stop found where the plumb line says it should be".into());
+            return Err(match self.overloaded {
+                Some(holder) => format!(
+                    "Motor 2: no stop found; motor {} is at its torque limit holding the arm",
+                    holder + 1
+                ),
+                None => format!(
+                    "Motor 2: no stop found within {:.0} deg of where its estimated angle puts it",
+                    SHOULDER_SEARCH + SHOULDER_SEARCH_MORE
+                ),
+            }
+            .into());
         }
         if u - lo > near {
             // Well before the expected place: a motor that stalls under the weight of the arm
             // gets further with more torque, a stop does not give.
             info!("Motor 2: stopped {} steps before the expected stop", u - lo);
-            if self.raise_limit(J2).await? {
+            if self.raise_limit(J2) {
                 let (hit2, u2) = self
                     .sweep(J2, -1, (u - lo).abs() + near, Coupling::Balanced)
                     .await?;
@@ -3882,15 +3861,13 @@ pub(super) mod test_probe {
         pub raw: i64,
         /// Estimated angle of motor 2 (rad), before `BIAS`.
         pub q2: f64,
-        /// The same with the forearm taken as upright after forearm-up (the old estimate).
+        /// The same with the forearm taken as upright after forearm-up (the fallback).
         pub upright: f64,
         /// True when `q2` comes from the plumb-line fit, false when it is `upright`.
         pub fitted: bool,
     }
 
     thread_local! {
-        /// The next so many Offset writes are lost on the bus (the Action packet is not sent).
-        pub static LOSE_OFFSET_WRITES: Cell<u32> = const { Cell::new(0) };
         /// The next so many Offset writes of a pitch motor (2, 3, 4) that holds fail on the
         /// bus right after the torque was switched off, and the read after each fails too.
         pub static BREAK_OFFSET_WRITES: Cell<u32> = const { Cell::new(0) };
@@ -3898,12 +3875,6 @@ pub(super) mod test_probe {
         /// Added to the estimate (rad).
         pub static BIAS: Cell<f64> = const { Cell::new(0.0) };
         pub static ESTIMATE: Cell<Option<Estimate>> = const { Cell::new(None) };
-    }
-
-    pub fn lose_offset_write() -> bool {
-        let left = LOSE_OFFSET_WRITES.get();
-        LOSE_OFFSET_WRITES.set(left.saturating_sub(1));
-        left > 0
     }
 
     pub fn break_offset_write(joint: usize) -> bool {

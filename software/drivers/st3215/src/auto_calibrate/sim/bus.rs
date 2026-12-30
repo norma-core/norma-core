@@ -25,35 +25,8 @@ pub const SIM_SERIAL: &str = "SIM-ELROBOT";
 const SLOT: Duration = Duration::from_millis(3);
 const STAMP_BASE_NS: u64 = 1_000_000_000;
 
-/// One recorded moment of a run, for the animation page.
-pub struct Frame {
-    pub t: f64,
-    /// Both end points of every capsule of the arm model, in mm (world frame, z up).
-    pub ends: Vec<[f64; 6]>,
-    /// Position of every joint axis (motor), in mm.
-    pub joints: [[f64; 3]; JOINTS],
-    /// Motor duty in % (sign = direction), per motor.
-    pub duty: [i32; JOINTS],
-    /// Torque-on bits, motor 1 = bit 0.
-    pub on: u8,
-    /// Index into `Recording::phases`.
-    pub phase: usize,
-    /// Largest contact force with the table or the arm itself in this frame (N).
-    pub contact: f64,
-}
-
-#[derive(Default)]
-pub struct Recording {
-    pub period: f64,
-    pub next: f64,
-    pub frames: Vec<Frame>,
-    pub phases: Vec<String>,
-}
-
 pub struct SimBus {
     pub world: Arc<Mutex<World>>,
-    /// Set when the run is recorded (see `harness::record_trial`).
-    pub recording: Option<Mutex<Recording>>,
     queue: Mutex<VecDeque<TxEnvelope>>,
     state: Mutex<InferenceState>,
     tx: watch::Sender<InferenceState>,
@@ -66,15 +39,13 @@ pub struct SimBus {
     /// Reads of this motor (id) after its first one time out until this (virtual) time, see
     /// `fail_read`; the count of its reads so far.
     failing: Mutex<Option<(u32, f64, u32)>>,
+    /// The next so many Offset writes are lost (see `lose_offset_writes`).
+    lost_offset_writes: Mutex<u32>,
 }
 
 impl SimBus {
     /// Must be called inside a tokio runtime (uses its clock).
-    /// With `Some(period)` the true arm pose is recorded every `period` seconds.
-    pub fn with_recording(
-        world: World,
-        period: Option<f64>,
-    ) -> (Arc<Self>, watch::Receiver<InferenceState>) {
+    pub fn new(world: World) -> (Arc<Self>, watch::Receiver<InferenceState>) {
         let mut world = world;
         for i in 0..JOINTS {
             world.sample_registers(i);
@@ -102,12 +73,6 @@ impl SimBus {
         let (tx, rx) = watch::channel(state.clone());
         let bus = Arc::new(Self {
             world: Arc::new(Mutex::new(world)),
-            recording: period.map(|p| {
-                Mutex::new(Recording {
-                    period: p,
-                    ..Default::default()
-                })
-            }),
             queue: Mutex::new(VecDeque::new()),
             state: Mutex::new(state),
             tx,
@@ -116,6 +81,7 @@ impl SimBus {
             outcome: Mutex::new(None),
             warnings: Mutex::new(Vec::new()),
             failing: Mutex::new(None),
+            lost_offset_writes: Mutex::new(0),
         });
         (bus, rx)
     }
@@ -126,6 +92,17 @@ impl SimBus {
     /// good read.
     pub fn fail_read(&self, id: u32, seconds: f64) {
         *self.failing.lock() = Some((id, seconds, 0));
+    }
+
+    /// The next `count` Offset writes are lost on the bus: the Action command that makes the
+    /// buffered write take effect is acknowledged, but the servo does not get it.
+    pub fn lose_offset_writes(&self, count: u32) {
+        *self.lost_offset_writes.lock() = count;
+    }
+
+    /// How many of the Offset writes to lose are still to come.
+    pub fn offset_writes_to_lose(&self) -> u32 {
+        *self.lost_offset_writes.lock()
     }
 
     pub fn shutdown(&self) {
@@ -151,14 +128,6 @@ impl SimBus {
             let snapshot = {
                 let mut world = self.world.lock();
                 world.advance(SLOT.as_secs_f64());
-                if let Some(rec) = &self.recording {
-                    let mut rec = rec.lock();
-                    if world.t >= rec.next {
-                        rec.next = world.t + rec.period;
-                        let frame = world.record_frame(&mut rec.phases);
-                        rec.frames.push(frame);
-                    }
-                }
                 if let Some(period) = trace {
                     if world.t >= next_trace {
                         next_trace = world.t + period;
@@ -216,7 +185,19 @@ impl SimBus {
                 if let Some(cmd) = command {
                     // A command is retried by the port until it is through: it only gets late.
                     busy_slots = fault.2;
-                    for id in world.apply_command(&cmd) {
+                    let lost = cmd.action.as_ref().filter(|a| {
+                        let mut left = self.lost_offset_writes.lock();
+                        let lose = *left > 0 && world.offset_write_is_buffered(a.motor_id);
+                        if lose {
+                            *left -= 1;
+                        }
+                        lose
+                    });
+                    let done = match lost {
+                        Some(action) => vec![action.motor_id],
+                        None => world.apply_command(&cmd),
+                    };
+                    for id in done {
                         if let Some(m) = motors.iter_mut().find(|m| m.id == id) {
                             m.last_command = Some(InferenceCommandState {
                                 command: Some(cmd.clone()),
