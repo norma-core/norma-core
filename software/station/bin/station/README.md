@@ -488,7 +488,7 @@ Station and its temporary Cloud Viewer sessions ask configured relays for
 verified public volunteer relays. A volunteer can see the connecting IP and
 traffic timing. Viewer sessions stay relayed, including on the same LAN.
 
-Station uses NormFS 0.7.13 and ncmesh 0.4.0. When upgrading from 0.2.x,
+Station uses NormFS 0.7.14 and ncmesh 0.4.1. When upgrading from 0.2.x,
 update Station, Cloud, clients and relays in the same maintenance window.
 Older clients may expect a peer address in relay discovery replies. Since
 ncmesh 0.3.0, peers exchange direct addresses inside the encrypted session.
