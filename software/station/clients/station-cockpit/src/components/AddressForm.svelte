@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { InvalidStationAddress, parseStationAddress } from '@normacore/station-client';
+  import { onDestroy } from 'svelte';
+  import { InvalidStationAddress, isMeshInvite, parseStationAddress } from '@normacore/station-client';
   import { forgetStation, loadRecents, rememberStation, type RecentStation } from '../lib/recents.ts';
 
   /**
@@ -11,6 +12,8 @@
   let {
     initialAddress = '',
     onConnect,
+    attached = [],
+    onDisconnect,
     recents = false,
     compact = false,
     label = 'Station address',
@@ -19,6 +22,8 @@
     initialAddress?: string;
     /** Attaches the console to the address; returns what was wrong with it, or null once it is connecting. */
     onConnect: (address: string) => string | null;
+    attached?: string[];
+    onDisconnect?: (address: string) => void;
     /** Whether to offer the stations connected to before, under the form. */
     recents?: boolean;
     /** Set smaller, for a place that is not a page of its own. */
@@ -35,8 +40,41 @@
   // svelte-ignore state_referenced_locally
   let shown = $state<RecentStation[]>(recents ? loadRecents() : []);
 
-  function connect(value: string): void {
-    // Say what is wrong with the address before any connection is attempted.
+  let meshId = $state('');
+  async function showMeshId(): Promise<void> {
+    try {
+      meshId = (await window.cockpit?.mesh?.nodeId()) ?? '';
+    } catch {
+      error = 'Could not open the local Mesh identity.';
+    }
+  }
+
+  let pairing = $state(false);
+  let disposed = false;
+  onDestroy(() => { disposed = true; });
+
+  async function connect(value: string): Promise<void> {
+    if (pairing) return;
+    value = value.trim();
+    if (isMeshInvite(value)) {
+      address = '';
+      if (!window.cockpit?.mesh) {
+        error = 'Pairing requires a Mesh-enabled Cockpit build.';
+        return;
+      }
+      pairing = true;
+      error = null;
+      try {
+        value = await window.cockpit.mesh.pair(value);
+        if (disposed) return;
+        address = value;
+      } catch {
+        error = 'Could not pair. Check that Station is online with Mesh enabled, then paste the invite again.';
+        return;
+      } finally {
+        pairing = false;
+      }
+    }
     let said: string;
     try {
       said = parseStationAddress(value).label;
@@ -53,26 +91,38 @@
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     if (address.trim() !== '') {
-      connect(address);
+      void connect(address);
     }
   }
 
   function forget(event: MouseEvent, recent: RecentStation): void {
     event.stopPropagation();
     shown = forgetStation(recent.address);
+    onDisconnect?.(recent.address);
   }
 </script>
 
 <form class:compact onsubmit={submit}>
   <input
     bind:value={address}
+    disabled={pairing}
     aria-label={label}
-    placeholder="robot.local, 10.0.0.5, or the web interface address"
+    placeholder={window.cockpit?.mesh ? (compact ? 'Host or Mesh invite' : 'Station address, Mesh invite or ID') : 'robot.local, 10.0.0.5, or the web interface address'}
     spellcheck="false"
     autocomplete="off"
   />
-  <button type="submit" disabled={address.trim() === ''}>Connect</button>
+  <button type="submit" disabled={pairing || address.trim() === ''}>{pairing ? 'Pairing…' : 'Connect'}</button>
 </form>
+{#if window.cockpit?.mesh && !compact}
+  <div class="mesh-id">
+    {#if meshId}
+      <span>Cockpit Mesh ID</span>
+      <code>{meshId}</code>
+    {:else}
+      <button type="button" onclick={showMeshId}>Show my Mesh ID</button>
+    {/if}
+  </div>
+{/if}
 {#if error}
   <p class="error" role="alert">{error}</p>
 {/if}
@@ -84,9 +134,10 @@
     {/if}
     <ul>
       {#each shown as recent (recent.address)}
+        {@const action = attached.includes(recent.address) ? 'Disconnect and forget' : 'Forget'}
         <li>
           <button class="recent" onclick={() => connect(recent.address)}>{recent.label}</button>
-          <button class="forget" onclick={(event) => forget(event, recent)} aria-label="Forget {recent.label}">✕</button>
+          <button class="forget" onclick={(event) => forget(event, recent)} title="{action} {recent.label}" aria-label="{action} {recent.label}">✕</button>
         </li>
       {/each}
     </ul>
@@ -147,6 +198,23 @@
 
   button[type='submit']:not(:disabled):hover {
     transform: translateY(-1px);
+  }
+
+  .mesh-id {
+    color: var(--ink-faint);
+    font-size: var(--text);
+    overflow-wrap: anywhere;
+  }
+
+  .mesh-id button {
+    background: transparent;
+    color: var(--pulse);
+    padding: 6px 0;
+  }
+
+  .mesh-id code {
+    display: block;
+    user-select: all;
   }
 
   .error {

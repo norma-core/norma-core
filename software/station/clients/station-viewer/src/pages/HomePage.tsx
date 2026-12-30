@@ -5,6 +5,7 @@ import { copyToClipboard } from '@/api/clipboard-utils';
 import { commandManager } from '@/api/commands';
 import { inference_tags } from '@/api/proto.js';
 import AsciiRobot from '@/components/AsciiRobot';
+import MeshAddress from '@/components/MeshAddress';
 import ConnectionUptime from '@/components/ConnectionUptime';
 import TagDialog from '@/components/TagDialog';
 import { useConnectionStats, useLiveSnapshot, useWakeLock, invalidateTagsCache } from '@/hooks';
@@ -108,6 +109,11 @@ function HomePage() {
 
   return (
     <div className="flex flex-1 flex-col">
+      {connectionStats?.connectionError && (
+        <div role="status" className="bg-surface-secondary px-4 py-2 text-sm text-accent-warning">
+          {connectionStats.connectionError}
+        </div>
+      )}
       {!liveDevicePlan.isImmersive && <div className="relative z-20 border-b-2 border-border-default bg-surface-primary">
         <div className="px-4 py-2 flex flex-wrap gap-x-4 gap-y-2 items-center">
           {connectionStats && (
@@ -154,10 +160,12 @@ function HomePage() {
                   <span>TAG</span>
                 </button>
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-text-muted">Endpoint:</span>
-                  <span className="text-accent-data">{connectionStats.endpoint}</span>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="text-text-muted">{connectionStats.meshAddress ? 'Mesh' : 'Endpoint'}:</span>
+                  {connectionStats.meshAddress
+                    ? <MeshAddress address={connectionStats.meshAddress} />
+                    : <span className="break-all text-accent-data">{connectionStats.endpoint}</span>}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="text-text-muted">Packets:</span>

@@ -33,8 +33,13 @@ enum StationPairResult {
 	SPR_RATE_LIMITED     = 5;
 	SPR_STORAGE_DISABLED = 6;
 	SPR_RELEASED         = 7;
+	// SPA_CHECK echoes the requested Station ID when the token is missing,
+	// revoked or expired. Stop registration and uploads for that credential.
+	SPR_CREDENTIAL_GONE  = 9;
 }
 
+// Start pairing or check a release for the raw 48-byte Station Mesh ID.
+// Poll with the pairing ID and device secret. A grant must name that same Mesh ID.
 message StationPairRequest {
 	StationPairAction action        = 1;
 	bytes             station_id    = 2;
@@ -136,6 +141,8 @@ message ApiTokenRequest {
 	CreateTokenRequest create = 1;
 }
 
+// Station requests a token scoped to its own Mesh ID. TokenInfo must confirm
+// the same single 48-byte ID before Station accepts the credential.
 message CreateTokenRequest {
 	string                   name        = 1;
 	repeated TokenPermission permissions = 3;

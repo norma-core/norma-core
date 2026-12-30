@@ -111,18 +111,6 @@ export class History {
     if (this.firstId !== null) {
       return this.firstId;
     }
-    const exists = async (id: bigint): Promise<boolean> => {
-      try {
-        await this.normfs.readEntry(INFERENCE_STATES_QUEUE, idToBytes(id));
-        return true;
-      } catch (error) {
-        if (normFsErrorCode(error) === 'entry-not-found') {
-          return false;
-        }
-        throw error;
-      }
-    };
-
     // Probe forwards in doubling steps to pass the gap, then bisect it.
     const last = await this.lastFrameId();
     let missing = -1n;
@@ -130,24 +118,40 @@ export class History {
     for (let probe = 0n; probe <= last; probe = probe === 0n ? 1n : probe * 2n) {
       // Each probe narrows where the next one may look.
       // oxlint-disable-next-line no-await-in-loop
-      if (await exists(probe)) {
+      if (await this.hasEntry(INFERENCE_STATES_QUEUE, probe)) {
         found = probe;
         break;
       }
       missing = probe;
     }
-    let low = missing + 1n;
-    let high = found;
+    this.firstId = await this.firstAvailable(INFERENCE_STATES_QUEUE, missing + 1n, found);
+    return this.firstId;
+  }
+
+  private async hasEntry(queueId: string, id: bigint): Promise<boolean> {
+    try {
+      await this.normfs.readEntry(queueId, idToBytes(id));
+      return true;
+    } catch (error) {
+      const code = normFsErrorCode(error);
+      // A cloud-only run without a bucket reports queue-not-found for
+      // earlier IDs. The tail has already confirmed that the queue exists.
+      if (code === 'entry-not-found' || code === 'queue-not-found') return false;
+      throw error;
+    }
+  }
+
+  // The upper bound is an entry we have already read.
+  private async firstAvailable(queueId: string, low: bigint, high: bigint): Promise<bigint> {
     while (low < high) {
       const middle = (low + high) / 2n;
       // oxlint-disable-next-line no-await-in-loop
-      if (await exists(middle)) {
+      if (await this.hasEntry(queueId, middle)) {
         high = middle;
       } else {
         low = middle + 1n;
       }
     }
-    this.firstId = low;
     return low;
   }
 
@@ -260,7 +264,18 @@ export class History {
     }
     const kept = BigInt(Math.max(1, Math.trunc(most)));
     const from = last.id - after > kept ? last.id - kept + 1n : after + 1n;
-    return this.normfs.readRange(queueId, idToBytes(from), Number(last.id - from + 1n));
+    const range = (start: bigint) => this.normfs.readRange(queueId, idToBytes(start), Number(last.id - start + 1n));
+    try {
+      return await range(from);
+    } catch (error) {
+      // A volatile restart keeps the next ID, so a fresh replay can
+      // start before this run's first model or result. A caller resuming
+      // from a specific entry must still be told about a missing ID.
+      const code = normFsErrorCode(error);
+      if (after !== -1n || (code !== 'entry-not-found' && code !== 'queue-not-found')) throw error;
+      const first = await this.firstAvailable(queueId, from + 1n, last.id);
+      return first === last.id ? [last] : range(first);
+    }
   }
 
   /** The newest `most` entries of a queue, oldest first, as the station recorded them. */

@@ -71,7 +71,7 @@ struct Selection {
 #[derive(Serialize)]
 pub(crate) struct ConnectionDetails {
     station_url: String,
-    relay: super::RelayState,
+    registration: super::RegistrationState,
 }
 
 #[derive(Serialize)]
@@ -100,20 +100,13 @@ impl Enrollment {
     pub(crate) fn new(config_path: PathBuf, origin: &str, fs: &normfs::NormFS) -> Result<Self> {
         let origin = url::Url::parse(origin).context("invalid Cloud origin")?;
         ensure!(origin.scheme() == "https", "Cloud origin must use HTTPS");
-        Self::with_origin(
-            config_path,
-            origin,
-            super::register::station_id(
-                &fs.get_instance_signing_key().bytes,
-                super::proto::StationKeyType::SktMlDsa65,
-            ),
-        )
+        Self::with_origin(config_path, origin, fs.get_mesh_peer_id())
     }
 
     pub(super) fn with_origin(
         config_path: PathBuf,
         origin: url::Url,
-        station_id: Bytes,
+        mesh_id: ncmesh::NodeId,
     ) -> Result<Self> {
         let allow_plaintext =
             cfg!(test) && matches!(origin.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback());
@@ -141,7 +134,7 @@ impl Enrollment {
             origin,
             existing_cloud,
             configuration: None,
-            station_id,
+            station_id: Bytes::copy_from_slice(mesh_id.as_bytes()),
             http: reqwest::Client::builder()
                 .https_only(!allow_plaintext)
                 .redirect(reqwest::redirect::Policy::none())
@@ -262,23 +255,21 @@ impl Enrollment {
     }
 
     fn connection_details(&self) -> ConnectionDetails {
-        let id: String = self
-            .station_id
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let client = self.configuration.as_ref().and_then(|cfg| cfg.relay());
+        let client = self
+            .configuration
+            .as_ref()
+            .and_then(|cfg| cfg.registration());
         let mut url = client
             .as_ref()
             .map(|client| &client.origin)
             .unwrap_or(&self.origin)
             .clone();
-        url.set_path(&format!("/stations/{id}"));
+        url.set_path(&super::station_path(&self.station_id));
         ConnectionDetails {
             station_url: url.into(),
-            relay: client
+            registration: client
                 .map(|client| *client.state.lock())
-                .unwrap_or(super::RelayState::Connecting),
+                .unwrap_or(super::RegistrationState::Registering),
         }
     }
 

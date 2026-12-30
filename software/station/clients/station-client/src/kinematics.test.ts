@@ -50,6 +50,22 @@ describe('kinematics', () => {
     expect((await readKinematicsModels(await stationWith(station))).map((model) => model.id)).toEqual(['a', 'b', 'c']);
   });
 
+  it('replays a republished catalogue and reads the first result after a memory-only restart', async () => {
+    const station = new MockStation();
+    const { MET_ADD, MET_REMOVE } = kinematics.ModelEventType;
+    for (const queue of [QUEUES.models, QUEUES.results]) {
+      for (let i = 0; i < 300; i++) station.append(queue, new Uint8Array());
+      station.trimStart(queue, 300);
+    }
+    const solver = await stationWith(station, () => ({ status: kinematics.Status.S_CONVERGED, modelId: 'arm' }));
+    for (const model of [event(MET_ADD, 'arm'), event(MET_ADD, 'removed'), event(MET_REMOVE, 'removed'), event(MET_ADD, 'lamp')]) {
+      station.append(QUEUES.models, model.data);
+    }
+    expect((await readKinematicsModels(solver)).map((model) => model.id)).toEqual(['arm', 'lamp']);
+    await expect(solver.entriesAfter(QUEUES.models, 100n)).rejects.toMatchObject({ code: 'entry-not-found' });
+    expect(await solveKinematics(solver, { model: 'arm', position: [0, 0, 0] }, { timing: FAST })).toMatchObject({ ok: true, result: { model: 'arm', status: 'converged' } });
+  });
+
   it('takes the result with its own command id, on a results queue that was empty and among other results', async () => {
     const station = new MockStation();
     station.ensureQueue(QUEUES.results);
@@ -80,7 +96,16 @@ describe('kinematics', () => {
     expect(asked).toMatchObject({ modelId: 'arm', joints: [0.1, 0.2], positionM: [], quaternionXyzw: [], seed: [], start: [], avoid: kinematics.Avoid.A_DEFAULT, toolOffsetM: [0, 0.1, 0] });
   });
 
-  it('says a station without the results queue has no solver, and sends nothing', async () => {
+  it('asks for an advertised model when no result is readable after a cloud-only restart', async () => {
+    const station = new MockStation();
+    station.append(QUEUES.models, event(kinematics.ModelEventType.MET_ADD, 'arm').data);
+    const solver = await stationWith(station, () => ({ status: kinematics.Status.S_CONVERGED, modelId: 'arm' }));
+    expect(await solveKinematics(solver, { model: 'unknown', position: [0, 0, 0] }, { timing: FAST })).toMatchObject({ ok: false, sent: false });
+    expect(station.count(QUEUES.commands)).toBe(0);
+    expect(await solveKinematics(solver, { model: 'arm', position: [0, 0, 0] }, { timing: FAST })).toMatchObject({ ok: true, result: { model: 'arm' } });
+  });
+
+  it('sends nothing to a station without a solver', async () => {
     const station = new MockStation();
     const outcome = await solveKinematics(await stationWith(station), { model: 'arm', position: [0, 0, 0] }, { timing: FAST });
     expect(outcome).toMatchObject({ ok: false, sent: false });

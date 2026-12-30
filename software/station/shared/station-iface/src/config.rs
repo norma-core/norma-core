@@ -7,6 +7,9 @@ pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud: Option<CloudConfig>,
 
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<MeshConfig>,
+
     pub drivers: Drivers,
 
     #[serde(
@@ -37,8 +40,21 @@ impl Default for Config {
             inference: Some(vec![Inference::default_normvla()]),
             cloud_offload: None,
             cloud: None,
+            mesh: None,
         }
     }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MeshConfig {
+    pub listen: std::net::SocketAddr,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relays: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tcp_relays: Vec<String>,
+    pub self_relay: Option<std::net::SocketAddr>,
+    pub allow_peers: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

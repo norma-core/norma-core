@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+const MESH_ID: ncmesh::NodeId = ncmesh::NodeId([5; 48]);
 const SESSION: [u8; 32] = [8; 32];
 const SECRET: [u8; 64] = [7; 64];
 
@@ -66,7 +67,7 @@ impl Cloud {
             let result = match wire::StationPairAction::try_from(pair.action).unwrap() {
                 wire::StationPairAction::SpaStart => {
                     self.writes.lock().unwrap().push(body.to_vec());
-                    assert_eq!(pair.station_id.as_ref(), &[5; 32]);
+                    assert_eq!(pair.station_id.as_ref(), MESH_ID.as_bytes());
                     wire::StationPairResponse {
                         code: "ABCDE23456".into(),
                         pairing_id: self.teams[0].clone(),
@@ -85,7 +86,7 @@ impl Cloud {
                         }
                     } else {
                         wire::StationPairResponse {
-                            station_id: Bytes::from_static(&[5; 32]),
+                            station_id: Bytes::copy_from_slice(MESH_ID.as_bytes()),
                             team_id: self.teams[0].clone(),
                             ..Default::default()
                         }
@@ -142,6 +143,7 @@ impl Cloud {
                 let create = token.create.unwrap();
                 assert!(self.teams.contains(&create.team_id));
                 assert_eq!(create.tags, ["station"]);
+                assert_eq!(create.station_ids, [MESH_ID.as_bytes().as_slice()]);
                 self.writes.lock().unwrap().push(body.to_vec());
                 if *self.fail.lock().unwrap() {
                     let mut response = Response::new(Full::new(Bytes::new()));
@@ -202,17 +204,14 @@ async fn one_workspace_recovers_the_same_write_after_station_restart() {
     let (cloud, origin) = Cloud::start(1).await;
     let (_dir, path) = config();
     *cloud.fail.lock().unwrap() = true;
-    let enrollment =
-        Enrollment::with_origin(path.clone(), origin.clone(), Bytes::from_static(&[5; 32]))
-            .unwrap();
+    let enrollment = Enrollment::with_origin(path.clone(), origin.clone(), MESH_ID).unwrap();
     assert!(authenticate(&enrollment, true).await.is_err());
     assert!(matches!(enrollment.status().unwrap(), Status::Recover));
     assert!(!enrollment.configured().unwrap());
     drop(enrollment);
 
     *cloud.fail.lock().unwrap() = false;
-    let reopened =
-        Enrollment::with_origin(path.clone(), origin, Bytes::from_static(&[5; 32])).unwrap();
+    let reopened = Enrollment::with_origin(path.clone(), origin, MESH_ID).unwrap();
     assert!(matches!(
         reopened.recover().await.unwrap(),
         Status::Saved(_)
@@ -231,8 +230,7 @@ async fn one_workspace_recovers_the_same_write_after_station_restart() {
 async fn no_workspaces_does_not_issue_and_multiple_require_an_eligible_selection() {
     let (_dir, path) = config();
     let (empty, origin) = Cloud::start(0).await;
-    let enrollment =
-        Enrollment::with_origin(path.clone(), origin, Bytes::from_static(&[5; 32])).unwrap();
+    let enrollment = Enrollment::with_origin(path.clone(), origin, MESH_ID).unwrap();
     assert!(matches!(
         authenticate(&enrollment, false).await.unwrap(),
         Status::NoWorkspaces
@@ -240,7 +238,7 @@ async fn no_workspaces_does_not_issue_and_multiple_require_an_eligible_selection
     assert!(empty.writes.lock().unwrap().is_empty());
 
     let (cloud, origin) = Cloud::start(2).await;
-    let enrollment = Enrollment::with_origin(path, origin, Bytes::from_static(&[5; 32])).unwrap();
+    let enrollment = Enrollment::with_origin(path, origin, MESH_ID).unwrap();
     let Status::Select {
         flow_id,
         workspaces,
@@ -278,7 +276,7 @@ async fn expired_enrollment_can_start_again_with_a_fresh_transaction() {
     let (cloud, origin) = Cloud::start(1).await;
     let (_dir, path) = config();
     let pending_path = path.with_extension("yaml.cloud-enrollment");
-    let enrollment = Enrollment::with_origin(path, origin, Bytes::from_static(&[5; 32])).unwrap();
+    let enrollment = Enrollment::with_origin(path, origin, MESH_ID).unwrap();
     *cloud.fail.lock().unwrap() = true;
     assert!(authenticate(&enrollment, false).await.is_err());
     assert!(matches!(
@@ -315,9 +313,7 @@ async fn expired_enrollment_can_start_again_with_a_fresh_transaction() {
 async fn pairing_survives_restart_and_waits_for_cloud_approval() {
     let (cloud, origin) = Cloud::start(1).await;
     let (_dir, path) = config();
-    let open = || {
-        Enrollment::with_origin(path.clone(), origin.clone(), Bytes::from_static(&[5; 32])).unwrap()
-    };
+    let open = || Enrollment::with_origin(path.clone(), origin.clone(), MESH_ID).unwrap();
     let first = open();
     *cloud.fail.lock().unwrap() = true;
     let (a, b) = tokio::join!(
@@ -338,9 +334,17 @@ async fn pairing_survives_restart_and_waits_for_cloud_approval() {
     assert!(!first.configured().unwrap());
     drop(first);
     *cloud.fail.lock().unwrap() = false;
+    let wrong =
+        Enrollment::with_origin(path.clone(), origin.clone(), ncmesh::NodeId([6; 48])).unwrap();
+    assert!(wrong.advance_pairing().await.is_err());
     let restarted = open();
     restarted.advance_pairing().await.unwrap();
-    assert!(matches!(restarted.status().unwrap(), Status::Saved(_)));
+    let saved = serde_json::to_value(restarted.status().unwrap()).unwrap();
+    assert_eq!(saved["state"], "saved");
+    assert_eq!(
+        saved["station_url"],
+        format!("{}stations/{}", origin, MESH_ID.to_b64url())
+    );
     let config: serde_json::Value =
         serde_saphyr::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(config["cloud"]["name"], "Bench");
@@ -351,7 +355,7 @@ async fn pairing_survives_restart_and_waits_for_cloud_approval() {
 async fn cancelled_pairing_returns_to_setup_without_asking_cloud() {
     let (cloud, origin) = Cloud::start(1).await;
     let (_dir, path) = config();
-    let enrollment = Enrollment::with_origin(path, origin, Bytes::from_static(&[5; 32])).unwrap();
+    let enrollment = Enrollment::with_origin(path, origin, MESH_ID).unwrap();
     assert!(matches!(
         enrollment
             .begin_pairing("Bench".into(), false)

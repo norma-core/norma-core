@@ -7,6 +7,7 @@ import {
   hikmicro,
   ina226,
   motors_mirroring,
+  normfs,
   normvla,
   pwm_output,
   st3215,
@@ -75,6 +76,8 @@ export function decodeQueueData(
       return hikmicro.RxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_MOTOR_MIRRORING_RX:
       return motors_mirroring.RxEnvelope.decode(data);
+    case drivers.QueueDataType.QDT_NORMFS_CONNECTIONS:
+      return normfs.connections.Event.decode(data);
     case drivers.QueueDataType.QDT_SYSTEM:
       return sysinfo.Envelope.decode(options.systemLists ? data : leaveOut(data, SYSTEM_LISTS));
     case drivers.QueueDataType.QDT_ARDUINO_NICLA_SENSE_ENV_RX:

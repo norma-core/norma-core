@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package viewer;
+
+// Cloud opens a lease on Mesh port 3 for the authenticated page's
+// 48-byte browser peer ID. Each protobuf has a little-endian u32 length.
+// The same Lease renews it. Silence or stream closure revokes access.
+message Lease {
+	bytes browser_id = 1;
+}
+
+// Station answers once with a temporary private Mesh address. This
+// peer accepts only that browser on port 1 (NormFS) and port 2 (Viewer files).
+message Endpoint {
+	string session_address = 1;
+}

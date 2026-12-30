@@ -160,6 +160,39 @@ describe('WebSocketManager state', () => {
     vi.unstubAllGlobals();
   });
 
+  it('resolves connection events at the saved History offset without extra live reads', async () => {
+    vi.useFakeTimers();
+    const { default: manager } = await import('@/api/websocket');
+    const socket = getSocket();
+    const queue = '/abc/normfs/connections';
+    const entry = { queue, type: drivers.QueueDataType.QDT_NORMFS_CONNECTIONS, ptr: Uint8Array.of(7) };
+    const { Event, Kind, Service } = normfs.connections;
+    const event = Event.encode({
+      kind: Kind.CK_DISCONNECTED, service: Service.CS_WEBSOCKET,
+      startupOffset: Uint8Array.of(0), connectionId: new Uint8Array(16).fill(41),
+      activeCount: 2,
+    }).finish();
+    queueFrame(socket, 10, [entry]);
+    socket.queueReadResponse(queue, { entryId: 7, data: event });
+    socket.open();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(socket.reads).toEqual(['inference-states']);
+    const release = manager.acquireHistoryMode();
+    queueFrame(socket, 10, [entry]);
+    const frame = await manager.getFrame(Uint8Array.of(10));
+    expect(frame.connections?.data).toMatchObject({
+      change: 'Disconnected', activeCount: 2, service: 'WebSocket', entry: 7n,
+    });
+    queueFrame(socket, 11, [entry]);
+    const next = await manager.getFrame(Uint8Array.of(11), frame);
+    expect(next.connections?.data).toBe(frame.connections?.data);
+    expect(socket.reads.filter(id => id === queue)).toHaveLength(1);
+    queueFrame(socket, 9);
+    expect((await manager.getFrame(Uint8Array.of(9), next)).connections).toBeUndefined();
+    socket.disconnect();
+    release();
+  });
+
   it('opens rover mode without reading diagnostics or unselected camera/IMU queues, but history can still read them', async () => {
     vi.useFakeTimers();
     const { default: manager } = await import('@/api/websocket');

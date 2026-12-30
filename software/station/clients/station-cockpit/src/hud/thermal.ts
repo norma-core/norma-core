@@ -1,4 +1,5 @@
 import { BufferImageSource, Sprite, Texture } from 'pixi.js';
+import { cockpitSocket } from '../session/mesh.ts';
 import { renderThermalFrame, ThermalStream, type ThermalFrameEvent, type ThermalPalette, type ThermalRenderResult, type ThermalStatus } from '@normacore/station-client';
 import type { FrameShown } from './frame.ts';
 import type { Rect } from './scene.ts';
@@ -49,10 +50,10 @@ export class ThermalView {
     this.palette = palette;
   }
 
-  /** Follows the camera that records into `queue` on the station at `url`, a WebSocket address. */
+  /** Follows the camera that records into `queue` on the station at the given WebSocket or Mesh address. */
   follow(queue: string, url: string): void {
     this.stop();
-    const stream = new ThermalStream(queue);
+    const stream = new ThermalStream(queue, { socketFactory: cockpitSocket });
     stream.on('frame', (frame) => {
       // While a frame as it was recorded is held, the live ones go by unseen.
       if (this.hold) {

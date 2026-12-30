@@ -16,6 +16,7 @@ import { Bench, type BenchStorage } from '../bench/bench.ts';
 import { isRobotKey } from '../bench/place.ts';
 import { SignalCatalogue, lanesByThemselves, stampToMs, type SignalInfo } from './catalogue.ts';
 import { SeriesBuffer } from './live-buffer.ts';
+import { cockpitSocket } from './mesh.ts';
 import { probeStation, stationCandidates, type ProbeRun } from './probe.ts';
 import { pickReading } from './readings.ts';
 import { queueState, queuesSaid, typeName, undecodableSaid, type QueueSaid } from '../bench/facts.ts';
@@ -89,7 +90,7 @@ export interface FrameInfo {
  * in reactivity.
  */
 export class StationSession {
-  readonly client = new StationClient();
+  readonly client = new StationClient({ socketFactory: cockpitSocket });
   readonly catalogue = new SignalCatalogue();
 
   status = $state<StationStatus>('idle');
@@ -215,6 +216,10 @@ export class StationSession {
       throw error;
     }
     const primary = candidates[0]!;
+    const mesh = primary.url.startsWith('ncmesh://');
+    if (mesh && (typeof window === 'undefined' || !window.cockpit?.mesh)) {
+      return 'Mesh plugin unavailable. Install a Mesh-enabled Cockpit build or run npm run build:mesh and restart Cockpit.';
+    }
     this.probeGeneration += 1;
     const generation = this.probeGeneration;
     this.probeRun?.stop();
@@ -225,6 +230,11 @@ export class StationSession {
     this.stats = null;
     this.problem = null;
     this.status = 'connecting';
+
+    if (mesh) {
+      this.client.connect(primary.url);
+      return null;
+    }
 
     // The addresses are tried at once; the one that answers is connected to, and the rest are let go.
     const run = probeStation(candidates);

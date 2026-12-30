@@ -1,4 +1,5 @@
 import { ImageSource, Sprite, Texture, type TextureSource } from 'pixi.js';
+import { cockpitSocket } from '../session/mesh.ts';
 import { CameraStream, webCodecsVp8, type CameraInfo, type CameraStatus } from '@normacore/station-client';
 import type { FrameShown } from './frame.ts';
 import type { Rect } from './scene.ts';
@@ -26,10 +27,10 @@ export class CameraView {
     private readonly report: (status: CameraStatus, info: CameraInfo) => void,
   ) {}
 
-  /** Follows the camera that records into `queue` on the station at `url`, a WebSocket address. */
+  /** Follows the camera that records into `queue` on the station at the given WebSocket or Mesh address. */
   follow(queue: string, url: string): void {
     this.stop();
-    const stream = new CameraStream(queue, { decoder: webCodecsVp8 });
+    const stream = new CameraStream(queue, { decoder: webCodecsVp8, socketFactory: cockpitSocket });
     stream.on('frame', (frame) => {
       // A frame that arrived since the last render was never shown: it is closed for the newer one.
       this.waiting?.close();

@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { InvalidStationAddress, parseStationAddress, toWebUrl } from './url.js';
+import { InvalidStationAddress, isMeshInvite, parseStationAddress, toWebUrl } from './url.js';
 
 describe('station address', () => {
+  it('keeps Mesh IDs case-sensitive and rejects everything after the ID', () => {
+    for (const id of ['aB_Z'.repeat(16), '4e'.repeat(48)]) {
+      const uri = 'ncmesh://' + id;
+      expect(parseStationAddress(uri)).toMatchObject({ url: uri, host: id, secure: true });
+      expect(() => toWebUrl(parseStationAddress(uri))).toThrow(InvalidStationAddress);
+      for (const suffix of ['@pool.example:443', '?relay=pool.example:443', '?tcp=pool.example:443', '?direct=127.0.0.1:1234', '?invite=private', '#name', '/']) {
+        expect(() => parseStationAddress(uri + suffix)).toThrow(InvalidStationAddress);
+      }
+    }
+    expect(() => parseStationAddress('ncmesh://short')).toThrow(InvalidStationAddress);
+  });
+
+  it('recognizes private invites without turning them into saved station endpoints', () => {
+    const link = 'ncmesh://' + 'Ab-_'.repeat(1049);
+    expect(isMeshInvite(link)).toBe(true);
+    expect(isMeshInvite(link + '?relay=localhost:1234')).toBe(false);
+    expect(isMeshInvite('ncmesh://' + 'b'.repeat(64))).toBe(false);
+    expect(() => parseStationAddress(link)).toThrow('Pair with this invite first');
+  });
+
   it('fills in the station default port and the NormFS path', () => {
     expect(parseStationAddress('robot.local')).toMatchObject({
       url: 'ws://robot.local:8889/api',

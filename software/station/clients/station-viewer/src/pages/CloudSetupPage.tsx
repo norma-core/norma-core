@@ -1,12 +1,14 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Navigate, useOutletContext } from "react-router-dom";
 import { setup, type Status, type CloudSetup } from "@/api/cloudSetup";
-import { copyToClipboard } from "@/api/clipboard-utils";
+import { Cloud } from "lucide-react";
+import CloudMeshWarning from "@/components/CloudMeshWarning";
+import StationPairing from "@/components/StationPairing";
 
 type Challenge = { id: string; expires_at_ms: number; next_try_at_ms: number };
 
-const button = "rounded bg-accent-success-bg px-4 py-2 text-sm font-medium text-text-primary disabled:opacity-50";
-const field = "w-full rounded border border-border-default bg-surface-base px-3 py-2 text-text-primary";
+const button = "inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-accent-success px-4 py-2.5 text-sm font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50";
+const field = "min-h-11 w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-base text-text-primary focus:border-accent-data";
 
 export default function CloudSetupPage() {
   const { status, setStatus, loadError, retry } = useOutletContext<CloudSetup>();
@@ -18,22 +20,7 @@ export default function CloudSetupPage() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [copiedCode, setCopiedCode] = useState("");
   const running = useRef(false);
-  const pairingCode = status?.state === "pairing"
-    ? `${status.code.slice(0, 5)}-${status.code.slice(5)}`
-    : "";
-
-  async function copyPairingCode() {
-    setCopiedCode("");
-    setError("");
-    try {
-      await copyToClipboard(pairingCode);
-      setCopiedCode(pairingCode);
-    } catch {
-      setError("Could not copy the pairing code. You can select and copy it manually.");
-    }
-  }
 
   async function act(command: Record<string, unknown>) {
     if (running.current) return;
@@ -73,24 +60,20 @@ export default function CloudSetupPage() {
   if (status?.state === "saved" || status?.state === "configured") return <Navigate to="/" replace />;
 
   return (
-    <main className="mx-auto w-full max-w-xl px-4 py-6 sm:py-10">
-      <section className="space-y-5 rounded-xl border border-border-default bg-surface-primary p-4 sm:p-6">
-        <h1 className="text-xl font-semibold text-text-primary">Connect to NormaCore Cloud</h1>
+    <main className="mx-auto w-full max-w-[32rem] px-3 py-5 sm:px-4 sm:py-12 [@media(max-height:520px)]:py-2">
+      <section className="space-y-5 rounded-2xl border border-border-default bg-surface-primary p-4 text-text-primary sm:p-6 [@media(max-height:520px)]:space-y-3 [@media(max-height:520px)]:p-4">
+        <header className="flex items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-data/10 text-accent-data">
+            <Cloud size={23} aria-hidden="true" />
+          </span>
+          <h1 className="text-xl font-semibold tracking-tight">{status?.state === "pairing" ? "Approve this Station" : "Connect to NormaCore Cloud"}</h1>
+        </header>
+        {status?.mesh_enabled === false && <CloudMeshWarning />}
         {error && <p role="alert" className="text-sm text-text-primary">{error}</p>}
-        {loadError && <div role="alert">{loadError} <button type="button" className="underline" onClick={retry}>Retry</button></div>}
-        {!status && !loadError && <p role="status">Loading station setup…</p>}
+        {loadError && <p role="alert" className="text-sm">{loadError} <button type="button" className="underline" onClick={retry}>Retry</button></p>}
+        {!status && !loadError && <p role="status">Loading Station setup…</p>}
         {status?.state === "pairing" && (
-          <div className="space-y-3">
-            <p>Enter this code on NormaCore Cloud and approve access to your workspace.</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <p className="font-mono text-2xl tracking-wider">{pairingCode}</p>
-              <button type="button" className={button} onClick={() => void copyPairingCode()}>Copy code</button>
-              {copiedCode === pairingCode && <span role="status">Code copied</span>}
-            </div>
-            <a className="underline" href={status.verification_url} target="_blank" rel="noopener noreferrer">Open NormaCore Cloud</a>
-            <p role="status">Waiting for approval. Code expires at {new Date(status.expires_at_ms).toLocaleTimeString()}. You can close this tab.</p>
-            <button type="button" className="block text-sm underline" disabled={busy} onClick={() => void act({ action: "cancel_pairing" })}>Cancel and get a new code</button>
-          </div>
+          <StationPairing key={status.code} pairing={status} busy={busy} onCancel={() => void act({ action: "cancel_pairing" })} />
         )}
         {status?.state === "recover" && (
           <>
@@ -107,7 +90,7 @@ export default function CloudSetupPage() {
         {status?.state === "no_workspaces" && (
           <>
             <p>This account has no eligible workspaces. Ask a workspace owner to add you.</p>
-            <button type="button" className={button} onClick={() => { setChallenge(undefined); setCode(""); setStatus({ state: "ready" }); }}>Use another email</button>
+            <button type="button" className={button} onClick={() => { setChallenge(undefined); setCode(""); setStatus({ state: "ready", mesh_enabled: status.mesh_enabled }); }}>Use another email</button>
           </>
         )}
         {status?.state === "select" && (
@@ -116,7 +99,7 @@ export default function CloudSetupPage() {
             <ul className="space-y-2">
               {status.workspaces.map((workspace) => (
                 <li key={workspace.id}>
-                  <button type="button" disabled={busy} className={button}
+                  <button type="button" disabled={busy} className="min-h-11 w-full rounded-lg border border-border-default bg-surface-secondary px-3 py-2 text-left font-medium hover:border-accent-data disabled:opacity-50 [overflow-wrap:anywhere]"
                     onClick={() => void act({ action: "select", flow_id: status.flow_id, team_id: workspace.id })}>
                     {workspace.name}
                   </button>
@@ -126,35 +109,35 @@ export default function CloudSetupPage() {
           </div>
         )}
         {status?.state === "ready" && (
-          <form onSubmit={submit} className="space-y-4">
+          <form onSubmit={submit} className="space-y-4 text-sm">
             <p className="text-sm text-text-primary">
-              {emailSetup ? "Sign in with an emailed code." : "Get a pairing code, then sign in to NormaCore Cloud to choose your workspace."}
+              {emailSetup ? "Sign in with an emailed code." : "Name this Station, then choose a workspace in Cloud."}
             </p>
-            <label className="block space-y-1">
+            <label className="block space-y-1.5 font-medium">
               <span>Station name</span>
               <input className={field} required disabled={busy} maxLength={100} value={name} onChange={(event) => setName(event.target.value)} />
             </label>
-            {emailSetup && <label className="block space-y-1">
+            {emailSetup && <label className="block space-y-1.5 font-medium">
               <span>Cloud account email</span>
               <input className={field} type="email" autoComplete="email" required disabled={busy} readOnly={!!challenge} value={email} onChange={(event) => setEmail(event.target.value)} />
             </label>}
-            <label className="flex items-center gap-2">
-              <input type="checkbox" disabled={busy} checked={upload} onChange={(event) => setUpload(event.target.checked)} />
+            <label className="flex min-h-8 items-center gap-2.5">
+              <input type="checkbox" className="size-4 accent-accent-success" disabled={busy} checked={upload} onChange={(event) => setUpload(event.target.checked)} />
               <span>Enable cloud storage</span>
             </label>
             {challenge && (
-              <label className="block space-y-1">
+              <label className="block space-y-1.5 font-medium">
                 <span>Sign-in code</span>
                 <input className={field} autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required disabled={busy} maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} />
               </label>
             )}
-            <div className="flex flex-wrap gap-3">
+            <div className="grid gap-1">
               <button type="submit" className={button} disabled={busy}>
                 {emailSetup ? (challenge ? "Sign in" : "Email a code") : "Get pairing code"}
               </button>
-              {!challenge && <button type="button" className="text-sm underline" disabled={busy} onClick={() => {setEmailSetup(!emailSetup); setError("");}}>{emailSetup ? "Use Cloud pairing" : "Use an email code"}</button>}
+              {!challenge && <button type="button" className="min-h-10 text-sm text-text-secondary underline-offset-4 hover:text-text-primary hover:underline" disabled={busy} onClick={() => {setEmailSetup(!emailSetup); setError("");}}>{emailSetup ? "Use Cloud pairing" : "Use an email code"}</button>}
               {challenge && (
-                <button type="button" disabled={busy} className="text-sm underline" onClick={() => { setChallenge(undefined); setCode(""); setError(""); }}>
+                <button type="button" disabled={busy} className="min-h-10 text-sm text-text-secondary underline-offset-4 hover:text-text-primary hover:underline" onClick={() => { setChallenge(undefined); setCode(""); setError(""); }}>
                   Back
                 </button>
               )}

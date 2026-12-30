@@ -14,6 +14,8 @@ on:
       - "software/station/clients/station-app/**"
       - "!software/station/clients/station-app/**/*.md"
       - "software/station/clients/station-cockpit/electron-builder.yml"
+      - "software/station/clients/station-cockpit/scripts/build-mesh.mjs"
+      - "software/station/clients/station-cockpit/scripts/mesh-windows.gyp"
       - "software/station/clients/station-cockpit/package.json"
       - "software/station/clients/station-cockpit/package-lock.json"
   # The base branches seed the cargo cache that pull requests read.
@@ -27,6 +29,8 @@ on:
       - "software/station/clients/station-app/**"
       - "!software/station/clients/station-app/**/*.md"
       - "software/station/clients/station-cockpit/electron-builder.yml"
+      - "software/station/clients/station-cockpit/scripts/build-mesh.mjs"
+      - "software/station/clients/station-cockpit/scripts/mesh-windows.gyp"
       - "software/station/clients/station-cockpit/package.json"
       - "software/station/clients/station-cockpit/package-lock.json"
 
@@ -55,6 +59,8 @@ jobs:
             runner: windows-latest
             script: package:win
             binary: station.exe
+            cockpit_dir: win-unpacked
+            cockpit_binary: NormaCore Cockpit.exe
             extension: exe
           - os: linux
             # The oldest that builds: 22.04 has no AV1 and HEVC controls in its videodev2.h, which v4l2r needs. Not the
@@ -62,6 +68,8 @@ jobs:
             runner: ubuntu-24.04
             script: package:linux
             binary: station
+            cockpit_dir: linux-unpacked
+            cockpit_binary: normacore-cockpit
             extension: AppImage
     defaults:
       run:
@@ -128,6 +136,18 @@ jobs:
       - name: Package the Cockpit app
         run: npm run ${{ matrix.script }} -- --publish never
         working-directory: software/station/clients/station-cockpit
+
+      - name: Load the packaged Mesh plugin in Cockpit
+        working-directory: software/station/clients/station-cockpit/release/${{ matrix.cockpit_dir }}
+        env:
+          ELECTRON_RUN_AS_NODE: "1"
+          COCKPIT: ${{ matrix.cockpit_binary }}
+        run: |
+          "./$COCKPIT" -e '
+            const mesh = require("./resources/mesh-plugin/index.cjs");
+            const uri = "ncmesh://" + "a".repeat(64);
+            require("node:assert/strict").equal(mesh.parseAddress(uri).cleanUri, uri);
+          '
 
       - name: Start and stop station
         working-directory: ${{ runner.temp }}

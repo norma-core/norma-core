@@ -1,12 +1,13 @@
 import {
   History,
+  INFERENCE_STATES_QUEUE,
   NormFsClient,
   drivers,
   idToBytes,
   normfs,
   startups,
 } from '@normacore/station-client';
-import { MockStation, appendSyntheticFrame, START_NS, STEP_NS } from '@normacore/station-client/testing';
+import { MockStation, appendSyntheticFrame, indexFrame, START_NS, STEP_NS } from '@normacore/station-client/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stampToMs } from '../session/catalogue.ts';
 import { FAMILY_BITS, loadOverview, loadWindow } from './history.ts';
@@ -68,6 +69,19 @@ describe('loadOverview', () => {
     expect([...overview.activity].every((value) => value > 0)).toBe(true);
     expect([...overview.families].every((bits) => bits === FAMILY_BITS.system)).toBe(true);
     expect(overview.startups.map((startup) => startup.frame)).toEqual([40n, 150n]);
+  });
+
+  it('counts connection events as system activity without reading their payloads', async () => {
+    const station = new MockStation();
+    const connections = { queueId: '/7f3a/normfs/connections', queueType: drivers.QueueDataType.QDT_NORMFS_CONNECTIONS };
+    station.append(INFERENCE_STATES_QUEUE, indexFrame([{ ...connections, ptr: 0n }], START_NS));
+    station.append(INFERENCE_STATES_QUEUE, indexFrame([{ ...connections, ptr: 1n }], START_NS + STEP_NS));
+    const { history, reads } = await connect(station);
+
+    const overview = await loadOverview(history, 1);
+
+    expect([...overview.families]).toEqual([FAMILY_BITS.system]);
+    expect(reads.has(connections.queueId)).toBe(false);
   });
 
   it('reports a recording with a single frame and one with none at all', async () => {

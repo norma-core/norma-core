@@ -21,6 +21,7 @@ import type { FrameEntry } from '@/api/frame-parser';
 import { commandManager } from '@/api/commands.js';
 import { serverToLocal } from '@/api/timestamp-utils';
 import { yahboom_dogzilla_lite, usbvideo } from '@/api/proto.js';
+import MeshAddress from '@/components/MeshAddress';
 import ConnectionUptime from '@/components/ConnectionUptime';
 import { useConnectionStats } from '@/hooks';
 import ActionPanel, { QUICK_ACTIONS, type ActionDefinition } from '@/devices/yahboom-dogzilla-lite/ui/ActionPanel';
@@ -678,7 +679,9 @@ const YahboomDogzillaLiteDashboard = memo(function YahboomDogzillaLiteDashboard(
   ];
 
   const networkRows = [
-    { label: 'Endpoint', value: connectionStats.endpoint },
+    connectionStats.meshAddress
+      ? { label: 'Mesh', value: <MeshAddress address={connectionStats.meshAddress} /> }
+      : { label: 'Endpoint', value: connectionStats.endpoint },
     { label: 'Packets', value: connectionStats.packetsReceived.toLocaleString() },
     { label: 'Data', value: formatBytes(connectionStats.bytesReceived) },
     { label: 'Uptime', value: <ConnectionUptime connectedAt={connectionStats.connectedAt} /> },

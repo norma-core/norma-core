@@ -2,6 +2,7 @@ export { useInferenceState } from "./useInferenceState";
 export { useLatestEntryId } from "./useLatestEntryId";
 export { useLiveSnapshot } from "./useLiveSnapshot";
 export { useConnectionStats } from "./useConnectionStats";
+export { useConnections } from "./useConnections";
 export { useElapsedSeconds } from "./useElapsedSeconds";
 export { useFrameData } from "./useFrameData";
 export { useQueueEntries } from "./useQueueEntries";

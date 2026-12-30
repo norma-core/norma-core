@@ -41,6 +41,7 @@ pub mod station_proto {
 mod cloud;
 mod inference;
 mod kinematics;
+mod mesh;
 mod queues;
 mod size;
 mod tags;
@@ -59,8 +60,7 @@ enum NormFsPersistenceMode {
 impl NormFsPersistenceMode {
     /// Persistence for most queues, then for the video and thermal ones.
     /// Video and thermal frames skip the WAL: a crash loses at most the open
-    /// page of frames, and the WAL would double their disk writes. cloud-only
-    /// without a bucket, and memory-only always, keep every queue in memory.
+    /// page of frames, and the WAL would double their disk writes.
     fn persist(self, cloud: bool) -> (Persist, Persist) {
         match self {
             Self::Durable => (
@@ -109,7 +109,7 @@ struct Args {
     #[arg(long, default_value = "./station_data")]
     normfs_base_folder: PathBuf,
 
-    /// NormFS persistence mode: durable writes WAL/store files (video and thermal store only); cloud-only sends every queue's pages straight to the configured bucket, or keeps them in memory without one; memory-only keeps every queue in memory (NormFS's own normfs/system aside) and ignores cloud-offload
+    /// Durable stores data locally. Cloud-only sends application queues to the bucket when configured and keeps system and connection logs on disk. Memory-only keeps queues in RAM and disables offload
     #[arg(long, value_enum, default_value = "durable")]
     normfs_persistence_mode: NormFsPersistenceMode,
 
@@ -124,6 +124,9 @@ struct Args {
     /// Addr to listen for websocket server. If provided without a value, it will listen on 0.0.0.0:8889.
     #[arg(long, num_args = 0..=1, default_missing_value = "0.0.0.0:8889")]
     web: Option<String>,
+
+    #[command(flatten)]
+    mesh: mesh::MeshArgs,
 
     /// NormaCore Cloud origin for local sign-in and station setup.
     #[arg(long, default_value = cloud::enrollment::CLOUD_ORIGIN)]
@@ -568,7 +571,7 @@ impl Station {
             .map(Arc::new);
         let (normfs, flush_to_cloud) = Self::initialize_normfs(args, &config).await?;
 
-        log::info!("Station ID: {}", normfs.get_instance_id());
+        log::info!("NormFS instance ID: {}", normfs.get_instance_id());
 
         Ok(Station {
             cloud,
@@ -603,7 +606,7 @@ impl Station {
         }
 
         let mut settings = NormFsSettings {
-            // cloud-only keeps one queue on disk: NormFS's own normfs/system.
+            // Cloud-only keeps the system and connection logs on disk.
             max_disk_usage_per_queue: Some(args.max_queue_disk_size),
             max_memory_usage: args.max_memory_usage,
             mem_page_size: ACTIVE_PAGE_SIZE,
@@ -1303,7 +1306,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut station = Station::new(&args).await?;
 
-    let services = match start_station(&mut station, &args).await {
+    let (mut services, mesh) = match start_station(&mut station, &args).await {
         Ok(services) => services,
         Err(e) => {
             return Err(match shutdown_station(&station, None).await {
@@ -1314,6 +1317,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let result = mesh::run(
+        mesh,
+        station.normfs.clone(),
+        services.mesh_ready.take(),
+        services.registrations.clone(),
+        wait_for_shutdown(stop),
+    )
+    .await;
+    shutdown_station(&station, Some(services)).await?;
+    result?;
+    log::info!("Data persisted at: {:?}", args.normfs_base_folder);
+
+    Ok(())
+}
+
+async fn wait_for_shutdown(stop: Arc<tokio::sync::Notify>) -> io::Result<()> {
     // On macOS, periodically tick the main run loop for AVFoundation notifications
     // This MUST run on the main thread, so we use select! instead of spawn
     #[cfg(target_os = "macos")]
@@ -1338,9 +1357,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stop.notified().await;
         log::info!("\nShutting down...");
     }
-
-    shutdown_station(&station, Some(services)).await?;
-    log::info!("Data persisted at: {:?}", args.normfs_base_folder);
 
     Ok(())
 }
@@ -1430,6 +1446,8 @@ fn stop_when_closed(
 }
 
 struct Services {
+    registrations: cloud::Registrations,
+    mesh_ready: Option<tokio::sync::oneshot::Sender<ncmesh::MeshAddress>>,
     cloud: Option<tokio::task::JoinHandle<()>>,
     cloud_configuration: tokio::task::JoinHandle<()>,
     server: Option<tokio::task::JoinHandle<()>>,
@@ -1441,7 +1459,8 @@ struct Services {
 async fn start_station(
     station: &mut Station,
     args: &Args,
-) -> Result<Services, Box<dyn std::error::Error>> {
+) -> Result<(Services, Option<normfs::server::mesh::MeshConfig>), Box<dyn std::error::Error>> {
+    let mesh = args.mesh.resolve(station.config.mesh.as_ref())?;
     station.start_main_queue().await?;
     log::info!("Main queue started");
 
@@ -1460,14 +1479,29 @@ async fn start_station(
             .await;
     *station.engine.inference.lock() = Some(inference);
 
+    // Subscribe before NormFS writes CK_STARTED. Even a Station with no drivers
+    // needs a History pointer before the first client connects.
+    let connections = station.normfs.resolve(normfs::CONNECTIONS_QUEUE);
+    station
+        .normfs
+        .ensure_queue_exists_for_write(&connections)
+        .await?;
+    station.engine.register_queue(
+        &connections,
+        station_proto::drivers::QueueDataType::QdtNormfsConnections,
+        vec![],
+    );
+    station.normfs.start_connection_log().await?;
+
     station.start_cloud_flush();
 
-    start_services(station, args).await
+    Ok((start_services(station, args, mesh.is_some()).await?, mesh))
 }
 
 async fn start_services(
     station: &Station,
     args: &Args,
+    mesh_enabled: bool,
 ) -> Result<Services, Box<dyn std::error::Error>> {
     station.start_drivers().await?;
     log::info!("Drivers started");
@@ -1482,15 +1516,18 @@ async fn start_services(
         server_handle = Some(station.start_server(tcp_addr).await?);
     }
 
+    let identity = cloud::StationIdentity::new(&station.normfs, &station.base_path, mesh_enabled);
     let (cloud_updates, cloud_clients) = tokio::sync::watch::channel(station.cloud.clone());
     let configuration = Arc::new(cloud::configuration::Configuration::new(
         args.config.clone(),
         args.normfs_persistence_mode,
         station.normfs.clone(),
+        identity.clone(),
         cloud_updates,
         &station.config,
     )?);
     let web_shutdown = Arc::new(AtomicBool::new(false));
+    let mut mesh_ready = None;
     let mut web_server_handle: Option<tokio::task::JoinHandle<()>> = None;
     if let Some(web_addr_str) = args.web.as_deref() {
         let web_addr: SocketAddr = web_addr_str
@@ -1512,13 +1549,26 @@ async fn start_services(
             &station.normfs,
         )?
         .with_configuration(configuration.clone());
+        let ready = mesh_enabled.then(|| {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            mesh_ready = Some(tx);
+            rx
+        });
         web_server_handle = Some(tokio::spawn(async move {
+            let invite = match ready {
+                Some(rx) => match rx.await {
+                    Ok(address) => Some(address),
+                    Err(_) => return,
+                },
+                None => None,
+            };
             if let Err(e) = web::server::start_server(
                 listener,
                 normfs_clone,
                 web_shutdown_clone,
                 static_path,
                 enrollment,
+                invite,
             )
             .await
             {
@@ -1527,12 +1577,14 @@ async fn start_services(
         }));
     }
 
-    let normfs_for_cloud = station.normfs.clone();
+    let registrations = cloud_clients.clone();
     let cloud = tokio::spawn(async move {
-        cloud::run_configured(normfs_for_cloud, cloud_clients).await;
+        cloud::run_configured(identity, cloud_clients).await;
     });
     let cloud_configuration = tokio::spawn(async move { configuration.watch().await });
     Ok(Services {
+        registrations,
+        mesh_ready,
         cloud: Some(cloud),
         cloud_configuration,
         server: server_handle,
@@ -1584,6 +1636,67 @@ async fn shutdown_station(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn history_tracks_the_startup_and_following_connection_events() {
+        use normfs::{ReadPosition, UintN, connections::Service};
+        use prost::Message;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("station.yaml");
+        std::fs::write(&config, "drivers:\n  system-info: false\ninference: []\n").unwrap();
+        let mut args = Args::parse_from(["station", "--normfs-persistence-mode", "memory-only"]);
+        args.config = config;
+        args.normfs_base_folder = dir.path().join("data");
+        let mut station = Station::new(&args).await.unwrap();
+        let (services, _) = start_station(&mut station, &args).await.unwrap();
+        let fs = &station.normfs;
+        let connections = fs.resolve(normfs::CONNECTIONS_QUEUE);
+        let snapshots = fs.resolve(inference::QUEUE_ID);
+
+        // A quiet Station must have a historical pointer even before the first client.
+        let check = async |offset: u64| {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    if fs.get_last_id(&snapshots).is_ok() {
+                        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+                        fs.read(
+                            &snapshots,
+                            ReadPosition::ShiftFromTail(UintN::zero()),
+                            1,
+                            1,
+                            tx,
+                        )
+                        .await
+                        .unwrap();
+                        let entry = rx.recv().await.unwrap();
+                        let frame =
+                            station_proto::inference::InferenceRx::decode(entry.data).unwrap();
+                        if frame.entries.iter().any(|entry| {
+                            entry.queue == connections.as_str()
+                                && entry.r#type
+                                    == station_proto::drivers::QueueDataType::QdtNormfsConnections
+                                        as i32
+                                && entry.ptr == UintN::from(offset).value_to_bytes()
+                        }) {
+                            break;
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+        };
+        let boot = check(0).await;
+        let socket = fs.track_socket(Service::Http, None, None).await.unwrap();
+        let connected = check(1).await;
+        drop(socket);
+        let disconnected = check(2).await;
+        shutdown_station(&station, Some(services)).await.unwrap();
+        boot.expect("startup marker absent from History");
+        connected.expect("open absent from History");
+        disconnected.expect("close absent from History");
+    }
 
     #[tokio::test]
     async fn closing_the_input_asks_for_a_shutdown() {

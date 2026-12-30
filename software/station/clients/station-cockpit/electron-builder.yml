@@ -9,6 +9,9 @@ files:
   - dist-electron/**/*
   - dist/**/*
   - package.json
+extraResources:
+  - from: mesh-plugin
+    to: mesh-plugin
 asar: true
 npmRebuild: false
 mac:

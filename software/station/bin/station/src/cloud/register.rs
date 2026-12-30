@@ -1,57 +1,95 @@
 use super::{Client, Failure, proto, valid_uuid};
-use normfs::NormFS;
+use ncmesh::{SigningSeed, store::ROOT_CRYPTO_SEED_FILE};
 use prost::Message;
 use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 pub(super) struct Registration {
     trx: Uuid,
     id: bytes::Bytes,
-    pub(super) path: String,
+    path: String,
     body: Vec<u8>,
     started: Instant,
 }
 
-pub(super) fn station_id(key: &[u8], kind: proto::StationKeyType) -> bytes::Bytes {
-    let mut hash = Sha256::new();
-    hash.update(b"norm-cloud.station.id.v2\0");
-    hash.update([kind as u8]);
-    hash.update(key);
-    bytes::Bytes::copy_from_slice(&hash.finalize())
+#[derive(Clone)]
+pub(crate) struct StationIdentity {
+    pub(super) mesh_id: ncmesh::NodeId,
+    seed_path: PathBuf,
+    pub(super) mesh_enabled: bool,
+}
+
+impl StationIdentity {
+    pub(crate) fn new(fs: &normfs::NormFS, data_dir: &Path, mesh_enabled: bool) -> Self {
+        Self {
+            mesh_id: fs.get_mesh_peer_id(),
+            mesh_enabled,
+            seed_path: data_dir.join(ROOT_CRYPTO_SEED_FILE),
+        }
+    }
+
+    // NormFS exposes the Mesh ID but signs storage messages with a separate key.
+    // Read the existing seed without acquiring the running Mesh store's writer lock.
+    fn signing_key(&self) -> anyhow::Result<SigningSeed> {
+        let mut options = std::fs::File::options();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let mut file = options.open(&self.seed_path)?;
+        let metadata = file.metadata()?;
+        let mut root = Zeroizing::new([0u8; 32]);
+        anyhow::ensure!(
+            metadata.is_file() && metadata.len() == root.len() as u64,
+            "invalid Station seed"
+        );
+        file.read_exact(root.as_mut())?;
+        Ok(SigningSeed::derive_from_root(&root))
+    }
 }
 
 impl Registration {
-    pub(super) fn new(client: &Client, fs: &NormFS) -> anyhow::Result<Self> {
+    pub(super) fn new(client: &Client, identity: &StationIdentity) -> anyhow::Result<Self> {
         let trx = Uuid::new_v4();
-        let key = fs.get_instance_signing_key();
-        let key_type = match key.kind {
-            normfs_types::SigningKeyType::MlDsa65 => proto::StationKeyType::SktMlDsa65,
-            other => anyhow::bail!("unsupported station signing key type: {other:?}"),
+        let signing_key = identity.signing_key()?;
+        let key = signing_key.public_key()?;
+        anyhow::ensure!(
+            key.node_id() == identity.mesh_id,
+            "Station seed does not match the Mesh ID"
+        );
+        let key_type = proto::StationKeyType::SktMlDsa65;
+        let id = bytes::Bytes::copy_from_slice(identity.mesh_id.as_bytes());
+        let path = super::station_path(&id);
+        let encapsulation_key = if identity.mesh_enabled {
+            let contact = key.contact_bytes()?;
+            bytes::Bytes::copy_from_slice(&contact[ncmesh::PublicKey::SIZE..])
+        } else {
+            bytes::Bytes::new()
         };
-        let id = station_id(&key.bytes, key_type);
-        let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
-        let path = format!("/stations/{hex}");
-        let mut proof = b"norm-cloud.station.register.v2\0".to_vec();
+        let mut proof = b"norm-cloud.station.register.v4\0".to_vec();
         proof.push(key_type as u8);
         proof.extend_from_slice(trx.as_bytes());
         proof.extend_from_slice(&client.digest);
         proof.extend_from_slice(&id);
         proof.extend_from_slice(&Sha256::digest(client.name.as_bytes()));
-        let signature = fs.sign_instance_message(&proof)?;
-        anyhow::ensure!(
-            signature.kind == key.kind,
-            "station signature type mismatch"
-        );
+        proof.extend_from_slice(&Sha256::digest(&encapsulation_key));
+        let signature = signing_key.sign(&proof)?;
         let request = proto::ClientRequest {
             trx: bytes::Bytes::copy_from_slice(trx.as_bytes()),
             station: Some(proto::StationRequest {
                 register: Some(proto::RegisterRequest {
                     id: id.clone(),
                     name: client.name.clone(),
-                    public_key: key.bytes,
-                    signature: signature.bytes,
+                    public_key: bytes::Bytes::copy_from_slice(key.as_bytes()),
+                    signature: bytes::Bytes::copy_from_slice(&signature),
                     key_type: key_type as i32,
+                    encapsulation_key,
                 }),
             }),
         };
@@ -67,11 +105,11 @@ impl Registration {
     pub(super) fn refresh_if_expired(
         &mut self,
         client: &Client,
-        fs: &NormFS,
+        identity: &StationIdentity,
         now: Instant,
     ) -> anyhow::Result<()> {
         if now.duration_since(self.started) >= Duration::from_secs(23 * 60 * 60) {
-            *self = Self::new(client, fs)?;
+            *self = Self::new(client, identity)?;
         }
         Ok(())
     }
@@ -121,6 +159,7 @@ impl Client {
                 station.result
             )));
         }
+        let viewer_peer = station.viewer_peer_id;
         let station = station
             .registered
             .ok_or_else(|| Failure::stop(anyhow::anyhow!("registered station missing")))?;
@@ -132,6 +171,23 @@ impl Client {
                 "registered station identity, team or path mismatch"
             )));
         }
+        // Bind Viewer delegation to the authenticated registration response.
+        // Another peer allowed to read queues cannot mint a browser lease.
+        if !viewer_peer.is_empty() {
+            let id = ncmesh::NodeId(
+                viewer_peer
+                    .as_ref()
+                    .try_into()
+                    .map_err(|_| Failure::stop(anyhow::anyhow!("invalid Cloud Viewer peer ID")))?,
+            );
+            if id == ncmesh::NodeId::ZERO || *self.viewer_peer.get_or_init(|| id) != id {
+                return Err(Failure::stop(anyhow::anyhow!(
+                    "invalid Cloud Viewer peer ID"
+                )));
+            }
+        }
+        *self.state.lock() = super::RegistrationState::Registered;
+        log::info!("Station registered with Cloud at {}", registration.path);
         Ok(())
     }
 }

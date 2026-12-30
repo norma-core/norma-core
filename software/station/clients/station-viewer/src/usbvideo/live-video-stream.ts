@@ -8,7 +8,7 @@ import {
 import { type ChainDecoder, type DecoderApi, idFromBytes, idToBytes, isVp8, keyframeOf } from './vp8-chain.js';
 import { decoderApi } from './vp8-frames.js';
 import { rememberCaptureSession, withCaptureSession } from './capture-session.js';
-import { openStationSocket } from "@/utils/platform";
+import { openStationChannel, type StationChannel } from "@/api/station-channel";
 
 /** Behind this, a caught-up stream starts over from the latest keyframe. */
 const MAX_LAG_NS = 4_000_000_000;
@@ -51,11 +51,11 @@ interface Drawing {
 const failuresByQueue = new Map<string, number>();
 
 /**
- * Follows one camera queue on a socket of its own, since NormFS has no way to
+ * Follows one camera queue on a channel of its own, since NormFS has no way to
  * cancel a follow short of the connection closing.
  */
 class LiveVideoStream {
-  private ws: WebSocket | null = null;
+  private channel: StationChannel | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private readonly stallCheck: ReturnType<typeof setInterval>;
   private closed = false;
@@ -106,7 +106,7 @@ class LiveVideoStream {
 
   private checkDeadlines(): void {
     const now = Date.now();
-    if (this.ws && !this.tailRead && now - this.connectedAt > DEADLINE_MS) {
+    if (this.channel && !this.tailRead && now - this.connectedAt > DEADLINE_MS) {
       this.fail(`no tail in ${DEADLINE_MS / 1000} s`);
     } else if (this.following && this.last < this.showFrom && now - this.followedAt > DEADLINE_MS) {
       this.fail(`backlog not read in ${DEADLINE_MS / 1000} s`);
@@ -134,23 +134,19 @@ class LiveVideoStream {
   }
 
   private connect(): void {
-    const ws = openStationSocket(this.url);
-    ws.binaryType = 'arraybuffer';
-    this.ws = ws;
     this.connectedAt = Date.now();
-    ws.onopen = () => this.read(LAST_READ_ID, new Uint8Array(8), normfs.OffsetType.OT_SHIFT_FROM_TAIL, 1);
-    ws.onmessage = (event) => {
-      try {
-        const read = normfs.ServerResponse.decode(new Uint8Array(event.data)).read;
-        if (read) {
-          this.receive(read);
+    this.channel = openStationChannel(this.url, {
+      opened: () => this.read(LAST_READ_ID, new Uint8Array(8), normfs.OffsetType.OT_SHIFT_FROM_TAIL, 1),
+      message: bytes => {
+        try {
+          const read = normfs.ServerResponse.decode(bytes).read;
+          if (read) this.receive(read);
+        } catch (error) {
+          console.error(`Live video ${this.queueId}: bad message:`, error);
         }
-      } catch (error) {
-        console.error(`Live video ${this.queueId}: bad message:`, error);
-      }
-    };
-    ws.onclose = () => this.restart();
-    ws.onerror = () => ws.close();
+      },
+      closed: () => this.restart(),
+    });
   }
 
   private read(readId: number, offset: Uint8Array, type: normfs.OffsetType, limit: number): void {
@@ -163,7 +159,7 @@ class LiveVideoStream {
         step: Long.ONE,
       },
     }).finish();
-    this.ws?.send(request as unknown as ArrayBuffer);
+    this.channel?.send(request);
   }
 
   private receive(read: normfs.IReadResponse): void {
@@ -196,7 +192,7 @@ class LiveVideoStream {
   }
 
   private async follow(id: bigint, envelope: usbvideo.IRxEnvelope): Promise<void> {
-    const ws = this.ws;
+    const channel = this.channel;
     let from = id;
     // A session record goes in ahead of a keyframe, so a tail that is one is
     // followed by VP8 frames too.
@@ -206,7 +202,7 @@ class LiveVideoStream {
     }
     if (isVp8(envelope) || record) {
       this.api = await decoderApi();
-      if (ws !== this.ws) {
+      if (channel !== this.channel) {
         return;
       }
       if (!this.api) {
@@ -397,15 +393,8 @@ class LiveVideoStream {
 
   private stop(): void {
     clearTimeout(this.retry);
-    const ws = this.ws;
-    this.ws = null;
-    if (ws) {
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onclose = null;
-      ws.onerror = null;
-      ws.close();
-    }
+    this.channel?.close();
+    this.channel = null;
     if (this.decoder && this.decoder.state !== 'closed') {
       this.decoder.close();
     }

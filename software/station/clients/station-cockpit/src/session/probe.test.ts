@@ -29,6 +29,11 @@ class SilentSocket implements SocketLike {
 const urls = (input: string): string[] => stationCandidates(input).map((candidate) => candidate.url);
 
 describe('station candidates', () => {
+  it('never sends a Mesh ID to a DNS or WebSocket probe', () => {
+    const uri = 'ncmesh://' + 'aB_Z'.repeat(16);
+    expect(urls(uri)).toEqual([uri]);
+  });
+
   it('tries the station default port both ways, and the ports a proxy stands on, where no port is typed', () => {
     expect(urls('robot.local')).toEqual([
       'ws://robot.local:8889/api',

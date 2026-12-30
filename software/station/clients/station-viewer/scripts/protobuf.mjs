@@ -30,6 +30,7 @@ const protos = [
   'drivers/inferences/normvla.proto',
   'drivers/hikmicro/hikmicro.proto',
   'normfs/normfs.proto',
+  'normfs/normfs_connections.proto',
 ].map((p) => join(src, p));
 
 function node(script, args, capture = false) {

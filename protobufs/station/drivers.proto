@@ -3,10 +3,11 @@ syntax = "proto3";
 package drivers;
 
 enum QueueDataType {
-    QDT_SYSTEM = 0;           // queues/system.proto
-    QDT_STATION_COMMANDS = 1; // commands Command
-    QDT_STATION_STARTUPS  = 2; // startups.StationStartup
-    QDT_INFERENCE_TAGS_RX = 3; // inference_tags.RxEnvelope
+    QDT_SYSTEM             = 0; // queues/system.proto
+    QDT_STATION_COMMANDS   = 1; // commands Command
+    QDT_STATION_STARTUPS   = 2; // startups.StationStartup
+    QDT_INFERENCE_TAGS_RX  = 3; // inference_tags.RxEnvelope
+    QDT_NORMFS_CONNECTIONS = 4; // Latest normfs.connections.Event at this snapshot
 
     QDT_ST3215_SERIAL_TX    = 10; // commands
     QDT_ST3215_SERIAL_RX    = 11; // states

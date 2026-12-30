@@ -32,6 +32,7 @@ func run(server string) error {
 	if err != nil {
 		return fmt.Errorf("connect to station %q: %w", server, err)
 	}
+	defer client.Close()
 
 	fmt.Printf("following queue %q on %s\n", rxQueueID, server)
 

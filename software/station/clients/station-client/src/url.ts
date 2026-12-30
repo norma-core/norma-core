@@ -1,5 +1,5 @@
 export interface StationEndpoint {
-  /** WebSocket URL of the station's NormFS endpoint. */
+  /** NormFS address. ncmesh endpoints require a Mesh-capable SocketFactory. */
   url: string;
   host: string;
   port: number;
@@ -13,6 +13,11 @@ export class InvalidStationAddress extends Error {
     super(message);
     this.name = 'InvalidStationAddress';
   }
+}
+
+/** A private link must be paired by the native Mesh client before saving an endpoint. */
+export function isMeshInvite(text: string): boolean {
+  return /^ncmesh:\/\/[A-Za-z0-9_-]{4196}$/.test(text);
 }
 
 const DEFAULT_PORT = 8889;
@@ -35,7 +40,7 @@ function typedPortOf(text: string): number | null {
 /**
  * Accepts what people actually type for a station: `robot.local`,
  * `robot.local:9000`, `10.0.0.5`, the viewer's `http://robot.local:8889`, or a
- * full `ws://` / `wss://` URL.
+ * full `ws://` / `wss://` URL. Mesh addresses contain only the Mesh ID.
  */
 export function parseStationAddress(input: string): StationEndpoint {
   const text = input.trim();
@@ -44,6 +49,19 @@ export function parseStationAddress(input: string): StationEndpoint {
   }
   if (/\s/.test(text)) {
     throw new InvalidStationAddress('The station address contains a space.');
+  }
+
+  if (text.startsWith('ncmesh://')) {
+    if (isMeshInvite(text)) {
+      throw new InvalidStationAddress('Pair with this invite first, then connect using the Mesh ID.');
+    }
+    // Mesh IDs are case-sensitive. Keep routing data and secrets out of saved addresses.
+    const match = /^ncmesh:\/\/([A-Za-z0-9_-]{64}|[0-9a-fA-F]{96})$/.exec(text);
+    if (!match) {
+      throw new InvalidStationAddress('Enter ncmesh:// followed only by the Station Mesh ID.');
+    }
+    const host = match[1]!;
+    return { url: text, host, port: 0, secure: true, label: 'mesh-' + host.slice(0, 12) };
   }
 
   const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
@@ -87,6 +105,9 @@ export function parseStationAddress(input: string): StationEndpoint {
 
 /** The station's web interface, for opening in a browser. */
 export function toWebUrl(endpoint: StationEndpoint): string {
+  if (endpoint.url.startsWith('ncmesh://')) {
+    throw new InvalidStationAddress('The Mesh endpoint serves queues only.');
+  }
   const url = new URL(endpoint.url);
   url.protocol = endpoint.secure ? 'https:' : 'http:';
   url.pathname = '/';

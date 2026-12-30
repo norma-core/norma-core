@@ -11,6 +11,7 @@ What each method of the agent link takes and answers is said once, in
 ```bash
 npm ci
 npm run install:electron    # once: the repository's .npmrc does not run install scripts
+npm run build:mesh          # optional native Mesh addon for this host
 npm run dev                 # renderer with hot reload, opened in Electron
 npm run type-check          # svelte-check (renderer) and tsc (Electron, tooling)
 npm run lint
@@ -176,7 +177,15 @@ design/out/          captured boards; generated and not kept
   `shared/bridge.ts`. It exposes `cockpit.agent` and `cockpit.tray` only where
   the main process put `--cockpit-agent` in the page's arguments, and
   `onAgentLink` always, replaying the link's last state.
-- **Bridge 6 is how the tray works.** The main process tells the page whether
+- **Bridge 8 pairs with a permanent Mesh invite.** The address form passes
+  the private URI only to `mesh.pair`. Keep the public Mesh ID it returns
+  in recents, site URLs and stream messages. Never log or save the invite.
+- **Bridge 7 adds optional Mesh.** The preload hands the main process a
+  MessagePort per NormFS stream. The renderer and HUD worker use the same
+  socket factory. Keep keys, native loading and tunnel ownership in
+  `electron/mesh.ts`. A Mesh address bypasses WebSocket probing and HTTP
+  asset requests.
+- **Bridge 6 introduced the tray.** The main process tells the page whether
   the window can be seen (`cockpit:seen`, shown and not minimised) and who calls
   the link (`cockpit:callers`), each replayed to a late subscriber; the page
   sends the tray's picture (`cockpit:tray`) and is handed what the menu chose

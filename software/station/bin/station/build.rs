@@ -62,11 +62,13 @@ fn main() -> Result<()> {
     prost_build::Config::new().bytes(["."]).compile_protos(
         &[
             "../../../../protobufs/cloud/station.proto",
+            "../../../../protobufs/cloud/viewer.proto",
             "../../../../protobufs/cloud/onboarding.proto",
         ],
         &["../../../../protobufs/cloud"],
     )?;
     println!("cargo:rerun-if-changed=../../../../protobufs/cloud/station.proto");
+    println!("cargo:rerun-if-changed=../../../../protobufs/cloud/viewer.proto");
     println!("cargo:rerun-if-changed=../../../../protobufs/cloud/onboarding.proto");
 
     // Build station protobufs

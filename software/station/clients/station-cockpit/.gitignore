@@ -1,4 +1,5 @@
 node_modules
+mesh-plugin/
 dist
 dist-electron
 coverage
