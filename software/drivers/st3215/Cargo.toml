@@ -28,3 +28,7 @@ path = "src/lib.rs"
 
 [build-dependencies]
 prost-build = { workspace = true }
+
+[dev-dependencies]
+# Virtual time (start_paused) for the calibration simulator tests.
+tokio = { workspace = true, features = ["test-util"] }

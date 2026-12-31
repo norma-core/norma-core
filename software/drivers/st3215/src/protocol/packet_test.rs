@@ -360,3 +360,16 @@ fn test_sync_write_init_positions() {
     ]);
     assert_eq!(request.to_bytes(), expected_bytes);
 }
+
+#[test]
+fn a_packet_with_ff_ff_after_its_header_is_flagged() {
+    let write = |v: i16| packet::ST3215Request::RegWrite {
+        motor: 5,
+        address: 0x1F,
+        data: Bytes::from(v.to_le_bytes().to_vec()),
+    };
+    assert!(write(-1).repeats_header());
+    assert!(!write(-3).repeats_header());
+    assert!(!write(563).repeats_header());
+    assert!(!packet::ST3215Request::Ping { motor: 1 }.repeats_header());
+}

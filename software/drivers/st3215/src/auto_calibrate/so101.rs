@@ -1,4 +1,5 @@
 /// SO101-specific auto-calibration using the generic ST3215Calibrator
+use super::bus::CalibrationBus;
 use super::calibrator::ST3215Calibrator;
 use crate::protocol::{EepromRegister, RamRegister};
 use crate::st3215_proto::InferenceState;
@@ -69,7 +70,7 @@ pub async fn auto_calibrate(
 
 async fn run_so101_calibration(
     target_bus_serial: String,
-    comm: Arc<ST3215BusCommunicator>,
+    comm: Arc<dyn CalibrationBus>,
     inference_rx: watch::Receiver<InferenceState>,
     stop_requested: Arc<AtomicBool>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

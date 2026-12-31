@@ -2268,6 +2268,9 @@ export namespace st3215 {
 
         /** AutoCalibrationState errorMessage */
         errorMessage?: (string|null);
+
+        /** AutoCalibrationState warnings */
+        warnings?: (string[]|null);
     }
 
     /** Represents an AutoCalibrationState. */
@@ -2293,6 +2296,9 @@ export namespace st3215 {
 
         /** AutoCalibrationState errorMessage. */
         public errorMessage: string;
+
+        /** AutoCalibrationState warnings. */
+        public warnings: string[];
 
         /**
          * Creates a new AutoCalibrationState instance using the specified properties.
@@ -2380,7 +2386,8 @@ export namespace st3215 {
             IN_PROGRESS = 1,
             DONE = 2,
             FAILED = 3,
-            STOPPED = 4
+            STOPPED = 4,
+            PAUSED = 5
         }
     }
 
@@ -3245,6 +3252,9 @@ export namespace st3215 {
 
         /** AutoCalibrateCommand calibrate */
         calibrate?: (boolean|null);
+
+        /** AutoCalibrateCommand resume */
+        resume?: (boolean|null);
     }
 
     /** Represents an AutoCalibrateCommand. */
@@ -3258,6 +3268,9 @@ export namespace st3215 {
 
         /** AutoCalibrateCommand calibrate. */
         public calibrate: boolean;
+
+        /** AutoCalibrateCommand resume. */
+        public resume: boolean;
 
         /**
          * Creates a new AutoCalibrateCommand instance using the specified properties.

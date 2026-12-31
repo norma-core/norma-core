@@ -1,9 +1,9 @@
+use super::bus::CalibrationBus;
 /// Generic ST3215 motor calibrator for any robot configuration
 use crate::calibrate;
 use crate::presets::*;
 use crate::protocol::{EepromRegister, RamRegister};
 use crate::st3215_proto::{FreezeCalibrationCommand, FreezeMotorArc, InferenceState, TxEnvelope};
-use crate::state::ST3215BusCommunicator;
 use bytes::Bytes;
 use log::info;
 use std::collections::{BTreeSet, HashMap};
@@ -20,25 +20,49 @@ const MAX_READS_WITHOUT_DISPLACEMENT: u32 = 100;
 const CALIBRATION_STEP: u16 = 1020;
 const SAFE_OFFSET: u16 = 60;
 
+/// Midpoint of an arc for the FreezeCalibration command (raw encoder steps; `min > max`
+/// means the arc goes through the 4095 -> 0 wrap).
+///
+/// Never 0: the freeze reads a midpoint of 0 as "none given" (`port.rs`) and falls back to the
+/// midpoint of the positions it has tracked itself, which is wrong after a run that moved the
+/// EEPROM Offset. One step off is harmless.
+fn arc_midpoint(arc_min: u16, arc_max: u16) -> u32 {
+    const FULL_RANGE: u32 = 4096;
+    const MAX_ANGLE_STEP: u32 = 4095;
+    let (arc_min, arc_max) = (arc_min as u32, arc_max as u32);
+    let midpoint = if arc_max >= arc_min {
+        arc_min + (arc_max - arc_min) / 2
+    } else {
+        let range_size = (FULL_RANGE - arc_min) + arc_max;
+        (arc_min + range_size / 2) & MAX_ANGLE_STEP
+    };
+    midpoint.max(1)
+}
+
 pub struct ST3215Calibrator {
     target_bus_serial: String,
-    comm: Arc<ST3215BusCommunicator>,
+    comm: Arc<dyn CalibrationBus>,
     inference_rx: watch::Receiver<InferenceState>,
     command_counter: u64,
     motor_positions: HashMap<u8, BTreeSet<u16>>,
     stop_requested: Arc<AtomicBool>,
+    /// Set from outside to go on after `mark_paused`; `None` for a run that cannot pause.
+    resume_requested: Option<Arc<AtomicBool>>,
     current_step: u32,
     total_steps: u32,
     active_motors: Vec<u8>,
+    warnings: Vec<String>,
 }
 
 impl ST3215Calibrator {
     pub fn new(
         target_bus_serial: String,
-        comm: Arc<ST3215BusCommunicator>,
+        comm: Arc<dyn CalibrationBus>,
         inference_rx: watch::Receiver<InferenceState>,
         stop_requested: Arc<AtomicBool>,
     ) -> Self {
+        // Warnings of an earlier calibration of this bus end here.
+        comm.set_calibration_warnings(&target_bus_serial, &[]);
         Self {
             target_bus_serial,
             comm,
@@ -46,10 +70,80 @@ impl ST3215Calibrator {
             command_counter: 0,
             motor_positions: HashMap::new(),
             stop_requested,
+            resume_requested: None,
             current_step: 0,
             total_steps: 0,
             active_motors: Vec::new(),
+            warnings: Vec::new(),
         }
+    }
+
+    /// Something the user should look at, although the calibration goes on. Shown with the
+    /// calibration state until the next calibration starts.
+    pub fn add_warning(&mut self, warning: String) {
+        log::warn!("Calibration warning: {}", warning);
+        self.warnings.push(warning);
+        self.comm
+            .set_calibration_warnings(&self.target_bus_serial, &self.warnings);
+    }
+
+    /// Makes the run able to pause: `flag` is the switch that ends a pause.
+    pub fn set_resume_flag(&mut self, flag: Arc<AtomicBool>) {
+        self.resume_requested = Some(flag);
+    }
+
+    pub fn can_pause(&self) -> bool {
+        self.resume_requested.is_some()
+    }
+
+    /// Forgets the warnings after the first `count` (a step that is done again gives its
+    /// own).
+    pub fn keep_warnings(&mut self, count: usize) {
+        if self.warnings.len() > count {
+            self.warnings.truncate(count);
+            self.comm
+                .set_calibration_warnings(&self.target_bus_serial, &self.warnings);
+        }
+    }
+
+    pub fn warnings_count(&self) -> usize {
+        self.warnings.len()
+    }
+
+    /// Starts step `step` (1..=total), also a second time.
+    pub async fn begin_step(
+        &mut self,
+        step: u32,
+        phase: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.check_stop().await?;
+        self.current_step = step;
+        info!(
+            "Calibration step {}/{}: {}",
+            self.current_step, self.total_steps, phase
+        );
+        self.update_calibration_state(phase, crate::state::CalibrationStatus::InProgress, None);
+        Ok(())
+    }
+
+    /// The step failed with `error` and the run waits for a resume. A resume asked for
+    /// earlier does not count.
+    pub fn mark_paused(&mut self, phase: &str, error: &str) {
+        info!(
+            "Calibration paused at step {}/{} ({}): {}",
+            self.current_step, self.total_steps, phase, error
+        );
+        if let Some(flag) = &self.resume_requested {
+            flag.store(false, Ordering::Relaxed);
+        }
+        self.update_calibration_state(phase, crate::state::CalibrationStatus::Paused, Some(error));
+    }
+
+    /// True once after a resume was asked for.
+    pub fn take_resume(&self) -> bool {
+        self.resume_requested
+            .as_ref()
+            .is_some_and(|flag| flag.swap(false, Ordering::Relaxed))
     }
 
     pub fn set_active_motors(&mut self, motor_ids: Vec<u8>) {
@@ -112,13 +206,8 @@ impl ST3215Calibrator {
     pub async fn save_calibration(
         &mut self,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        info!("Saving calibration for bus {}", self.target_bus_serial);
-
-        const FULL_RANGE: u32 = 4096;
-        const MAX_ANGLE_STEP: u32 = 4095;
-
         let motor_ids = self.active_motors.clone();
-        let mut motor_arcs: Vec<FreezeMotorArc> = Vec::new();
+        let mut arcs: Vec<(u8, u16, u16)> = Vec::new();
 
         for motor_id in motor_ids {
             let positions = match self.motor_positions.get(&motor_id) {
@@ -130,16 +219,28 @@ impl ST3215Calibrator {
             };
 
             let arc = calibrate::calculate_arc(positions);
-            let arc_min = arc.min as u32;
-            let arc_max = arc.max as u32;
+            arcs.push((motor_id, arc.min, arc.max));
+        }
 
-            let midpoint = if arc_max >= arc_min {
-                let range_size = arc_max - arc_min;
-                arc_min + range_size / 2
-            } else {
-                let range_size = (FULL_RANGE - arc_min) + arc_max;
-                (arc_min + range_size / 2) & MAX_ANGLE_STEP
-            };
+        self.save_arcs(&arcs).await
+    }
+
+    /// Send the FreezeCalibration command for explicit arcs.
+    ///
+    /// Each entry is `(motor_id, min, max)` in raw encoder steps (0..4095);
+    /// `min > max` means the arc goes through the 4095 -> 0 wrap.
+    pub async fn save_arcs(
+        &mut self,
+        arcs: &[(u8, u16, u16)],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        info!("Saving calibration for bus {}", self.target_bus_serial);
+
+        let mut motor_arcs: Vec<FreezeMotorArc> = Vec::new();
+
+        for &(motor_id, arc_min, arc_max) in arcs {
+            let midpoint = arc_midpoint(arc_min, arc_max);
+            let arc_min = arc_min as u32;
+            let arc_max = arc_max as u32;
 
             info!(
                 "Motor {}: Sending arc min={} max={} midpoint={}",
@@ -157,7 +258,7 @@ impl ST3215Calibrator {
         let arcs_count = motor_arcs.len();
         let command_id = self.next_command_id();
         let envelope = TxEnvelope {
-            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
             app_start_id: normfs_time::app_start_id(),
             target_bus_serial: self.target_bus_serial.clone(),
@@ -175,6 +276,64 @@ impl ST3215Calibrator {
             arcs_count
         );
         Ok(())
+    }
+
+    /// Wait for the next state update and return the motors of the target bus.
+    pub async fn next_motors(
+        &mut self,
+    ) -> Result<
+        Vec<crate::st3215_proto::inference_state::MotorState>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        match tokio::time::timeout(Duration::from_secs(5), self.inference_rx.changed()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return Err("Motor state stream closed".into()),
+            Err(_) => return Err("No motor state update for 5 s".into()),
+        }
+        let state = self.inference_rx.borrow();
+        Ok(state
+            .buses
+            .iter()
+            .find(|b| {
+                b.bus.as_ref().map(|bus| bus.serial_number.as_str())
+                    == Some(&self.target_bus_serial)
+            })
+            .map(|b| b.motors.clone())
+            .unwrap_or_default())
+    }
+
+    /// Write the same register on several motors in one bus transaction.
+    pub async fn sync_write(
+        &mut self,
+        address: u8,
+        values: &[(u8, Vec<u8>)],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if values.is_empty() {
+            return Ok(());
+        }
+        let command_id = self.next_command_id();
+        let envelope = TxEnvelope {
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
+            local_stamp_ns: normfs_time::local_stamp_ns(),
+            app_start_id: normfs_time::app_start_id(),
+            target_bus_serial: self.target_bus_serial.clone(),
+            command_id: command_id.clone(),
+            sync_write: Some(crate::st3215_proto::St3215SyncWriteCommand {
+                address: address as u32,
+                motors: values
+                    .iter()
+                    .map(|(motor_id, value)| {
+                        crate::st3215_proto::st3215_sync_write_command::MotorWrite {
+                            motor_id: *motor_id as u32,
+                            value: value.clone().into(),
+                        }
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        self.comm.send_tx(&envelope);
+        self.wait_for_command_result(&command_id).await
     }
 
     pub async fn disable_all_motors_torque(
@@ -200,7 +359,7 @@ impl ST3215Calibrator {
             .collect();
 
         let envelope = TxEnvelope {
-            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
             app_start_id: normfs_time::app_start_id(),
             target_bus_serial: self.target_bus_serial.clone(),
@@ -219,7 +378,7 @@ impl ST3215Calibrator {
         Ok(())
     }
 
-    async fn check_stop(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn check_stop(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if self.is_stopped() {
             info!("Stop detected - disabling torque for all motors");
             let active_motors = self.active_motors.clone();
@@ -261,7 +420,7 @@ impl ST3215Calibrator {
                             for motor in &bus.motors {
                                 if let Some(last_command) = &motor.last_command {
                                     if let Some(cmd) = &last_command.command {
-                                        if &cmd.command_id == command_id {
+                                        if cmd.command_id == command_id {
                                             return Ok(());
                                         }
                                     }
@@ -277,7 +436,7 @@ impl ST3215Calibrator {
         }
     }
 
-    async fn send_write(
+    pub async fn send_write(
         &mut self,
         motor_id: u8,
         address: u8,
@@ -285,7 +444,7 @@ impl ST3215Calibrator {
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let command_id = self.next_command_id();
         let envelope = TxEnvelope {
-            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
             app_start_id: normfs_time::app_start_id(),
             target_bus_serial: self.target_bus_serial.clone(),
@@ -345,6 +504,52 @@ impl ST3215Calibrator {
         }
     }
 
+    /// Buffer a register write in the motor; it takes effect on `send_action`.
+    pub async fn send_reg_write(
+        &mut self,
+        motor_id: u8,
+        address: u8,
+        value: Vec<u8>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let command_id = self.next_command_id();
+        let envelope = TxEnvelope {
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
+            local_stamp_ns: normfs_time::local_stamp_ns(),
+            app_start_id: normfs_time::app_start_id(),
+            target_bus_serial: self.target_bus_serial.clone(),
+            command_id: command_id.clone(),
+            reg_write: Some(crate::st3215_proto::St3215RegWriteCommand {
+                motor_id: motor_id as u32,
+                address: address as u32,
+                value: value.into(),
+            }),
+            ..Default::default()
+        };
+        self.comm.send_tx(&envelope);
+        self.wait_for_command_result(&command_id).await
+    }
+
+    /// Execute the buffered register write of the motor.
+    pub async fn send_action(
+        &mut self,
+        motor_id: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let command_id = self.next_command_id();
+        let envelope = TxEnvelope {
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
+            local_stamp_ns: normfs_time::local_stamp_ns(),
+            app_start_id: normfs_time::app_start_id(),
+            target_bus_serial: self.target_bus_serial.clone(),
+            command_id: command_id.clone(),
+            action: Some(crate::st3215_proto::St3215ActionCommand {
+                motor_id: motor_id as u32,
+            }),
+            ..Default::default()
+        };
+        self.comm.send_tx(&envelope);
+        self.wait_for_command_result(&command_id).await
+    }
+
     async fn send_eeprom_write(
         &mut self,
         motor_id: u8,
@@ -357,7 +562,7 @@ impl ST3215Calibrator {
         // Send reg_write
         let reg_write_id = self.next_command_id();
         let reg_write_envelope = TxEnvelope {
-            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
             app_start_id: normfs_time::app_start_id(),
             target_bus_serial: self.target_bus_serial.clone(),
@@ -375,7 +580,7 @@ impl ST3215Calibrator {
         // Send action to execute the reg_write
         let action_id = self.next_command_id();
         let action_envelope = TxEnvelope {
-            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
             app_start_id: normfs_time::app_start_id(),
             target_bus_serial: self.target_bus_serial.clone(),
@@ -464,7 +669,7 @@ impl ST3215Calibrator {
 
         let command_id = self.next_command_id();
         let envelope = TxEnvelope {
-            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            monotonic_stamp_ns: self.comm.monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
             app_start_id: normfs_time::app_start_id(),
             target_bus_serial: self.target_bus_serial.clone(),
@@ -701,7 +906,7 @@ impl ST3215Calibrator {
     ) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
         info!("Motor {} - Waiting for stall", motor_id);
 
-        let start_stamp = normfs_time::monotonic_stamp_ns();
+        let start_stamp = self.comm.monotonic_stamp_ns();
         let mut last_stamp = start_stamp;
         let mut startup_steps = 0u32;
         let mut stable_count = 0u32;
@@ -764,7 +969,7 @@ impl ST3215Calibrator {
                             ((displayed_position as i32 + offset as i32 + 4096) % 4096) as u16;
                         self.motor_positions
                             .entry(motor_id)
-                            .or_insert_with(BTreeSet::new)
+                            .or_default()
                             .insert(encoder_position);
 
                         if start_position.is_none() {
@@ -835,9 +1040,9 @@ impl ST3215Calibrator {
         let mut new_offset = (current_encoder as i32 - (4095 - SAFE_OFFSET as i32)) as i16;
 
         if new_offset < -2047 {
-            new_offset = new_offset + 4096;
+            new_offset += 4096;
         } else if new_offset > 2047 {
-            new_offset = new_offset - 4096;
+            new_offset -= 4096;
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
@@ -852,11 +1057,7 @@ impl ST3215Calibrator {
         let mut final_pos;
 
         while current_target > 0 {
-            let next_target = if current_target >= CALIBRATION_STEP {
-                current_target - CALIBRATION_STEP
-            } else {
-                0
-            };
+            let next_target = current_target.saturating_sub(CALIBRATION_STEP);
 
             self.set_position(motor_id, next_target).await?;
             final_pos = self.wait_for_stall(motor_id).await?;
@@ -887,9 +1088,9 @@ impl ST3215Calibrator {
         let mut new_offset = (current_encoder as i32 - SAFE_OFFSET as i32) as i16;
 
         if new_offset > 2047 {
-            new_offset = new_offset - 4096;
+            new_offset -= 4096;
         } else if new_offset < -2047 {
-            new_offset = new_offset + 4096;
+            new_offset += 4096;
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
@@ -944,9 +1145,9 @@ impl ST3215Calibrator {
         let mut new_offset = (current_encoder as i32 - start_position) as i16;
 
         if new_offset > 2047 {
-            new_offset = new_offset - 4096;
+            new_offset -= 4096;
         } else if new_offset < -2047 {
-            new_offset = new_offset + 4096;
+            new_offset += 4096;
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
@@ -957,7 +1158,7 @@ impl ST3215Calibrator {
         )
         .await?;
 
-        let target_displayed = (start_position as i32 + steps as i32).clamp(0, 4095) as u16;
+        let target_displayed = (start_position + steps as i32).clamp(0, 4095) as u16;
         let step_size = CALIBRATION_STEP as i32;
         let mut current_pos = start_position as u16;
         let direction = if steps > 0 { 1 } else { -1 };
@@ -1025,7 +1226,7 @@ impl ST3215Calibrator {
         } else {
             // Wraparound range
             let range = (4096 - arc.min) + arc.max;
-            let midpoint = ((arc.min + range / 2) & 0xFFF) as u16;
+            let midpoint = (arc.min + range / 2) & 0xFFF;
             (midpoint, range)
         };
 
@@ -1070,5 +1271,21 @@ impl ST3215Calibrator {
 
         self.set_torque(motor_id, torque_after).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arc_midpoint;
+
+    #[test]
+    fn arc_midpoint_handles_the_wrap_and_is_never_zero() {
+        assert_eq!(arc_midpoint(1000, 3000), 2000);
+        // Through the wrap: 3596 .. 4095, 0 .. 1500 (2000 steps), middle at 500.
+        assert_eq!(arc_midpoint(3596, 1500), 500);
+        // A midpoint of exactly 0 would be read as "no midpoint" by the freeze.
+        assert_eq!(arc_midpoint(3096, 1000), 1);
+        assert_eq!(arc_midpoint(0, 0), 1);
+        assert_eq!(arc_midpoint(0, 1), 1);
     }
 }

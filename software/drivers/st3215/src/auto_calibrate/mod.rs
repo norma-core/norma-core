@@ -7,8 +7,12 @@ use crate::protocol::{self};
 use bytes::Bytes;
 use std::sync::atomic::Ordering;
 
+pub mod bus;
 pub mod calibrator;
-mod elrobot;
+mod elrobot_any_pose;
+pub mod elrobot_model;
+#[cfg(test)]
+mod sim;
 mod so101;
 
 /// Main auto-calibration entry point
@@ -46,9 +50,11 @@ pub async fn calibrate(
     log::info!("Found {} motor(s): {:?}", found_motors.len(), found_motors);
 
     // Detect robot type and apply appropriate calibration
-    let is_so101_6 = found_motors.len() == 6 && found_motors.iter().all(|&id| id >= 1 && id <= 6);
+    let is_so101_6 =
+        found_motors.len() == 6 && found_motors.iter().all(|&id| (1..=6).contains(&id));
 
-    let is_elrobot_8 = found_motors.len() == 8 && found_motors.iter().all(|&id| id >= 1 && id <= 8);
+    let is_elrobot_8 =
+        found_motors.len() == 8 && found_motors.iter().all(|&id| (1..=8).contains(&id));
 
     if is_so101_6 {
         let comm = meta.get_communicator().clone();
@@ -84,14 +90,13 @@ pub async fn calibrate(
             existing_stop_flag.store(true, Ordering::Relaxed);
         }
 
-        let stop_flag =
-            elrobot::auto_calibrate(bus_info.serial_number.clone(), found_motors, comm.clone())
-                .await
-                .map_err(|e| protocol::Error::InvalidData {
-                    msg: format!("Auto-calibration failed: {}", e),
-                    source_packet: Bytes::new(),
-                    reply_packet: Bytes::new(),
-                })?;
+        let started =
+            elrobot_any_pose::auto_calibrate(bus_info.serial_number.clone(), comm.clone()).await;
+        let stop_flag = started.map_err(|e| protocol::Error::InvalidData {
+            msg: format!("Auto-calibration failed: {}", e),
+            source_packet: Bytes::new(),
+            reply_packet: Bytes::new(),
+        })?;
 
         comm.set_calibration_stop(&bus_info.serial_number, stop_flag.clone());
         Ok(Some(stop_flag))

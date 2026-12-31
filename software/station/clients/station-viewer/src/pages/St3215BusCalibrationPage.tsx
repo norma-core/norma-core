@@ -67,7 +67,10 @@ const St3215BusCalibrationPage: React.FC = () => {
   const showMoveOverlay = !isCalibrationFrozen && !showResetConfirmation && allMotorsNarrow;
 
   const calibrationState = currentBusState?.autoCalibration;
-  const isCalibrating = calibrationState?.status === st3215.AutoCalibrationState.Status.IN_PROGRESS;
+  // A step failed and the run waits for Resume: the arm stands with its motors on.
+  const isPaused = calibrationState?.status === st3215.AutoCalibrationState.Status.PAUSED;
+  const isCalibrating =
+    isPaused || calibrationState?.status === st3215.AutoCalibrationState.Status.IN_PROGRESS;
   const hasValidMotors = currentBusState ? supportsSt3215Bus(currentBusState) : false;
   const isSupportedRobot = hasValidMotors;
 
@@ -138,6 +141,16 @@ const St3215BusCalibrationPage: React.FC = () => {
     });
   };
 
+  const handleResumeCalibration = async () => {
+    if (!selectedBus?.bus?.serialNumber) return;
+    await webSocketManager.commands.sendSt3215Command({
+      targetBusSerial: selectedBus.bus.serialNumber,
+      autoCalibrate: {
+        resume: true
+      }
+    });
+  };
+
   const handleStopCalibration = async () => {
     if (!selectedBus?.bus?.serialNumber) return;
     await webSocketManager.commands.sendSt3215Command({
@@ -162,6 +175,27 @@ const St3215BusCalibrationPage: React.FC = () => {
     const renderCalibrationButton = () => {
       if (!isSupportedRobot) {
         return null;
+      }
+
+      if (isPaused) {
+        return (
+          <div className="flex w-full flex-col gap-4 sm:w-auto sm:flex-row">
+            <button
+              onClick={handleResumeCalibration}
+              disabled={!hasValidMotors}
+              className={`${actionButtonClasses} border-2 border-accent-secondary-deep bg-accent-secondary-bg text-text-primary shadow-lg shadow-accent-secondary-deep/30 hover:bg-accent-secondary-deep hover:scale-105 active:scale-95`}
+            >
+              Resume
+            </button>
+            <button
+              onClick={handleStopCalibration}
+              disabled={!hasValidMotors}
+              className={`${actionButtonClasses} border-2 border-transparent bg-accent-danger-deep text-text-primary shadow-lg shadow-accent-danger-deep/30 hover:bg-accent-danger-deep hover:scale-105 active:scale-95`}
+            >
+              Stop Calibration
+            </button>
+          </div>
+        );
       }
 
       if (isCalibrating) {
@@ -248,7 +282,8 @@ const St3215BusCalibrationPage: React.FC = () => {
                 Power disconnected or motors not detected. Calibration is unavailable.
               </div>
             )}
-            {isLowVoltage && hasValidMotors && (
+            {/* The supply is checked before a run. During one it dips for moments while the motors work. */}
+            {isLowVoltage && hasValidMotors && !isCalibrating && (
               <div className="px-4 py-2 bg-accent-warning/10 border border-accent-warning-deep rounded text-accent-warning">
                 ⚠️ Low voltage detected ({(minVoltage / 10).toFixed(1)}V). Auto calibration is disabled. Please check power supply (requires at least 7.0V).
               </div>
@@ -258,6 +293,7 @@ const St3215BusCalibrationPage: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <span className="text-accent-data font-bold">
                     {calibrationState.status === st3215.AutoCalibrationState.Status.IN_PROGRESS && 'Calibrating...'}
+                    {calibrationState.status === st3215.AutoCalibrationState.Status.PAUSED && 'Calibration Paused'}
                     {calibrationState.status === st3215.AutoCalibrationState.Status.DONE && 'Calibration Complete'}
                     {calibrationState.status === st3215.AutoCalibrationState.Status.FAILED && 'Calibration Failed'}
                     {calibrationState.status === st3215.AutoCalibrationState.Status.STOPPED && 'Calibration Stopped'}
@@ -278,6 +314,20 @@ const St3215BusCalibrationPage: React.FC = () => {
                     </span>
                   )}
                 </div>
+                {isPaused && (
+                  <div className="mt-2 px-3 py-1 bg-accent-warning/10 border border-accent-warning-deep rounded text-accent-warning">
+                    The arm keeps standing with its motors on. Fix the cause, then press Resume: this step is done again.
+                    Stop Calibration switches the motors off. Without Resume the calibration ends by itself 10 minutes after it paused.
+                  </div>
+                )}
+                {(calibrationState.warnings ?? []).map((warning) => (
+                  <div
+                    key={warning}
+                    className="mt-2 px-3 py-1 bg-accent-warning/10 border border-accent-warning-deep rounded text-accent-warning"
+                  >
+                    ⚠️ {warning}
+                  </div>
+                ))}
               </div>
             )}
           </div>

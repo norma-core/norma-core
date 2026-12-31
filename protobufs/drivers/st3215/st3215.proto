@@ -87,6 +87,9 @@ message AutoCalibrationState {
         DONE        = 2;
         FAILED      = 3;
         STOPPED     = 4;
+        // A step failed: the arm stands with its motors on, error_message says why, and the
+        // run waits (up to 10 minutes) for AutoCalibrateCommand.resume or a stop.
+        PAUSED      = 5;
     }
 
     Status status        = 1;
@@ -94,6 +97,9 @@ message AutoCalibrationState {
     uint32 total_steps   = 3;
     string current_phase = 4;
     string error_message = 5;
+    // Things the user should look at although the calibration went on (for example a range
+    // that is longer than expected: loose screws). Kept until the next calibration starts.
+    repeated string warnings = 6;
 }
 
 message InferenceState {
@@ -166,6 +172,8 @@ message FreezeMotorArc {
 
 message AutoCalibrateCommand {
     bool calibrate = 1;
+    // For a calibration that is PAUSED: do the failed step again.
+    bool resume    = 2;
 }
 
 message StopAutoCalibrateCommand {

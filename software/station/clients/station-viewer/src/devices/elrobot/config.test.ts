@@ -62,10 +62,10 @@ describe('ElRobot leader URDF', () => {
     expect(part(leaderJoint7, 'parent')).toBe(part(followerJoint7, 'parent'));
     expect(part(leaderJoint7, 'child')).toBe('<child link="Wrist_Roll_SO101_1"/>');
     // The viewer maps the calibrated range onto these limits, so their span must
-    // match the wrist roll's real travel: 3352 encoder steps between its stops.
+    // match the wrist roll's real travel: 4039 encoder steps between its stops.
     const limits = part(leaderJoint7, 'limit').match(/upper="([^"]+)" lower="([^"]+)"/)!;
     const spanDeg = ((Number(limits[1]) - Number(limits[2])) * 180) / Math.PI;
-    expect(spanDeg).toBeCloseTo((3352 / 4096) * 360, 1);
+    expect(spanDeg).toBeCloseTo((4039 / 4096) * 360, 1);
     expect(byName(leader, 'joint').has('trigger')).toBe(true);
     expect(byName(leader, 'joint').has('rev_motor_08')).toBe(false);
   });

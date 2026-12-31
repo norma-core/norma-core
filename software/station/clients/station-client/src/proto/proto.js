@@ -7920,6 +7920,7 @@ export const st3215 = $root.st3215 = (() => {
          * @property {number|null} [totalSteps] AutoCalibrationState totalSteps
          * @property {string|null} [currentPhase] AutoCalibrationState currentPhase
          * @property {string|null} [errorMessage] AutoCalibrationState errorMessage
+         * @property {Array.<string>|null} [warnings] AutoCalibrationState warnings
          */
 
         /**
@@ -7931,6 +7932,7 @@ export const st3215 = $root.st3215 = (() => {
          * @param {st3215.IAutoCalibrationState=} [properties] Properties to set
          */
         function AutoCalibrationState(properties) {
+            this.warnings = [];
             if (properties)
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -7978,6 +7980,14 @@ export const st3215 = $root.st3215 = (() => {
         AutoCalibrationState.prototype.errorMessage = "";
 
         /**
+         * AutoCalibrationState warnings.
+         * @member {Array.<string>} warnings
+         * @memberof st3215.AutoCalibrationState
+         * @instance
+         */
+        AutoCalibrationState.prototype.warnings = $util.emptyArray;
+
+        /**
          * Creates a new AutoCalibrationState instance using the specified properties.
          * @function create
          * @memberof st3215.AutoCalibrationState
@@ -8015,6 +8025,9 @@ export const st3215 = $root.st3215 = (() => {
                 writer.uint32(/* id 4, wireType 2 =*/34).string(message.currentPhase);
             if (message.errorMessage != null && Object.hasOwnProperty.call(message, "errorMessage"))
                 writer.uint32(/* id 5, wireType 2 =*/42).string(message.errorMessage);
+            if (message.warnings != null && message.warnings.length)
+                for (let i = 0; i < message.warnings.length; ++i)
+                    writer.uint32(/* id 6, wireType 2 =*/50).string(message.warnings[i]);
             return writer;
         };
 
@@ -8085,6 +8098,12 @@ export const st3215 = $root.st3215 = (() => {
                         message.errorMessage = reader.string();
                         break;
                     }
+                case 6: {
+                        if (!(message.warnings && message.warnings.length))
+                            message.warnings = [];
+                        message.warnings.push(reader.string());
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -8138,6 +8157,7 @@ export const st3215 = $root.st3215 = (() => {
                 case 2:
                 case 3:
                 case 4:
+                case 5:
                     break;
                 }
             if (message.currentStep != null && Object.hasOwnProperty.call(message, "currentStep"))
@@ -8152,6 +8172,13 @@ export const st3215 = $root.st3215 = (() => {
             if (message.errorMessage != null && Object.hasOwnProperty.call(message, "errorMessage"))
                 if (!$util.isString(message.errorMessage))
                     return "errorMessage: string expected";
+            if (message.warnings != null && Object.hasOwnProperty.call(message, "warnings")) {
+                if (!Array.isArray(message.warnings))
+                    return "warnings: array expected";
+                for (let i = 0; i < message.warnings.length; ++i)
+                    if (!$util.isString(message.warnings[i]))
+                        return "warnings: string[] expected";
+            }
             return null;
         };
 
@@ -8200,6 +8227,10 @@ export const st3215 = $root.st3215 = (() => {
             case 4:
                 message.status = 4;
                 break;
+            case "PAUSED":
+            case 5:
+                message.status = 5;
+                break;
             }
             if (object.currentStep != null)
                 message.currentStep = object.currentStep >>> 0;
@@ -8209,6 +8240,13 @@ export const st3215 = $root.st3215 = (() => {
                 message.currentPhase = String(object.currentPhase);
             if (object.errorMessage != null)
                 message.errorMessage = String(object.errorMessage);
+            if (object.warnings) {
+                if (!Array.isArray(object.warnings))
+                    throw TypeError(".st3215.AutoCalibrationState.warnings: array expected");
+                message.warnings = [];
+                for (let i = 0; i < object.warnings.length; ++i)
+                    message.warnings[i] = String(object.warnings[i]);
+            }
             return message;
         };
 
@@ -8229,6 +8267,8 @@ export const st3215 = $root.st3215 = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             let object = {};
+            if (options.arrays || options.defaults)
+                object.warnings = [];
             if (options.defaults) {
                 object.status = options.enums === String ? "IDLE" : 0;
                 object.currentStep = 0;
@@ -8246,6 +8286,11 @@ export const st3215 = $root.st3215 = (() => {
                 object.currentPhase = message.currentPhase;
             if (message.errorMessage != null && Object.hasOwnProperty.call(message, "errorMessage"))
                 object.errorMessage = message.errorMessage;
+            if (message.warnings && message.warnings.length) {
+                object.warnings = [];
+                for (let j = 0; j < message.warnings.length; ++j)
+                    object.warnings[j] = message.warnings[j];
+            }
             return object;
         };
 
@@ -8284,6 +8329,7 @@ export const st3215 = $root.st3215 = (() => {
          * @property {number} DONE=2 DONE value
          * @property {number} FAILED=3 FAILED value
          * @property {number} STOPPED=4 STOPPED value
+         * @property {number} PAUSED=5 PAUSED value
          */
         AutoCalibrationState.Status = (function() {
             const valuesById = {}, values = Object.create(valuesById);
@@ -8292,6 +8338,7 @@ export const st3215 = $root.st3215 = (() => {
             values[valuesById[2] = "DONE"] = 2;
             values[valuesById[3] = "FAILED"] = 3;
             values[valuesById[4] = "STOPPED"] = 4;
+            values[valuesById[5] = "PAUSED"] = 5;
             return values;
         })();
 
@@ -10924,6 +10971,7 @@ export const st3215 = $root.st3215 = (() => {
          * @memberof st3215
          * @interface IAutoCalibrateCommand
          * @property {boolean|null} [calibrate] AutoCalibrateCommand calibrate
+         * @property {boolean|null} [resume] AutoCalibrateCommand resume
          */
 
         /**
@@ -10948,6 +10996,14 @@ export const st3215 = $root.st3215 = (() => {
          * @instance
          */
         AutoCalibrateCommand.prototype.calibrate = false;
+
+        /**
+         * AutoCalibrateCommand resume.
+         * @member {boolean} resume
+         * @memberof st3215.AutoCalibrateCommand
+         * @instance
+         */
+        AutoCalibrateCommand.prototype.resume = false;
 
         /**
          * Creates a new AutoCalibrateCommand instance using the specified properties.
@@ -10979,6 +11035,8 @@ export const st3215 = $root.st3215 = (() => {
                 throw Error("max depth exceeded");
             if (message.calibrate != null && Object.hasOwnProperty.call(message, "calibrate"))
                 writer.uint32(/* id 1, wireType 0 =*/8).bool(message.calibrate);
+            if (message.resume != null && Object.hasOwnProperty.call(message, "resume"))
+                writer.uint32(/* id 2, wireType 0 =*/16).bool(message.resume);
             return writer;
         };
 
@@ -11033,6 +11091,10 @@ export const st3215 = $root.st3215 = (() => {
                         message.calibrate = reader.bool();
                         break;
                     }
+                case 2: {
+                        message.resume = reader.bool();
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -11080,6 +11142,9 @@ export const st3215 = $root.st3215 = (() => {
             if (message.calibrate != null && Object.hasOwnProperty.call(message, "calibrate"))
                 if (typeof message.calibrate !== "boolean")
                     return "calibrate: boolean expected";
+            if (message.resume != null && Object.hasOwnProperty.call(message, "resume"))
+                if (typeof message.resume !== "boolean")
+                    return "resume: boolean expected";
             return null;
         };
 
@@ -11103,6 +11168,8 @@ export const st3215 = $root.st3215 = (() => {
             let message = new $root.st3215.AutoCalibrateCommand();
             if (object.calibrate != null)
                 message.calibrate = Boolean(object.calibrate);
+            if (object.resume != null)
+                message.resume = Boolean(object.resume);
             return message;
         };
 
@@ -11123,10 +11190,14 @@ export const st3215 = $root.st3215 = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             let object = {};
-            if (options.defaults)
+            if (options.defaults) {
                 object.calibrate = false;
+                object.resume = false;
+            }
             if (message.calibrate != null && Object.hasOwnProperty.call(message, "calibrate"))
                 object.calibrate = message.calibrate;
+            if (message.resume != null && Object.hasOwnProperty.call(message, "resume"))
+                object.resume = message.resume;
             return object;
         };
 

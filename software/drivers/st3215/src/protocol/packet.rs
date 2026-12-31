@@ -102,6 +102,15 @@ impl ST3215Request {
         packet.freeze()
     }
 
+    /// True when `0xFF 0xFF` appears in the packet after its own header (in the data, or the
+    /// last data byte and the checksum). The servo looks for the header in the byte stream,
+    /// so such a packet can be taken for the start of another one and never be answered: a
+    /// real arm timed out on the only Offset write of -1 (data `FF FF`) in a day of tests.
+    /// Callers that are free to pick a value close by should pick one without this.
+    pub fn repeats_header(&self) -> bool {
+        self.to_bytes()[2..].windows(2).any(|w| w == HEADER)
+    }
+
     pub async fn async_write<W: AsyncWrite + Unpin>(
         &self,
         writer: &mut W,
