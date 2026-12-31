@@ -298,6 +298,48 @@ impl ST3215BusCommunicator {
         }
     }
 
+    /// A command of a running calibration. Tries again for up to a second when the queue
+    /// refuses the write.
+    ///
+    /// `try_enqueue` refuses not only when the queue is full: it also refuses while any other
+    /// writer is inside the queue (it only tries the queue's lock). With two arms calibrating
+    /// at once both runs write commands to this one queue, and a command that met the other
+    /// run's write was thrown away; the run then paused with "Command timeout" 5 s later.
+    /// (A leader and a follower started together, 2026-12-31: 8 commands of the follower
+    /// lost in 4 minutes, each one a pause; none once the leader had finished.) The other
+    /// writer is gone after a moment, so a short wait is enough.
+    ///
+    /// Not for a subscriber callback of this queue: there the queue stays locked for as long
+    /// as the callback runs, and this would only wait its second out.
+    pub fn send_tx_retrying(&self, envelope: &st3215_proto::TxEnvelope) {
+        const TRIES: u32 = 2000;
+        const WAIT: std::time::Duration = std::time::Duration::from_micros(500);
+        let data = Self::encode(envelope);
+        for attempt in 1..=TRIES {
+            match try_enqueue_with(
+                &self.normfs,
+                &self.tx_queue_id,
+                data.clone(),
+                Backpressure::Keep,
+            ) {
+                Ok(()) => {
+                    if attempt > 200 {
+                        warn!(
+                            "ST3215 command waited {} ms for the command queue",
+                            attempt / 2
+                        );
+                    }
+                    return;
+                }
+                Err(normfs::Error::WouldBlock) if attempt < TRIES => std::thread::sleep(WAIT),
+                Err(e) => {
+                    warn!("Failed to publish ST3215 command: {e}");
+                    return;
+                }
+            }
+        }
+    }
+
     /// Called from the commands subscriber callback; must not block.
     pub fn send_tx(&self, envelope: &st3215_proto::TxEnvelope) {
         if let Err(e) = try_enqueue_with(
