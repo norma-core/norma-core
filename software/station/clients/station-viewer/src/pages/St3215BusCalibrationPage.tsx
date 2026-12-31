@@ -282,7 +282,8 @@ const St3215BusCalibrationPage: React.FC = () => {
                 Power disconnected or motors not detected. Calibration is unavailable.
               </div>
             )}
-            {isLowVoltage && hasValidMotors && (
+            {/* The supply is checked before a run. During one it dips for moments while the motors work. */}
+            {isLowVoltage && hasValidMotors && !isCalibrating && (
               <div className="px-4 py-2 bg-accent-warning/10 border border-accent-warning-deep rounded text-accent-warning">
                 ⚠️ Low voltage detected ({(minVoltage / 10).toFixed(1)}V). Auto calibration is disabled. Please check power supply (requires at least 7.0V).
               </div>

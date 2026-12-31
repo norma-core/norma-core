@@ -89,6 +89,9 @@ pub struct Trial {
     /// This servo (index) gives no torque and draws no current for a duty of this sign
     /// (real leader, 2026-12-25: motor 4 never pushed towards larger positions).
     pub no_drive: Option<(usize, f64)>,
+    /// From this many seconds into the run the motors report this supply voltage (V), see
+    /// `World::supply_falls`.
+    pub supply_falls: Option<(f64, f64)>,
     /// A loose joint: this motor (index) has this many steps of play between the servo and
     /// the link (loose screws of the servo or of its horn, see `World::play_half`). The servo
     /// then turns about that much further than the true range of the link.
@@ -245,6 +248,7 @@ pub fn build_world(trial: &Trial) -> World {
         world.strength[1] = trial.shoulder_strength;
     }
     world.no_drive = trial.no_drive;
+    world.supply_falls = trial.supply_falls;
     if let Some((j, steps)) = trial.loose {
         world.play_half[j] = steps / 2.0 / TICKS_PER_RAD;
     }

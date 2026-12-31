@@ -138,6 +138,12 @@ const LEADER_MAX_VOLTAGE: f64 = 9.5;
 /// page of the viewer, which disables Auto Calibrate below 7.0 V. In the simulator 5 V leaders
 /// either stop early (1:147) or sometimes fall (1:191); at 7 V they pass.
 const MIN_LEADER_VOLTAGE: f64 = 7.0;
+/// A step that fails after a motor read less than this (V) says so in its error: a supply that
+/// gives way under load looks like a weak or broken servo. Real leader (7.4 V at rest, 20 V
+/// USB-C supply and a buck converter): 74 good runs read 4.2 V or more; with the converter's
+/// current limit set too low or its output at 5 V the motors read 2.8-3.9 V and the runs ended
+/// with "the servo does not push" and "no motor current" (2026-12-25, 2026-12-28).
+const SUPPLY_FELL_VOLTAGE: f64 = 4.0;
 /// After a failed run, a motor with torque on and a load above this (0.1 % units, so 18 %)
 /// counts as holding the arm and keeps its raised overload setting (see `restore_eeprom`).
 const RESTORE_HOLD_LOAD: i64 = 180;
@@ -813,6 +819,9 @@ struct AnyPose<'a> {
     range_warned: [bool; JOINTS],
     /// Supply voltage (V) and the estimated stall torque of a leader motor (N*m).
     supply: f64,
+    /// Lowest motor voltage since the start or the last resume (V). Of every two readings of
+    /// a motor in a row the higher one counts, so one bad reading is not a fall.
+    lowest_supply: f64,
     stall_estimate: Option<f64>,
     leader: bool,
     /// True while old servo errors are being cleared at the start.
@@ -984,6 +993,7 @@ pub(super) async fn run_any_pose_calibration(
         offset_writes: 0,
         range_warned: [false; JOINTS],
         supply: 0.0,
+        lowest_supply: f64::INFINITY,
         stall_estimate: None,
         leader: false,
         ignore_errors: true,
@@ -1148,7 +1158,11 @@ impl AnyPose<'_> {
             };
             j.torque_on = s[RamRegister::TorqueEnable.address() as usize] != 0;
             j.goal = crate::protocol::get_motor_goal_position(s) as i64;
-            j.voltage = s[RamRegister::PresentVoltage.address() as usize] as f64 / 10.0;
+            let voltage = s[RamRegister::PresentVoltage.address() as usize] as f64 / 10.0;
+            if j.seen {
+                self.lowest_supply = self.lowest_supply.min(voltage.max(j.voltage));
+            }
+            j.voltage = voltage;
             j.error = m.error.is_some();
             j.current = (rd16(RamRegister::PresentCurrent.address()) & 0x7FFF) as i64;
             let dir = j.load.signum();
@@ -3201,7 +3215,11 @@ impl AnyPose<'_> {
                 }
                 Err(e) => e,
             };
-            if self.cal.is_stopped() || !self.cal.can_pause() {
+            if self.cal.is_stopped() {
+                return Err(error);
+            }
+            let error = self.with_supply_note(error);
+            if !self.cal.can_pause() {
                 return Err(error);
             }
             let text = error.to_string();
@@ -3218,6 +3236,22 @@ impl AnyPose<'_> {
             again = true;
             info!("Resumed: step {} is done again", step);
         }
+    }
+
+    /// Adds to the error of a failed step that the supply gave way, when it did (see
+    /// `SUPPLY_FELL_VOLTAGE`).
+    fn with_supply_note(
+        &self,
+        error: Box<dyn std::error::Error + Send + Sync>,
+    ) -> Box<dyn std::error::Error + Send + Sync> {
+        if self.lowest_supply >= SUPPLY_FELL_VOLTAGE {
+            return error;
+        }
+        format!(
+            "{} (the supply fell to {:.1} V during this run; check the power supply)",
+            error, self.lowest_supply
+        )
+        .into()
     }
 
     /// One step of the run. The last one gives the arcs to save.
@@ -3395,6 +3429,8 @@ impl AnyPose<'_> {
     /// the settings are checked as at the start), the run knows what it knew when the step
     /// started, and the arm is where the step can start from.
     async fn make_ready_again(&mut self, step: u32, start: &Knowledge) -> CalResult<()> {
+        // (The user may have changed the supply in the pause.)
+        self.lowest_supply = f64::INFINITY;
         self.back_to(start);
         if step == 1 {
             // The step itself is the hold.

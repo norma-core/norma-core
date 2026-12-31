@@ -36,6 +36,7 @@ fn trial(seed: u64, profile: usize, start: Start) -> Trial {
         real_servos: env_num("SIM_REAL_SERVOS", 0) == 1,
         shoulder_strength: env_num("SIM_SHOULDER_PCT", 100) as f64 / 100.0,
         no_drive: None,
+        supply_falls: None,
         pausable: false,
         resume_after_s: None,
         fail_step: None,
@@ -1654,4 +1655,20 @@ fn elrobot_sim_abc_sets() {
         println!("  {}", f);
     }
     assert!(failures.is_empty(), "{} runs failed", failures.len());
+}
+
+/// A supply that gives way under load makes a step fail with an error that blames a servo
+/// (real leader, 2026-12-25 and 2026-12-28). The error then also names the supply.
+#[test]
+fn elrobot_sim_any_pose_a_failed_step_names_a_supply_that_fell() {
+    let note = "(the supply fell to 3.";
+    for (falls, noted) in [(None, false), (Some((20.0, 3.1)), true)] {
+        let mut t = trial(80_005, LEADER_7V_191, Start::RandomResting);
+        t.fail_step = Some((4, 6.0));
+        t.supply_falls = falls;
+        let o = run_trial(&t);
+        let error = o.error.unwrap_or_default();
+        assert!(error.contains("Step 4 failed"), "{:?}: {}", falls, error);
+        assert_eq!(error.contains(note), noted, "{:?}: {}", falls, error);
+    }
 }

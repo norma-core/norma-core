@@ -123,3 +123,38 @@ it('shows a paused calibration with its error and resumes it', async () => {
     autoCalibrate: { resume: true },
   });
 });
+
+it('does not show the low voltage warning while a calibration runs', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  // A leader's supply reads 4-6 V for moments while its motors work.
+  const state = new Uint8Array(0x40);
+  state[0x3e] = 45;
+  const motors = Array.from({ length: 8 }, () => ({ rangeMin: 100, rangeMax: 900, rangeFreezed: false, state }));
+  const render = async (status: number) => {
+    await act(async () => {
+      root?.render(
+        createElement(
+          MemoryRouter,
+          {
+            key: status,
+            initialEntries: [
+              {
+                pathname: '/st3215-bus-calibration',
+                state: { bus: { bus: { serialNumber: 'leader' }, motors, autoCalibration: { status } } },
+              },
+            ],
+          },
+          createElement(St3215BusCalibrationPage),
+        ),
+      );
+    });
+  };
+
+  await render(0); // IDLE
+  expect(container.textContent).toContain('Low voltage detected (4.5V)');
+  await render(1); // IN_PROGRESS
+  expect(container.textContent).not.toContain('Low voltage');
+});

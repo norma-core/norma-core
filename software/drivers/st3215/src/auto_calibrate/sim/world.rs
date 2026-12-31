@@ -322,6 +322,9 @@ pub struct World {
     /// A servo (index) whose motor gets no drive for a duty of this sign (a dead half of its
     /// bridge): the duty register shows the command, the motor gives no torque and no current.
     pub no_drive: Option<(usize, f64)>,
+    /// From this time (s) on the motors report this supply voltage (V). Only the reading
+    /// changes, not the strength of the motors.
+    pub supply_falls: Option<(f64, f64)>,
     /// A loose joint (screws of the servo or of its horn): half of the play between the servo
     /// and the link (rad, 0 = tight). The encoder is on the servo side, the stops on the link.
     /// The check model adds it to its gear backlash. The simple model keeps `play`, the angle
@@ -369,6 +372,7 @@ impl World {
             full_duty_error: FULL_DUTY_ERROR_AT_P16,
             strength: [1.0; JOINTS],
             no_drive: None,
+            supply_falls: None,
             play_half: [0.0; JOINTS],
             play: [0.0; JOINTS],
             play_rate: [0.0; JOINTS],
@@ -733,7 +737,11 @@ impl World {
             load_noise *= 2.5;
         }
         let speed_noise = self.rng.range(-2.0, 2.0);
-        let voltage = self.profile.voltage * 10.0 + self.rng.range(-0.9, 0.9);
+        let supply = match self.supply_falls {
+            Some((after, reads)) if self.t >= after => reads,
+            _ => self.profile.voltage,
+        };
+        let voltage = supply * 10.0 + self.rng.range(-0.9, 0.9);
         let s = &mut self.servos[i];
         let pos = ((displayed + pos_noise).round().rem_euclid(TICKS_PER_REV)) as u16;
         wr16(&mut s.reg, RamRegister::PresentPosition.address(), pos);
