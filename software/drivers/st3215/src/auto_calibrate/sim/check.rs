@@ -619,7 +619,7 @@ impl World {
         // Servos: they see and drive the motor side.
         let deadband = if c.cfg.servo_quirks { 1.0 } else { 0.0 };
         for i in 0..JOINTS {
-            let displayed = self.displayed(i);
+            let displayed = self.count_position(i);
             let enc_speed = self.model.joints[i].enc_dir * self.thetad[i];
             tau[JOINTS + i] = self.servo_step(
                 i,

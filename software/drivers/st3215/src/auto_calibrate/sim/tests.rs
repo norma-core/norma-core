@@ -40,6 +40,7 @@ fn trial(seed: u64, profile: usize, start: Start) -> Trial {
         pausable: false,
         resume_after_s: None,
         fail_step: None,
+        off_turn: None,
         blocked: None,
         loose: env_num("SIM_LOOSE_STEPS", 0).ne(&0).then(|| {
             (
@@ -1670,5 +1671,40 @@ fn elrobot_sim_any_pose_a_failed_step_names_a_supply_that_fell() {
         let error = o.error.unwrap_or_default();
         assert!(error.contains("Step 4 failed"), "{:?}: {}", falls, error);
         assert_eq!(error.contains(note), noted, "{:?}: {}", falls, error);
+    }
+}
+
+/// A real leader, 2026-12-31: a run was stopped half-way, which left the wrist roll (motor 7)
+/// with the Offset of the middle of a run. Its servo counted the position as -595, one turn
+/// below the 3501 the 0..4095 window gives. The next run wrote "goal = present" as 3501: the
+/// wrist turned 264 degrees into its stop and pushed there for three minutes. Holding must
+/// not turn anything, whichever way the count is off.
+#[test]
+fn elrobot_sim_any_pose_holds_a_motor_whose_position_counts_a_turn_off() {
+    for (seed, j, turns) in [
+        (80_101, 6, -1),
+        (80_102, 6, 1),
+        (80_103, 4, -1),
+        (80_104, 0, 1),
+    ] {
+        let mut t = trial(seed, LEADER_7V_191, Start::RandomResting);
+        t.off_turn = Some((j, turns));
+        let o = run_trial(&t);
+        let travel = o.hold_travel.expect("the hold step ended");
+        assert!(
+            travel < 30.0,
+            "motor {} counted {} turn(s) off turned {:.0} steps while only holding",
+            j + 1,
+            turns,
+            travel
+        );
+        assert!(
+            o.pass,
+            "motor {} {}: {:?} {:?}",
+            j + 1,
+            turns,
+            o.reasons,
+            o.error
+        );
     }
 }

@@ -115,6 +115,13 @@ pub struct Servo {
     current_a: f64,
     pub offset_writes: u32,
     pub eeprom_writes: u32,
+    /// Whole turns (in steps: a multiple of 4096) the servo's own position count is away from
+    /// the 0..4095 window. The real servo goes on counting when its joint turns across the
+    /// edge of the window (a real leader, 2026-12-31: a wrist roll read -595 where the window
+    /// says 3501) and starts in the window again after a new Offset.
+    pub turn: f64,
+    /// Position in the window at the last step (to see the joint cross the edge).
+    last_in_window: Option<f64>,
 }
 
 fn rd16(reg: &[u8], addr: u8) -> u16 {
@@ -140,6 +147,8 @@ impl Servo {
             current_a: 0.0,
             offset_writes: 0,
             eeprom_writes: 0,
+            turn: 0.0,
+            last_in_window: None,
         };
         s.factory_reset();
         s
@@ -236,6 +245,10 @@ impl Servo {
         if addr <= off_addr + 1 && addr + data.len() > off_addr {
             self.offset_writes += 1;
             let new_offset = self.offset();
+            if new_offset != old_offset {
+                self.turn = 0.0;
+                self.last_in_window = None;
+            }
             if new_offset != old_offset && restart_profile_on_offset {
                 // The trajectory generator restarts from the (re-labelled) present position and
                 // heads for the unchanged goal number at the goal speed.
@@ -282,6 +295,10 @@ pub struct Metrics {
     pub stand_up_started: Option<f64>,
     /// The true state of the arm when that step ended.
     pub stood: Option<Stood>,
+    /// Joint angles when the first step ("Holding all motors") began.
+    held_from: Option<[f64; JOINTS]>,
+    /// The most any joint turned during that step (encoder steps): holding moves nothing.
+    pub hold_travel: Option<f64>,
 }
 
 /// The arm at the end of the first stand-up, as the simulator knows it. (Clearance and lean
@@ -402,8 +419,43 @@ impl World {
             .rem_euclid(TICKS_PER_REV)
     }
 
+    /// Present position as the servo counts it: in 0..4095, or whole turns off it after the
+    /// joint crossed the edge of that window (see `Servo::turn`).
     pub fn displayed(&self, i: usize) -> f64 {
+        self.in_window(i) + self.servos[i].turn
+    }
+
+    /// One step of the servo's position count: a joint that crossed the edge of the window
+    /// since the last step is counted on (see `Servo::turn`). Returns the counted position.
+    pub(super) fn count_position(&mut self, i: usize) -> f64 {
+        let w = self.in_window(i);
+        if let Some(last) = self.servos[i].last_in_window {
+            if w - last > TICKS_PER_REV / 2.0 {
+                self.servos[i].turn -= TICKS_PER_REV;
+            } else if w - last < -TICKS_PER_REV / 2.0 {
+                self.servos[i].turn += TICKS_PER_REV;
+            }
+        }
+        self.servos[i].last_in_window = Some(w);
+        w + self.servos[i].turn
+    }
+
+    fn in_window(&self, i: usize) -> f64 {
         (self.raw(i) - self.servos[i].offset()).rem_euclid(TICKS_PER_REV)
+    }
+
+    /// Test setup: the servo of motor `i` counts its position `turns` whole turns off the
+    /// window, as after its joint was turned across the edge.
+    pub fn count_turns_off(&mut self, i: usize, turns: i32) {
+        self.servos[i].turn = turns as f64 * TICKS_PER_REV;
+    }
+
+    /// Test setup: every servo counts its position inside the window, as after power-on.
+    pub fn count_from_window(&mut self) {
+        for s in self.servos.iter_mut() {
+            s.turn = 0.0;
+            s.last_in_window = None;
+        }
     }
 
     /// True hard-stop arc of motor `i` in raw encoder steps: (min, max).
@@ -421,6 +473,17 @@ impl World {
 
     pub fn set_phase(&mut self, phase: &str) {
         const STAND_UP: &str = "Standing up";
+        if phase == "Holding all motors" && self.metrics.held_from.is_none() {
+            self.metrics.held_from = Some(self.q);
+        }
+        if let (STAND_UP, Some(from), None) =
+            (phase, self.metrics.held_from, self.metrics.hold_travel)
+        {
+            let travel = (0..JOINTS)
+                .map(|i| (self.q[i] - from[i]).abs() * TICKS_PER_RAD)
+                .fold(0.0, f64::max);
+            self.metrics.hold_travel = Some(travel);
+        }
         if phase == STAND_UP && self.metrics.stand_up_started.is_none() {
             self.metrics.stand_up_started = Some(self.t);
         }
@@ -549,7 +612,7 @@ impl World {
 
         // Servos.
         for i in 0..JOINTS {
-            let displayed = self.displayed(i);
+            let displayed = self.count_position(i);
             // rad/s in encoder direction
             let enc_speed = self.model.joints[i].enc_dir * (self.qd[i] + self.play_rate[i]);
             let (stall, no_load) = (self.profile.stall_torque, self.profile.no_load_speed);
@@ -743,7 +806,13 @@ impl World {
         };
         let voltage = supply * 10.0 + self.rng.range(-0.9, 0.9);
         let s = &mut self.servos[i];
-        let pos = ((displayed + pos_noise).round().rem_euclid(TICKS_PER_REV)) as u16;
+        // Sign and magnitude, like the real servo: bit 15 is the sign.
+        let pos = (displayed + pos_noise).round();
+        let pos = if pos < 0.0 {
+            0x8000 | (-pos).min(32767.0) as u16
+        } else {
+            pos.min(32767.0) as u16
+        };
         wr16(&mut s.reg, RamRegister::PresentPosition.address(), pos);
         let speed = (enc_speed + speed_noise).round();
         let speed_reg = (speed.abs().min(32767.0) as u16) | if speed < 0.0 { 0x8000 } else { 0 };
@@ -815,7 +884,7 @@ impl World {
             if (1..=JOINTS as u32).contains(&r.motor_id) {
                 let i = r.motor_id as usize - 1;
                 self.servos[i].factory_reset();
-                let present = self.displayed(i).round() as u16 & 0x0FFF;
+                let present = self.in_window(i).round() as u16 & 0x0FFF;
                 self.poke16(i, RamRegister::GoalPosition.address(), present);
             }
             vec![r.motor_id]
@@ -874,7 +943,7 @@ impl World {
 
     /// Test setup: torque on, holding the present position.
     pub fn hold_here(&mut self, i: usize) {
-        let d = self.displayed(i);
+        let d = self.in_window(i);
         let s = &mut self.servos[i];
         wr16(
             &mut s.reg,

@@ -107,6 +107,9 @@ pub struct Trial {
     /// Something in the way of this motor (index): it stops this many steps before its upper
     /// stop, until the first resume (the user took it away).
     pub blocked: Option<(usize, f64)>,
+    /// The servo of this motor (index) counts its position so many whole turns off the
+    /// 0..4095 window when the run starts (see `World::count_turns_off`).
+    pub off_turn: Option<(usize, i32)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -150,6 +153,8 @@ pub struct Outcome {
     pub error: Option<String>,
     /// The true state of the arm when the first stand-up step ended (`None`: it never ended).
     pub stood: Option<super::world::Stood>,
+    /// The most any joint turned while the run only held the arm (step 1), encoder steps.
+    pub hold_travel: Option<f64>,
 }
 
 impl Outcome {
@@ -308,6 +313,11 @@ pub fn build_world(trial: &Trial) -> World {
         world.advance(0.5);
     }
     world.rest_contact = world.last_contact;
+    // The arm was switched on where it lies: every servo counts inside its window.
+    world.count_from_window();
+    if let Some((j, turns)) = trial.off_turn {
+        world.count_turns_off(j, turns);
+    }
     world.reset_metrics();
     world.t = 0.0;
     world
@@ -470,6 +480,7 @@ pub fn run_trial(trial: &Trial) -> Outcome {
             offset_writes_not_lost: bus.offset_writes_to_lose(),
             max_p_with_torque: world.metrics.max_p_with_torque,
             stood: world.metrics.stood,
+            hold_travel: world.metrics.hold_travel,
             raised_after_fail,
             raised_without_load,
             torque_off_after_fail,

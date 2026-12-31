@@ -396,6 +396,11 @@ struct Joint {
     stamp: u64,
     /// Present position as the servo reports it (0..4095).
     displayed: i64,
+    /// The servo counts its position outside 0..4095 (`displayed` is that count brought into
+    /// the window). It goes on counting when the joint turns across the edge of the window,
+    /// until the next Offset write or power-on, and a goal inside the window is then a whole
+    /// turn away for it.
+    beyond: bool,
     offset: i64,
     raw: i64,
     /// Raw encoder position without wrap-around (continuous steps).
@@ -1133,6 +1138,8 @@ impl AnyPose<'_> {
             }
             let rd16 = |addr: u8| u16::from_le_bytes([s[addr as usize], s[addr as usize + 1]]);
             j.displayed = crate::protocol::get_motor_position(s) as i64;
+            let counted = rd16(RamRegister::PresentPosition.address());
+            j.beyond = counted & 0x8000 != 0 || counted > 4095;
             j.offset = rd16(EepromRegister::Offset.address()) as i16 as i64;
             let raw = (j.displayed + j.offset).rem_euclid(4096);
             if j.seen {
@@ -3540,12 +3547,42 @@ impl AnyPose<'_> {
             .await?;
         }
         // A motor whose present position reads close to 0 or 4095 gets a new offset first
-        // (see FRAME_MARGIN).
+        // (see FRAME_MARGIN). So does a motor whose servo counts its position outside the
+        // window: "goal = present" below is written as a number inside the window, a whole
+        // turn away for that servo. (A real leader, 2026-12-31: a run stopped half-way left
+        // the wrist roll counting -595 where the window says 3501; the next run wrote goal
+        // 3501, and the wrist turned 264 degrees into its stop and pushed there for three
+        // minutes.) A new Offset makes the servo count inside the window again.
         self.wait_fresh(&all).await?;
         for j in 0..JOINTS {
             let edge = self.margin(j) + 60;
-            if !(edge..=4095 - edge).contains(&self.j[j].displayed) {
-                self.rewrite_offset(j, 2048).await?;
+            let beyond = self.j[j].beyond;
+            if beyond {
+                info!(
+                    "Motor {}: its servo counts the position outside 0..4095 (reads {} in the window)",
+                    j + 1,
+                    self.j[j].displayed
+                );
+            }
+            if beyond || !(edge..=4095 - edge).contains(&self.j[j].displayed) {
+                // (Not the place it reads now: that would be no new Offset at all.)
+                let to = if (self.j[j].displayed - 2048).abs() < 300 {
+                    1548
+                } else {
+                    2048
+                };
+                self.rewrite_offset(j, to).await?;
+            }
+            if beyond {
+                self.wait_fresh(&[j]).await?;
+                if self.j[j].beyond {
+                    return Err(format!(
+                        "Motor {}: its position reads outside 0..4095 and a new offset did not \
+                         change that. Switch the power of the arm off and on, then calibrate again",
+                        j + 1
+                    )
+                    .into());
+                }
             }
         }
 
